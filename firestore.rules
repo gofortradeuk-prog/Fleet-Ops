@@ -1,0 +1,2216 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Primitive & Identity Helpers
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function callerEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailDocId(id) {
+      return id is string
+        && id.size() >= 5
+        && id.size() <= 160
+        && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function userDocPath(emailKey) {
+      return /databases/$(database)/documents/users/$(emailKey);
+    }
+
+    function callerExists() {
+      return exists(userDocPath(callerEmail()));
+    }
+
+    function callerDoc() {
+      return get(userDocPath(callerEmail())).data;
+    }
+
+    function isCallerActive() {
+      return isVerifiedUser()
+        && callerExists()
+        && callerDoc().status == 'active'
+        && callerDoc().isActive == true
+        && callerDoc().isDeleted == false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Role & Organisation Scoping Helpers
+    // -------------------------------------------------------------------------
+    function isSuperAdmin() {
+      return isCallerActive() && callerDoc().role == 'SUPER_ADMIN';
+    }
+
+    function isPlatformAdmin() {
+      return isCallerActive()
+        && callerDoc().orgType == 'platform'
+        && (callerDoc().role == 'SUPER_ADMIN' || callerDoc().role == 'ADMIN');
+    }
+
+    function isVendorAdmin() {
+      return isCallerActive()
+        && callerDoc().role == 'VENDOR_ADMIN'
+        && callerDoc().orgType == 'vendor';
+    }
+
+    function isSubVendorAdmin() {
+      return isCallerActive()
+        && callerDoc().role == 'SUB_VENDOR_ADMIN'
+        && callerDoc().orgType == 'subvendor';
+    }
+
+    function hasModulePermission(module, action) {
+      return isSuperAdmin() || (
+        isCallerActive()
+        && callerDoc().permissions is map
+        && module in callerDoc().permissions
+        && callerDoc().permissions[module] is map
+        && action in callerDoc().permissions[module]
+        && callerDoc().permissions[module][action] == true
+      );
+    }
+
+    function isUserInCallerScope(targetData) {
+      return isPlatformAdmin()
+        || (callerDoc().orgType == 'platform')
+        || (callerDoc().orgType == 'client'
+            && targetData.orgType == 'client'
+            && targetData.orgId == callerDoc().orgId)
+        || (callerDoc().orgType == 'vendor'
+            && (
+              (targetData.orgType == 'vendor' && targetData.orgId == callerDoc().orgId)
+              || (targetData.orgType == 'subvendor' && targetData.parentVendorId == callerDoc().orgId)
+            ))
+        || (callerDoc().orgType == 'subvendor'
+            && targetData.orgType == 'subvendor'
+            && targetData.orgId == callerDoc().orgId);
+    }
+
+    function isStatusToggleOnly() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'status',
+        'isActive',
+        'isDeleted',
+        'updatedAt',
+        'updatedBy'
+      ]);
+    }
+
+    function vendorDocPath(vid) {
+      return /databases/$(database)/documents/vendors/$(vid);
+    }
+
+    function vendorRecordDoc(vid) {
+      return get(vendorDocPath(vid)).data;
+    }
+
+    function isVendorAssignedToClient(clientId) {
+      return callerDoc().orgType in ['vendor', 'subvendor']
+        && exists(vendorDocPath(callerDoc().orgId))
+        && 'clientIds' in vendorRecordDoc(callerDoc().orgId)
+        && clientId in vendorRecordDoc(callerDoc().orgId).clientIds;
+    }
+
+    function isClientMasterReadable(clientId) {
+      return isCallerActive() && (
+        callerDoc().orgType == 'platform'
+        || (callerDoc().orgType == 'client' && callerDoc().orgId == clientId)
+        || isVendorAssignedToClient(clientId)
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidRole(role) {
+      return role in [
+        'SUPER_ADMIN',
+        'ADMIN',
+        'ROSTER_PLANNER',
+        'BILLING_MANAGER',
+        'COMPLIANCE_MANAGER',
+        'CLIENT_VIEWER',
+        'VENDOR_ADMIN',
+        'VENDOR_STAFF',
+        'SUB_VENDOR_ADMIN',
+        'SUB_VENDOR_STAFF'
+      ];
+    }
+
+    function isValidOrgType(orgType) {
+      return orgType in ['platform', 'client', 'vendor', 'subvendor'];
+    }
+
+    function isValidUserPayload(data, emailKey) {
+      return data.keys().hasAll([
+          'uid',
+          'name',
+          'email',
+          'phone',
+          'role',
+          'orgType',
+          'orgId',
+          'orgName',
+          'parentVendorId',
+          'permissions',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'name',
+          'email',
+          'phone',
+          'role',
+          'orgType',
+          'orgId',
+          'orgName',
+          'parentVendorId',
+          'permissions',
+          'status',
+          'photoUrl',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt',
+          'lastLoginAt'
+        ])
+        && (data.uid == null || (data.uid is string && data.uid.size() <= 128))
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.email is string && data.email == emailKey
+        && data.phone is string && data.phone.size() <= 24
+        && isValidRole(data.role)
+        && isValidOrgType(data.orgType)
+        && isValidId(data.orgId)
+        && data.orgName is string && data.orgName.size() >= 1 && data.orgName.size() <= 120
+        && (data.parentVendorId == null || isValidId(data.parentVendorId))
+        && data.permissions is map
+        && data.permissions.size() <= 20
+        && data.status in ['active', 'inactive']
+        && (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 512))
+        && data.isActive is bool
+        && data.isDeleted is bool
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function canManageTargetUserCreate(target) {
+      return isSuperAdmin()
+        || (isPlatformAdmin() && target.role != 'SUPER_ADMIN')
+        || (callerDoc().orgType == 'platform'
+            && hasModulePermission('users', 'create')
+            && target.role != 'SUPER_ADMIN')
+        || (isVendorAdmin()
+            && hasModulePermission('users', 'create')
+            && (
+              (target.orgType == 'vendor'
+                && target.orgId == callerDoc().orgId
+                && target.parentVendorId == null
+                && target.role == 'VENDOR_STAFF')
+              || (target.orgType == 'subvendor'
+                  && target.parentVendorId == callerDoc().orgId
+                  && target.role in ['SUB_VENDOR_ADMIN', 'SUB_VENDOR_STAFF']
+                  && exists(/databases/$(database)/documents/vendors/$(target.orgId))
+                  && get(/databases/$(database)/documents/vendors/$(target.orgId)).data.parentVendorId == callerDoc().orgId)
+            ))
+        || (isSubVendorAdmin()
+            && hasModulePermission('users', 'create')
+            && target.orgType == 'subvendor'
+            && target.orgId == callerDoc().orgId
+            && target.role == 'SUB_VENDOR_STAFF');
+    }
+
+    function canEditOrToggleUser() {
+      return hasModulePermission('users', 'edit')
+        || (hasModulePermission('users', 'delete') && isStatusToggleOnly());
+    }
+
+    function canManageTargetUserUpdate(before, after) {
+      return isSuperAdmin()
+        || (isPlatformAdmin() && before.role != 'SUPER_ADMIN' && after.role != 'SUPER_ADMIN')
+        || (callerDoc().orgType == 'platform'
+            && canEditOrToggleUser()
+            && before.role != 'SUPER_ADMIN'
+            && after.role != 'SUPER_ADMIN')
+        || (isVendorAdmin()
+            && canEditOrToggleUser()
+            && isUserInCallerScope(before)
+            && isUserInCallerScope(after)
+            && before.role in ['VENDOR_STAFF', 'SUB_VENDOR_ADMIN', 'SUB_VENDOR_STAFF']
+            && after.role in ['VENDOR_STAFF', 'SUB_VENDOR_ADMIN', 'SUB_VENDOR_STAFF'])
+        || (isSubVendorAdmin()
+            && canEditOrToggleUser()
+            && isUserInCallerScope(before)
+            && isUserInCallerScope(after)
+            && before.role == 'SUB_VENDOR_STAFF'
+            && after.role == 'SUB_VENDOR_STAFF');
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userEmail}
+    // -------------------------------------------------------------------------
+    match /users/{userEmail} {
+      allow get: if isVerifiedUser()
+        && isValidEmailDocId(userEmail)
+        && (
+          userEmail == callerEmail()
+          || (hasModulePermission('users', 'view') && isUserInCallerScope(existing()))
+        );
+
+      allow list: if isCallerActive()
+        && (
+          (hasModulePermission('users', 'view') && isUserInCallerScope(existing()))
+          || (callerDoc().orgType == 'platform'
+              && (hasModulePermission('compliance', 'view')
+                  || hasModulePermission('compliance', 'approve')
+                  || hasModulePermission('compliance', 'edit'))
+              && (existing().orgType in ['vendor', 'subvendor']
+                  || existing().role in ['COMPLIANCE_MANAGER', 'ADMIN', 'SUPER_ADMIN']))
+        );
+
+      allow create: if isVerifiedUser()
+        && isValidEmailDocId(userEmail)
+        && isValidUserPayload(incoming(), userEmail)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && (
+          // Action A: First-run atomic Super Admin bootstrap
+          (
+            !exists(/databases/$(database)/documents/settings/bootstrap)
+            && existsAfter(/databases/$(database)/documents/settings/bootstrap)
+            && userEmail == callerEmail()
+            && incoming().uid == request.auth.uid
+            && incoming().role == 'SUPER_ADMIN'
+            && incoming().orgType == 'platform'
+            && incoming().orgId == 'platform'
+            && incoming().parentVendorId == null
+            && incoming().status == 'active'
+            && incoming().isActive == true
+            && incoming().isDeleted == false
+          )
+          // Action B: Invited user pre-created by authorized admin
+          || (
+            incoming().uid == null
+            && canManageTargetUserCreate(incoming())
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidEmailDocId(userEmail)
+        && isValidUserPayload(incoming(), userEmail)
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          // Action A: First-login UID link & login metadata by the user themselves
+          (
+            userEmail == callerEmail()
+            && existing().status == 'active'
+            && existing().isActive == true
+            && existing().isDeleted == false
+            && (existing().uid == null || existing().uid == request.auth.uid)
+            && incoming().uid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'uid',
+              'photoUrl',
+              'lastLoginAt',
+              'updatedAt',
+              'updatedBy'
+            ])
+          )
+          // Action B: Admin / scoped manager edits or deactivates user
+          || (
+            canEditOrToggleUser()
+            && incoming().uid == existing().uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'phone',
+              'role',
+              'orgType',
+              'orgId',
+              'orgName',
+              'parentVendorId',
+              'permissions',
+              'status',
+              'isActive',
+              'isDeleted',
+              'updatedAt',
+              'updatedBy'
+            ])
+            && canManageTargetUserUpdate(existing(), incoming())
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /settings/{settingId}
+    // -------------------------------------------------------------------------
+    match /settings/{settingId} {
+      allow get: if isVerifiedUser()
+        && isValidId(settingId)
+        && (settingId == 'bootstrap' || hasModulePermission('settings', 'view'));
+
+      allow list: if isCallerActive() && hasModulePermission('settings', 'view');
+
+      allow create: if isVerifiedUser()
+        && isValidId(settingId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (
+            settingId == 'bootstrap'
+            && !exists(/databases/$(database)/documents/settings/bootstrap)
+            && existsAfter(userDocPath(callerEmail()))
+            && incoming().keys().hasAll([
+              'bootstrappedBy',
+              'bootstrappedEmail',
+              'isActive',
+              'isDeleted',
+              'createdBy',
+              'updatedBy',
+              'createdAt',
+              'updatedAt'
+            ])
+            && incoming().keys().hasOnly([
+              'bootstrappedBy',
+              'bootstrappedEmail',
+              'isActive',
+              'isDeleted',
+              'createdBy',
+              'updatedBy',
+              'createdAt',
+              'updatedAt'
+            ])
+            && incoming().bootstrappedBy == request.auth.uid
+            && incoming().bootstrappedEmail == callerEmail()
+            && incoming().isActive == true
+            && incoming().isDeleted == false
+          )
+          || (settingId != 'bootstrap' && hasModulePermission('settings', 'edit'))
+        );
+
+      allow update: if isCallerActive()
+        && isValidId(settingId)
+        && settingId != 'bootstrap'
+        && hasModulePermission('settings', 'edit')
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /clients/{clientId}
+    // -------------------------------------------------------------------------
+    function isValidClient(data, clientId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'code',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'code',
+          'gst',
+          'pan',
+          'address',
+          'contactPersons',
+          'billingCycle',
+          'paymentTerms',
+          'paymentTermsDays',
+          'invoicePrefix',
+          'logoUrl',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == clientId
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 24
+        && (!('gst' in data) || (data.gst is string && data.gst.size() <= 20))
+        && (!('pan' in data) || (data.pan is string && data.pan.size() <= 16))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('contactPersons' in data) || (data.contactPersons is list && data.contactPersons.size() <= 10))
+        && (!('billingCycle' in data) || (data.billingCycle is string && data.billingCycle.size() <= 32))
+        && (!('paymentTerms' in data) || (data.paymentTerms is string && data.paymentTerms.size() <= 64))
+        && (!('paymentTermsDays' in data) || (data.paymentTermsDays is number && data.paymentTermsDays >= 0 && data.paymentTermsDays <= 365))
+        && (!('invoicePrefix' in data) || (data.invoicePrefix is string && data.invoicePrefix.size() <= 16))
+        && (!('logoUrl' in data) || data.logoUrl == null || (data.logoUrl is string && data.logoUrl.size() <= 512))
+        && data.status in ['active', 'inactive']
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /clients/{clientId} {
+      allow get: if isCallerActive()
+        && isValidId(clientId)
+        && (
+          isPlatformAdmin()
+          || (callerDoc().orgType == 'platform' && (hasModulePermission('clients', 'view') || hasModulePermission('sitesZones', 'view') || hasModulePermission('users', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('employees', 'view')))
+          || (callerDoc().orgType == 'client' && callerDoc().orgId == clientId)
+          || isVendorAssignedToClient(clientId)
+        );
+
+      allow list: if isCallerActive()
+        && (
+          isPlatformAdmin()
+          || (callerDoc().orgType == 'platform' && (hasModulePermission('clients', 'view') || hasModulePermission('sitesZones', 'view') || hasModulePermission('users', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('employees', 'view')))
+          || (callerDoc().orgType == 'client' && existing().id == callerDoc().orgId)
+          || isVendorAssignedToClient(existing().id)
+        );
+
+      allow create: if isCallerActive()
+        && isValidId(clientId)
+        && isValidClient(incoming(), clientId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && callerDoc().orgType == 'platform'
+        && (hasModulePermission('clients', 'create') || (isPlatformAdmin() && hasModulePermission('users', 'create')));
+
+      allow update: if isCallerActive()
+        && isValidId(clientId)
+        && isValidClient(incoming(), clientId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && callerDoc().orgType == 'platform'
+        && (
+          hasModulePermission('clients', 'edit')
+          || (hasModulePermission('clients', 'delete') && isStatusToggleOnly())
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /sites/{siteId}
+    // -------------------------------------------------------------------------
+    function isValidSite(data, siteId) {
+      return data.keys().hasAll([
+          'id',
+          'clientId',
+          'name',
+          'address',
+          'lat',
+          'lng',
+          'zoneId',
+          'shiftIds',
+          'rules',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'clientId',
+          'name',
+          'address',
+          'lat',
+          'lng',
+          'zoneId',
+          'shiftIds',
+          'rules',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == siteId
+        && isValidId(data.clientId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.address is string && data.address.size() >= 2 && data.address.size() <= 300
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.zoneId is string && data.zoneId.size() <= 128
+        && data.shiftIds is list && data.shiftIds.size() <= 50
+        && data.rules is map && data.rules.size() <= 10
+        && data.status in ['active', 'inactive']
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /sites/{siteId} {
+      allow get: if isValidId(siteId)
+        && isClientMasterReadable(existing().clientId)
+        && (hasModulePermission('sitesZones', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+
+      allow list: if isClientMasterReadable(existing().clientId)
+        && (hasModulePermission('sitesZones', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+
+      allow create: if isCallerActive()
+        && isValidId(siteId)
+        && isValidSite(incoming(), siteId)
+        && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && hasModulePermission('sitesZones', 'create')
+        && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId));
+
+      allow update: if isCallerActive()
+        && isValidId(siteId)
+        && isValidSite(incoming(), siteId)
+        && incoming().id == existing().id
+        && incoming().clientId == existing().clientId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          hasModulePermission('sitesZones', 'edit')
+          || (hasModulePermission('sitesZones', 'delete') && isStatusToggleOnly())
+        )
+        && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId));
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /zones/{zoneId}
+    // -------------------------------------------------------------------------
+    function isValidZone(data, zoneId) {
+      return data.keys().hasAll([
+          'id',
+          'clientId',
+          'name',
+          'code',
+          'pincodes',
+          'areas',
+          'distanceBand',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'clientId',
+          'city',
+          'name',
+          'code',
+          'description',
+          'pincodes',
+          'areas',
+          'distanceBand',
+          'pricingModel',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == zoneId
+        && isValidId(data.clientId)
+        && (!('city' in data) || (data.city is string && data.city.size() <= 80))
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 24
+        && (!('description' in data) || (data.description is string && data.description.size() <= 250))
+        && data.pincodes is list && data.pincodes.size() <= 500
+        && data.areas is list && data.areas.size() <= 300
+        && data.distanceBand is map && data.distanceBand.size() <= 5
+        && (!('pricingModel' in data) || data.pricingModel in ['SITE_TO_ZONE', 'ZONE_TO_ZONE'])
+        && data.status in ['active', 'inactive']
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /zones/{zoneId} {
+      allow get: if isValidId(zoneId)
+        && isClientMasterReadable(existing().clientId)
+        && (hasModulePermission('sitesZones', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('billing', 'view'));
+
+      allow list: if isClientMasterReadable(existing().clientId)
+        && (hasModulePermission('sitesZones', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('billing', 'view'));
+
+      allow create: if isCallerActive()
+        && isValidId(zoneId)
+        && isValidZone(incoming(), zoneId)
+        && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && hasModulePermission('sitesZones', 'create')
+        && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId));
+
+      allow update: if isCallerActive()
+        && isValidId(zoneId)
+        && isValidZone(incoming(), zoneId)
+        && incoming().id == existing().id
+        && incoming().clientId == existing().clientId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          hasModulePermission('sitesZones', 'edit')
+          || (hasModulePermission('sitesZones', 'delete') && isStatusToggleOnly())
+        )
+        && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId));
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /shifts/{shiftId}
+    // -------------------------------------------------------------------------
+    function isValidShift(data, shiftId) {
+      return data.keys().hasAll([
+          'id',
+          'clientId',
+          'name',
+          'loginTime',
+          'logoutTime',
+          'tripType',
+          'nightFlag',
+          'days',
+          'bufferMinutes',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'clientId',
+          'name',
+          'loginTime',
+          'logoutTime',
+          'tripType',
+          'nightFlag',
+          'days',
+          'bufferMinutes',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == shiftId
+        && isValidId(data.clientId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.loginTime is string && data.loginTime.size() <= 10
+        && data.logoutTime is string && data.logoutTime.size() <= 10
+        && data.tripType in ['PICKUP', 'DROP', 'BOTH']
+        && data.nightFlag is bool
+        && data.days is list && data.days.size() <= 7
+        && data.bufferMinutes is number && data.bufferMinutes >= 0 && data.bufferMinutes <= 240
+        && data.status in ['active', 'inactive']
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /shifts/{shiftId} {
+      allow get: if isValidId(shiftId)
+        && isClientMasterReadable(existing().clientId)
+        && (hasModulePermission('sitesZones', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+
+      allow list: if isClientMasterReadable(existing().clientId)
+        && (hasModulePermission('sitesZones', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+
+      allow create: if isCallerActive()
+        && isValidId(shiftId)
+        && isValidShift(incoming(), shiftId)
+        && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && hasModulePermission('sitesZones', 'create')
+        && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId));
+
+      allow update: if isCallerActive()
+        && isValidId(shiftId)
+        && isValidShift(incoming(), shiftId)
+        && incoming().id == existing().id
+        && incoming().clientId == existing().clientId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          hasModulePermission('sitesZones', 'edit')
+          || (hasModulePermission('sitesZones', 'delete') && isStatusToggleOnly())
+        )
+        && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId));
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /vehicleTypes/{vehicleTypeId}
+    // -------------------------------------------------------------------------
+    function isValidVehicleType(data, vehicleTypeId) {
+      return data.keys().hasAll([
+          'id',
+          'code',
+          'name',
+          'totalSeats',
+          'usableSeats',
+          'fuelType',
+          'ac',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'code',
+          'name',
+          'totalSeats',
+          'usableSeats',
+          'fuelType',
+          'ac',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == vehicleTypeId
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 24
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.totalSeats is number && data.totalSeats >= 1 && data.totalSeats <= 80
+        && data.usableSeats is number && data.usableSeats >= 1 && data.usableSeats <= data.totalSeats
+        && data.fuelType in ['PETROL', 'DIESEL', 'CNG', 'EV', 'HYBRID']
+        && data.ac is bool
+        && data.status in ['active', 'inactive']
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /vehicleTypes/{vehicleTypeId} {
+      allow get: if isCallerActive()
+        && isValidId(vehicleTypeId)
+        && existing().isDeleted == false
+        && (
+          hasModulePermission('sitesZones', 'view')
+          || hasModulePermission('vehicles', 'view')
+          || hasModulePermission('rateCards', 'view')
+          || hasModulePermission('roster', 'view')
+          || hasModulePermission('trips', 'view')
+        );
+
+      allow list: if isCallerActive()
+        && existing().isDeleted == false
+        && (
+          hasModulePermission('sitesZones', 'view')
+          || hasModulePermission('vehicles', 'view')
+          || hasModulePermission('rateCards', 'view')
+          || hasModulePermission('roster', 'view')
+          || hasModulePermission('trips', 'view')
+        );
+
+      allow create: if isCallerActive()
+        && isValidId(vehicleTypeId)
+        && isValidVehicleType(incoming(), vehicleTypeId)
+        && callerDoc().orgType == 'platform'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && hasModulePermission('sitesZones', 'create');
+
+      allow update: if isCallerActive()
+        && isValidId(vehicleTypeId)
+        && isValidVehicleType(incoming(), vehicleTypeId)
+        && callerDoc().orgType == 'platform'
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          hasModulePermission('sitesZones', 'edit')
+          || (hasModulePermission('sitesZones', 'delete') && isStatusToggleOnly())
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /vendors/{vendorId} (Vendors & Sub-vendors)
+    // -------------------------------------------------------------------------
+    function isValidVendor(data, vendorId) {
+      return data.keys().hasAll([
+          'id',
+          'legalName',
+          'code',
+          'parentVendorId',
+          'level',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'legalName',
+          'tradeName',
+          'code',
+          'parentVendorId',
+          'level',
+          'contactPerson',
+          'phone',
+          'email',
+          'address',
+          'gst',
+          'pan',
+          'bank',
+          'tdsApplicable',
+          'tdsPct',
+          'gstApplicable',
+          'gstPct',
+          'paymentTerms',
+          'clientIds',
+          'zoneIds',
+          'siteIds',
+          'clientAssignments',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == vendorId
+        && data.legalName is string && data.legalName.size() >= 2 && data.legalName.size() <= 120
+        && (!('tradeName' in data) || (data.tradeName is string && data.tradeName.size() <= 120))
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 24
+        && data.level in ['vendor', 'subvendor']
+        && (
+          (data.level == 'vendor' && data.parentVendorId == null)
+          || (data.level == 'subvendor' && isValidId(data.parentVendorId))
+        )
+        && (!('contactPerson' in data) || (data.contactPerson is string && data.contactPerson.size() <= 100))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 24))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('gst' in data) || (data.gst is string && data.gst.size() <= 20))
+        && (!('pan' in data) || (data.pan is string && data.pan.size() <= 16))
+        && (!('bank' in data) || (data.bank is map && data.bank.size() <= 10))
+        && (!('tdsApplicable' in data) || data.tdsApplicable is bool)
+        && (!('tdsPct' in data) || (data.tdsPct is number && data.tdsPct >= 0 && data.tdsPct <= 100))
+        && (!('gstApplicable' in data) || data.gstApplicable is bool)
+        && (!('gstPct' in data) || (data.gstPct is number && data.gstPct >= 0 && data.gstPct <= 100))
+        && (!('paymentTerms' in data) || (data.paymentTerms is string && data.paymentTerms.size() <= 64))
+        && (!('clientIds' in data) || (data.clientIds is list && data.clientIds.size() <= 200))
+        && (!('zoneIds' in data) || (data.zoneIds is list && data.zoneIds.size() <= 200))
+        && (!('siteIds' in data) || (data.siteIds is list && data.siteIds.size() <= 200))
+        && (!('clientAssignments' in data) || (data.clientAssignments is list && data.clientAssignments.size() <= 200))
+        && data.status in ['Draft', 'Pending Compliance', 'Active', 'Suspended', 'Blacklisted', 'active', 'inactive']
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /vendors/{vendorId} {
+      allow get: if isCallerActive()
+        && isValidId(vendorId)
+        && (
+          isPlatformAdmin()
+          || (callerDoc().orgType == 'platform' && (hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('users', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('compliance', 'view')))
+          || callerDoc().orgId == vendorId
+          || (callerDoc().orgType == 'vendor' && existing().parentVendorId == callerDoc().orgId)
+        );
+
+      allow list: if isCallerActive()
+        && (
+          isPlatformAdmin()
+          || (callerDoc().orgType == 'platform' && (hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('users', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('compliance', 'view')))
+          || (callerDoc().orgType == 'vendor' && (existing().id == callerDoc().orgId || existing().parentVendorId == callerDoc().orgId))
+          || (callerDoc().orgType == 'subvendor' && existing().id == callerDoc().orgId)
+        );
+
+      allow create: if isCallerActive()
+        && isValidId(vendorId)
+        && isValidVendor(incoming(), vendorId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (incoming().level == 'vendor'
+              && callerDoc().orgType == 'platform'
+              && (hasModulePermission('vendors', 'create') || (isPlatformAdmin() && hasModulePermission('users', 'create'))))
+          || (incoming().level == 'subvendor'
+              && (
+                (callerDoc().orgType == 'platform' && (hasModulePermission('subVendors', 'create') || (isPlatformAdmin() && hasModulePermission('users', 'create'))))
+                || (isVendorAdmin() && hasModulePermission('subVendors', 'create') && incoming().parentVendorId == callerDoc().orgId)
+              ))
+        );
+
+      allow update: if isCallerActive()
+        && isValidId(vendorId)
+        && isValidVendor(incoming(), vendorId)
+        && incoming().id == existing().id
+        && incoming().level == existing().level
+        && incoming().parentVendorId == existing().parentVendorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (callerDoc().orgType == 'platform'
+              && (
+                hasModulePermission('vendors', 'edit')
+                || ((hasModulePermission('vendors', 'delete') || hasModulePermission('vendors', 'approve')) && isStatusToggleOnly())
+              ))
+          || (existing().level == 'subvendor'
+              && callerDoc().orgType == 'platform'
+              && (
+                hasModulePermission('subVendors', 'edit')
+                || ((hasModulePermission('subVendors', 'delete') || hasModulePermission('subVendors', 'approve')) && isStatusToggleOnly())
+              ))
+          || (existing().level == 'subvendor'
+              && isVendorAdmin()
+              && existing().parentVendorId == callerDoc().orgId
+              && (
+                hasModulePermission('subVendors', 'edit')
+                || (hasModulePermission('subVendors', 'delete') && isStatusToggleOnly())
+              ))
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /documents/{docId} (Vendor, Sub-vendor, Vehicle & Driver Compliance Docs)
+    // -------------------------------------------------------------------------
+    function isValidDocumentRecord(data, docId) {
+      return data.keys().hasAll([
+          'id',
+          'entityType',
+          'entityId',
+          'ownerVendorId',
+          'parentVendorId',
+          'docType',
+          'fileUrl',
+          'status',
+          'version',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'entityType',
+          'entityId',
+          'entityLabel',
+          'ownerVendorId',
+          'parentVendorId',
+          'docTypeId',
+          'docType',
+          'docNumber',
+          'issueDate',
+          'expiryDate',
+          'fileUrl',
+          'fileName',
+          'mimeType',
+          'fileSizeBytes',
+          'storagePath',
+          'status',
+          'reviewedBy',
+          'reviewedAt',
+          'rejectReason',
+          'version',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == docId
+        && data.entityType in ['vendor', 'subvendor', 'vehicle', 'driver']
+        && isValidId(data.entityId)
+        && (!('entityLabel' in data) || (data.entityLabel is string && data.entityLabel.size() <= 160))
+        && isValidId(data.ownerVendorId)
+        && (data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (!('docTypeId' in data) || data.docTypeId == null || isValidId(data.docTypeId))
+        && data.docType is string && data.docType.size() >= 2 && data.docType.size() <= 80
+        && (!('docNumber' in data) || (data.docNumber is string && data.docNumber.size() <= 64))
+        && (!('issueDate' in data) || (data.issueDate is string && data.issueDate.size() <= 32))
+        && (!('expiryDate' in data) || (data.expiryDate is string && data.expiryDate.size() <= 32))
+        && data.fileUrl is string && data.fileUrl.size() >= 5 && data.fileUrl.size() <= 1024
+        && (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 200))
+        && (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 100))
+        && (!('fileSizeBytes' in data) || (data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 5242880))
+        && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 512))
+        && data.status in ['Uploaded', 'Under Review', 'Approved', 'Rejected', 'Expired', 'Pending', 'Verified']
+        && (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
+        && (!('reviewedAt' in data) || data.reviewedAt == null || (data.reviewedAt is string && data.reviewedAt.size() <= 64))
+        && (!('rejectReason' in data) || data.rejectReason == null || (data.rejectReason is string && data.rejectReason.size() <= 300))
+        && data.version is number && data.version >= 1 && data.version <= 1000
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    function isDocumentInCallerScope(data) {
+      return (callerDoc().orgType == 'platform'
+          && (hasModulePermission('vendors', 'view')
+              || hasModulePermission('subVendors', 'view')
+              || hasModulePermission('compliance', 'view')
+              || hasModulePermission('vehicles', 'view')
+              || hasModulePermission('drivers', 'view')))
+        || (callerDoc().orgType == 'vendor'
+            && (data.ownerVendorId == callerDoc().orgId || data.parentVendorId == callerDoc().orgId))
+        || (callerDoc().orgType == 'subvendor'
+            && data.ownerVendorId == callerDoc().orgId);
+    }
+
+    match /documents/{docId} {
+      allow get: if isCallerActive()
+        && isValidId(docId)
+        && isDocumentInCallerScope(existing());
+
+      allow list: if isCallerActive()
+        && isDocumentInCallerScope(existing());
+
+      allow create: if isCallerActive()
+        && isValidId(docId)
+        && isValidDocumentRecord(incoming(), docId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (callerDoc().orgType == 'platform'
+              && incoming().status in ['Uploaded', 'Pending']
+              && (hasModulePermission('vendors', 'create')
+                  || hasModulePermission('vendors', 'edit')
+                  || hasModulePermission('subVendors', 'create')
+                  || hasModulePermission('subVendors', 'edit')
+                  || hasModulePermission('vehicles', 'create')
+                  || hasModulePermission('vehicles', 'edit')
+                  || hasModulePermission('drivers', 'create')
+                  || hasModulePermission('drivers', 'edit')
+                  || hasModulePermission('compliance', 'create')
+                  || hasModulePermission('compliance', 'edit')))
+          || (callerDoc().orgType == 'vendor'
+              && incoming().status in ['Uploaded', 'Pending']
+              && (!('reviewedBy' in incoming()) || incoming().reviewedBy == null)
+              && (incoming().ownerVendorId == callerDoc().orgId || incoming().parentVendorId == callerDoc().orgId)
+              && (hasModulePermission('subVendors', 'create')
+                  || hasModulePermission('subVendors', 'edit')
+                  || hasModulePermission('vehicles', 'create')
+                  || hasModulePermission('vehicles', 'edit')
+                  || hasModulePermission('drivers', 'create')
+                  || hasModulePermission('drivers', 'edit')
+                  || hasModulePermission('compliance', 'create')
+                  || hasModulePermission('compliance', 'edit')))
+          || (callerDoc().orgType == 'subvendor'
+              && incoming().status in ['Uploaded', 'Pending']
+              && (!('reviewedBy' in incoming()) || incoming().reviewedBy == null)
+              && incoming().ownerVendorId == callerDoc().orgId
+              && (hasModulePermission('compliance', 'create')
+                  || hasModulePermission('compliance', 'edit')
+                  || hasModulePermission('vehicles', 'create')
+                  || hasModulePermission('vehicles', 'edit')
+                  || hasModulePermission('drivers', 'create')
+                  || hasModulePermission('drivers', 'edit')))
+        );
+
+      allow update: if isCallerActive()
+        && isValidId(docId)
+        && isValidDocumentRecord(incoming(), docId)
+        && incoming().id == existing().id
+        && incoming().entityType == existing().entityType
+        && incoming().entityId == existing().entityId
+        && incoming().ownerVendorId == existing().ownerVendorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (callerDoc().orgType == 'platform'
+              && (hasModulePermission('vendors', 'approve')
+                  || hasModulePermission('subVendors', 'approve')
+                  || hasModulePermission('vehicles', 'approve')
+                  || hasModulePermission('drivers', 'approve')
+                  || hasModulePermission('compliance', 'approve')
+                  || hasModulePermission('compliance', 'edit')))
+          || (callerDoc().orgType == 'vendor'
+              && incoming().status in ['Uploaded', 'Pending', 'Expired']
+              && (existing().ownerVendorId == callerDoc().orgId || existing().parentVendorId == callerDoc().orgId)
+              && (hasModulePermission('subVendors', 'edit')
+                  || hasModulePermission('vehicles', 'edit')
+                  || hasModulePermission('drivers', 'edit')
+                  || hasModulePermission('compliance', 'edit')))
+          || (callerDoc().orgType == 'subvendor'
+              && incoming().status in ['Uploaded', 'Pending', 'Expired']
+              && existing().ownerVendorId == callerDoc().orgId
+              && (hasModulePermission('compliance', 'edit')
+                  || hasModulePermission('vehicles', 'edit')
+                  || hasModulePermission('drivers', 'edit')))
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /complianceDocTypes/{docTypeId} (Configurable Compliance Document Master)
+    // -------------------------------------------------------------------------
+    function isValidComplianceDocType(data, docTypeId) {
+      return data.keys().hasAll([
+          'id',
+          'entityType',
+          'code',
+          'name',
+          'mandatory',
+          'hasExpiry',
+          'applicableClientIds',
+          'reminderDays',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'entityType',
+          'code',
+          'name',
+          'mandatory',
+          'hasExpiry',
+          'applicableClientIds',
+          'reminderDays',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == docTypeId
+        && data.entityType in ['vehicle', 'driver', 'vendor']
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 48
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.mandatory is bool
+        && data.hasExpiry is bool
+        && data.applicableClientIds is list && data.applicableClientIds.size() <= 200
+        && data.reminderDays is list && data.reminderDays.size() <= 10
+        && data.status in ['active', 'inactive']
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /complianceDocTypes/{docTypeId} {
+      allow get: if isCallerActive()
+        && isValidId(docTypeId)
+        && (hasModulePermission('compliance', 'view')
+            || hasModulePermission('vendors', 'view')
+            || hasModulePermission('subVendors', 'view')
+            || hasModulePermission('vehicles', 'view')
+            || hasModulePermission('drivers', 'view')
+            || hasModulePermission('settings', 'view'));
+
+      allow list: if isCallerActive()
+        && (hasModulePermission('compliance', 'view')
+            || hasModulePermission('vendors', 'view')
+            || hasModulePermission('subVendors', 'view')
+            || hasModulePermission('vehicles', 'view')
+            || hasModulePermission('drivers', 'view')
+            || hasModulePermission('settings', 'view'));
+
+      allow create: if isCallerActive()
+        && isValidId(docTypeId)
+        && isValidComplianceDocType(incoming(), docTypeId)
+        && callerDoc().orgType == 'platform'
+        && (hasModulePermission('compliance', 'create')
+            || hasModulePermission('compliance', 'edit')
+            || hasModulePermission('settings', 'create')
+            || hasModulePermission('settings', 'edit'))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isCallerActive()
+        && isValidId(docTypeId)
+        && isValidComplianceDocType(incoming(), docTypeId)
+        && callerDoc().orgType == 'platform'
+        && (hasModulePermission('compliance', 'edit')
+            || (hasModulePermission('compliance', 'delete') && isStatusToggleOnly())
+            || hasModulePermission('settings', 'edit'))
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /rateCards/{rateCardId} (Strict Rate Card Isolation)
+    // Vendors NEVER see CLIENT rate cards.
+    // Sub-vendors NEVER see CLIENT or VENDOR rate cards.
+    // -------------------------------------------------------------------------
+    function isRateCardReadable(data) {
+      return hasModulePermission('rateCards', 'view') && (
+        callerDoc().orgType == 'platform'
+        || (callerDoc().orgType == 'client'
+            && data.type == 'CLIENT'
+            && callerDoc().orgId in data.clientIds)
+        || (callerDoc().orgType == 'vendor'
+            && (
+              (data.type == 'VENDOR' && data.partyId == callerDoc().orgId)
+              || (data.type == 'SUB_VENDOR' && 'parentVendorId' in data && data.parentVendorId == callerDoc().orgId)
+            ))
+        || (callerDoc().orgType == 'subvendor'
+            && data.type == 'SUB_VENDOR'
+            && data.partyId == callerDoc().orgId)
+      );
+    }
+
+    function isValidRateCard(data, rcId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'type',
+          'partyId',
+          'clientIds',
+          'version',
+          'effectiveFrom',
+          'status',
+          'slabs',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'seriesId',
+          'name',
+          'type',
+          'partyId',
+          'parentVendorId',
+          'clientIds',
+          'version',
+          'effectiveFrom',
+          'effectiveTo',
+          'status',
+          'remarks',
+          'pricingMode',
+          'distanceSlabs',
+          'extraPerKm',
+          'clubbingRule',
+          'slabs',
+          'penalties',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == rcId
+        && (!('seriesId' in data) || isValidId(data.seriesId))
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.type in ['CLIENT', 'VENDOR', 'SUB_VENDOR']
+        && isValidId(data.partyId)
+        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && data.clientIds is list && data.clientIds.size() <= 100
+        && data.version is number && data.version >= 1
+        && data.effectiveFrom is string && data.effectiveFrom.size() >= 8 && data.effectiveFrom.size() <= 32
+        && (!('effectiveTo' in data) || (data.effectiveTo is string && data.effectiveTo.size() <= 32))
+        && data.status in ['Draft', 'Active', 'Expired', 'Archived', 'active', 'inactive']
+        && (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 500))
+        && (!('pricingMode' in data) || data.pricingMode in ['ZONE_FIXED', 'DISTANCE_SLAB'])
+        && (!('distanceSlabs' in data) || (data.distanceSlabs is list && data.distanceSlabs.size() <= 50))
+        && (!('extraPerKm' in data) || (data.extraPerKm is number && data.extraPerKm >= 0))
+        && (!('clubbingRule' in data) || (data.clubbingRule is map && data.clubbingRule.size() <= 10))
+        && data.slabs is list && data.slabs.size() <= 500
+        && (!('penalties' in data) || (data.penalties is list && data.penalties.size() <= 50))
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /rateCards/{rateCardId} {
+      allow get: if isCallerActive()
+        && isValidId(rateCardId)
+        && isRateCardReadable(existing());
+
+      allow list: if isCallerActive()
+        && isRateCardReadable(existing());
+
+      allow create: if isCallerActive()
+        && isValidId(rateCardId)
+        && isValidRateCard(incoming(), rateCardId)
+        && hasModulePermission('rateCards', 'create')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && (
+          incoming().status == 'Draft'
+          || (incoming().status == 'Active' && (hasModulePermission('rateCards', 'approve') || hasModulePermission('rateCards', 'create')))
+        )
+        && (
+          callerDoc().orgType == 'platform'
+          || (callerDoc().orgType == 'vendor'
+              && incoming().type == 'SUB_VENDOR'
+              && 'parentVendorId' in incoming()
+              && incoming().parentVendorId == callerDoc().orgId)
+        );
+
+      allow update: if isCallerActive()
+        && isValidId(rateCardId)
+        && isValidRateCard(incoming(), rateCardId)
+        && (
+          hasModulePermission('rateCards', 'edit')
+          || hasModulePermission('rateCards', 'approve')
+          || (hasModulePermission('rateCards', 'create') && incoming().status == 'Expired')
+        )
+        && incoming().id == existing().id
+        && incoming().type == existing().type
+        && incoming().partyId == existing().partyId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          // Draft cards may be edited or activated
+          existing().status == 'Draft'
+          // Active cards can NEVER be edited in place; only expired/archived when a new version replaces them
+          || (
+            existing().status in ['Active', 'active']
+            && incoming().status in ['Expired', 'Archived']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'effectiveTo',
+              'isActive',
+              'updatedAt',
+              'updatedBy'
+            ])
+          )
+        )
+        && (
+          callerDoc().orgType == 'platform'
+          || (callerDoc().orgType == 'vendor'
+              && existing().type == 'SUB_VENDOR'
+              && 'parentVendorId' in existing()
+              && existing().parentVendorId == callerDoc().orgId)
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 5: Fleet Management (/vehicles, /drivers, /driverVehicleMappings, /fleetAvailability)
+    // -------------------------------------------------------------------------
+    function isVendorAssetInScope(data) {
+      return callerDoc().orgType == 'platform'
+        || (callerDoc().orgType == 'vendor'
+            && (('ownerVendorId' in data && data.ownerVendorId == callerDoc().orgId)
+                || ('parentVendorId' in data && data.parentVendorId == callerDoc().orgId)))
+        || (callerDoc().orgType == 'subvendor'
+            && 'ownerVendorId' in data
+            && data.ownerVendorId == callerDoc().orgId);
+    }
+
+    function canManageFleetAssetScope(ownerVendorId, parentVendorId) {
+      return callerDoc().orgType == 'platform'
+        || (callerDoc().orgType == 'vendor'
+            && (ownerVendorId == callerDoc().orgId || parentVendorId == callerDoc().orgId))
+        || (callerDoc().orgType == 'subvendor'
+            && ownerVendorId == callerDoc().orgId);
+    }
+
+    function isValidVehicle(data, vehicleId) {
+      return data.keys().hasAll([
+          'id',
+          'regNo',
+          'vehicleTypeId',
+          'fuelType',
+          'seatingCapacity',
+          'ownerVendorId',
+          'status',
+          'complianceStatus',
+          'allocatable',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'regNo',
+          'vehicleTypeId',
+          'make',
+          'model',
+          'year',
+          'fuelType',
+          'seatingCapacity',
+          'colour',
+          'ownerVendorId',
+          'parentVendorId',
+          'gpsDeviceId',
+          'status',
+          'assignedClientIds',
+          'assignedZoneIds',
+          'defaultDriverId',
+          'currentDutyDriverId',
+          'currentDutyDate',
+          'currentDutyCheckInAt',
+          'lastPhoneLocation',
+          'complianceStatus',
+          'allocatable',
+          'notes',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == vehicleId
+        && data.regNo is string && data.regNo.size() >= 4 && data.regNo.size() <= 24
+        && isValidId(data.vehicleTypeId)
+        && (!('make' in data) || (data.make is string && data.make.size() <= 60))
+        && (!('model' in data) || (data.model is string && data.model.size() <= 60))
+        && (!('year' in data) || data.year == null || (data.year is number && data.year >= 1990 && data.year <= 2050))
+        && data.fuelType in ['PETROL', 'DIESEL', 'CNG', 'EV', 'HYBRID']
+        && data.seatingCapacity is number && data.seatingCapacity >= 1 && data.seatingCapacity <= 80
+        && (!('colour' in data) || (data.colour is string && data.colour.size() <= 40))
+        && isValidId(data.ownerVendorId)
+        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (!('gpsDeviceId' in data) || (data.gpsDeviceId is string && data.gpsDeviceId.size() <= 64))
+        && data.status in ['Active', 'Under Maintenance', 'Inactive', 'Blocked']
+        && (!('assignedClientIds' in data) || (data.assignedClientIds is list && data.assignedClientIds.size() <= 100))
+        && (!('assignedZoneIds' in data) || (data.assignedZoneIds is list && data.assignedZoneIds.size() <= 200))
+        && (!('defaultDriverId' in data) || data.defaultDriverId == null || isValidId(data.defaultDriverId))
+        && (!('currentDutyDriverId' in data) || data.currentDutyDriverId == null || isValidId(data.currentDutyDriverId))
+        && (!('currentDutyDate' in data) || data.currentDutyDate == null || (data.currentDutyDate is string && data.currentDutyDate.size() <= 32))
+        && (!('currentDutyCheckInAt' in data) || data.currentDutyCheckInAt == null || (data.currentDutyCheckInAt is string && data.currentDutyCheckInAt.size() <= 64))
+        && (!('lastPhoneLocation' in data) || data.lastPhoneLocation == null || (data.lastPhoneLocation is map && data.lastPhoneLocation.size() <= 8))
+        && data.complianceStatus in ['Compliant', 'Pending Compliance', 'Expired Docs', 'Non-Compliant']
+        && data.allocatable is bool
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /vehicles/{vehicleId} {
+      allow get: if isCallerActive()
+        && isValidId(vehicleId)
+        && isVendorAssetInScope(existing())
+        && (hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+
+      allow list: if isCallerActive()
+        && isVendorAssetInScope(existing())
+        && (hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+
+      allow create: if isCallerActive()
+        && isValidId(vehicleId)
+        && isValidVehicle(incoming(), vehicleId)
+        && hasModulePermission('vehicles', 'create')
+        && exists(vendorDocPath(incoming().ownerVendorId))
+        && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isCallerActive()
+        && isValidId(vehicleId)
+        && isValidVehicle(incoming(), vehicleId)
+        && (
+          hasModulePermission('vehicles', 'edit')
+          || (hasModulePermission('vehicles', 'delete') && isStatusToggleOnly())
+          || hasModulePermission('compliance', 'approve')
+          || hasModulePermission('compliance', 'edit')
+        )
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId)
+        && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId);
+
+      allow delete: if false;
+    }
+
+    function isValidDriver(data, driverId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'phone',
+          'licenceNo',
+          'licenceExpiry',
+          'ownerVendorId',
+          'status',
+          'complianceStatus',
+          'allocatable',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'phone',
+          'alternatePhone',
+          'email',
+          'dob',
+          'bloodGroup',
+          'address',
+          'photoUrl',
+          'licenceNo',
+          'licenceType',
+          'licenceExpiry',
+          'aadhaarLast4',
+          'policeVerificationStatus',
+          'backgroundCheckStatus',
+          'badgeNumber',
+          'ownerVendorId',
+          'parentVendorId',
+          'status',
+          'joiningDate',
+          'defaultVehicleId',
+          'currentDutyVehicleId',
+          'currentDutyDate',
+          'complianceStatus',
+          'allocatable',
+          'performance',
+          'notes',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == driverId
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 24
+        && (!('alternatePhone' in data) || (data.alternatePhone is string && data.alternatePhone.size() <= 24))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('dob' in data) || (data.dob is string && data.dob.size() <= 32))
+        && (!('bloodGroup' in data) || (data.bloodGroup is string && data.bloodGroup.size() <= 12))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 1024))
+        && data.licenceNo is string && data.licenceNo.size() >= 4 && data.licenceNo.size() <= 40
+        && (!('licenceType' in data) || (data.licenceType is string && data.licenceType.size() <= 40))
+        && data.licenceExpiry is string && data.licenceExpiry.size() >= 8 && data.licenceExpiry.size() <= 32
+        && (!('aadhaarLast4' in data) || (data.aadhaarLast4 is string && data.aadhaarLast4.size() <= 4 && data.aadhaarLast4.matches('^([0-9]{4})?$')))
+        && (!('policeVerificationStatus' in data) || data.policeVerificationStatus in ['Pending', 'Verified', 'Expired', 'Rejected'])
+        && (!('backgroundCheckStatus' in data) || data.backgroundCheckStatus in ['Pending', 'Verified', 'Failed', 'Not Initiated'])
+        && (!('badgeNumber' in data) || (data.badgeNumber is string && data.badgeNumber.size() <= 40))
+        && isValidId(data.ownerVendorId)
+        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && data.status in ['Active', 'Inactive', 'Blocked', 'Pending Compliance']
+        && (!('joiningDate' in data) || (data.joiningDate is string && data.joiningDate.size() <= 32))
+        && (!('defaultVehicleId' in data) || data.defaultVehicleId == null || isValidId(data.defaultVehicleId))
+        && (!('currentDutyVehicleId' in data) || data.currentDutyVehicleId == null || isValidId(data.currentDutyVehicleId))
+        && (!('currentDutyDate' in data) || data.currentDutyDate == null || (data.currentDutyDate is string && data.currentDutyDate.size() <= 32))
+        && data.complianceStatus in ['Compliant', 'Pending Compliance', 'Expired Docs', 'Non-Compliant']
+        && data.allocatable is bool
+        && (!('performance' in data) || (data.performance is map && data.performance.size() <= 8))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /drivers/{driverId} {
+      allow get: if isCallerActive()
+        && isValidId(driverId)
+        && isVendorAssetInScope(existing())
+        && (hasModulePermission('drivers', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+
+      allow list: if isCallerActive()
+        && isVendorAssetInScope(existing())
+        && (hasModulePermission('drivers', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+
+      allow create: if isCallerActive()
+        && isValidId(driverId)
+        && isValidDriver(incoming(), driverId)
+        && hasModulePermission('drivers', 'create')
+        && exists(vendorDocPath(incoming().ownerVendorId))
+        && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isCallerActive()
+        && isValidId(driverId)
+        && isValidDriver(incoming(), driverId)
+        && (
+          hasModulePermission('drivers', 'edit')
+          || (hasModulePermission('drivers', 'delete') && isStatusToggleOnly())
+          || hasModulePermission('vehicles', 'edit')
+          || hasModulePermission('compliance', 'approve')
+          || hasModulePermission('compliance', 'edit')
+        )
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId)
+        && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId);
+
+      allow delete: if false;
+    }
+
+    function isValidDriverVehicleMapping(data, mappingId) {
+      return data.keys().hasAll([
+          'id',
+          'vehicleId',
+          'regNo',
+          'driverId',
+          'driverName',
+          'ownerVendorId',
+          'mappingType',
+          'assignedFrom',
+          'isCurrent',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'vehicleId',
+          'regNo',
+          'driverId',
+          'driverName',
+          'ownerVendorId',
+          'parentVendorId',
+          'mappingType',
+          'dutyDate',
+          'assignedFrom',
+          'assignedTo',
+          'isCurrent',
+          'locationSource',
+          'notes',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == mappingId
+        && isValidId(data.vehicleId)
+        && data.regNo is string && data.regNo.size() >= 4 && data.regNo.size() <= 24
+        && isValidId(data.driverId)
+        && data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 120
+        && isValidId(data.ownerVendorId)
+        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && data.mappingType in ['DEFAULT_ASSIGNMENT', 'DAILY_DUTY_CHECKIN']
+        && (!('dutyDate' in data) || data.dutyDate == null || (data.dutyDate is string && data.dutyDate.size() <= 32))
+        && data.assignedFrom is string && data.assignedFrom.size() >= 8 && data.assignedFrom.size() <= 64
+        && (!('assignedTo' in data) || data.assignedTo == null || (data.assignedTo is string && data.assignedTo.size() <= 64))
+        && data.isCurrent is bool
+        && (!('locationSource' in data) || data.locationSource in ['DRIVER_PHONE', 'GPS_DEVICE', 'MANUAL'])
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /driverVehicleMappings/{mappingId} {
+      allow get: if isCallerActive()
+        && isValidId(mappingId)
+        && isVendorAssetInScope(existing())
+        && (hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('trips', 'view'));
+
+      allow list: if isCallerActive()
+        && isVendorAssetInScope(existing())
+        && (hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('trips', 'view'));
+
+      allow create: if isCallerActive()
+        && isValidId(mappingId)
+        && isValidDriverVehicleMapping(incoming(), mappingId)
+        && (hasModulePermission('vehicles', 'create') || hasModulePermission('vehicles', 'edit') || hasModulePermission('drivers', 'create') || hasModulePermission('drivers', 'edit'))
+        && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isCallerActive()
+        && isValidId(mappingId)
+        && isValidDriverVehicleMapping(incoming(), mappingId)
+        && (hasModulePermission('vehicles', 'edit') || hasModulePermission('drivers', 'edit'))
+        && incoming().id == existing().id
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().driverId == existing().driverId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId);
+
+      allow delete: if false;
+    }
+
+    function isValidFleetAvailability(data, availId) {
+      return data.keys().hasAll([
+          'id',
+          'assetType',
+          'assetId',
+          'assetLabel',
+          'ownerVendorId',
+          'startDate',
+          'endDate',
+          'reason',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'assetType',
+          'assetId',
+          'assetLabel',
+          'ownerVendorId',
+          'parentVendorId',
+          'startDate',
+          'endDate',
+          'reason',
+          'notes',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == availId
+        && data.assetType in ['vehicle', 'driver']
+        && isValidId(data.assetId)
+        && data.assetLabel is string && data.assetLabel.size() >= 1 && data.assetLabel.size() <= 120
+        && isValidId(data.ownerVendorId)
+        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && data.startDate is string && data.startDate.size() >= 8 && data.startDate.size() <= 32
+        && data.endDate is string && data.endDate.size() >= 8 && data.endDate.size() <= 32
+        && data.reason in ['Maintenance', 'Leave', 'Breakdown', 'Compliance Hold', 'Training', 'Other']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.status in ['Active', 'Cancelled']
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /fleetAvailability/{availabilityId} {
+      allow get: if isCallerActive()
+        && isValidId(availabilityId)
+        && isVendorAssetInScope(existing())
+        && (hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('roster', 'view'));
+
+      allow list: if isCallerActive()
+        && isVendorAssetInScope(existing())
+        && (hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('roster', 'view'));
+
+      allow create: if isCallerActive()
+        && isValidId(availabilityId)
+        && isValidFleetAvailability(incoming(), availabilityId)
+        && (hasModulePermission('vehicles', 'create') || hasModulePermission('vehicles', 'edit') || hasModulePermission('drivers', 'create') || hasModulePermission('drivers', 'edit'))
+        && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isCallerActive()
+        && isValidId(availabilityId)
+        && isValidFleetAvailability(incoming(), availabilityId)
+        && (hasModulePermission('vehicles', 'edit') || hasModulePermission('drivers', 'edit') || hasModulePermission('vehicles', 'delete') || hasModulePermission('drivers', 'delete'))
+        && incoming().id == existing().id
+        && incoming().assetId == existing().assetId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId);
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /employees/{empDocId}
+    // -------------------------------------------------------------------------
+    function isValidEmployee(data, empDocId) {
+      return data.keys().hasAll([
+          'id',
+          'employeeId',
+          'name',
+          'gender',
+          'phone',
+          'clientId',
+          'siteId',
+          'homeAddress',
+          'zoneId',
+          'defaultShiftId',
+          'specialNeeds',
+          'escortRequired',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'employeeId',
+          'name',
+          'gender',
+          'phone',
+          'email',
+          'clientId',
+          'department',
+          'siteId',
+          'homeAddress',
+          'pincode',
+          'lat',
+          'lng',
+          'zoneId',
+          'defaultShiftId',
+          'pickupPoint',
+          'preferredDropPoint',
+          'specialNeeds',
+          'escortRequired',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == empDocId
+        && data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 64
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.gender in ['Male', 'Female', 'Other']
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 24
+        && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 160))
+        && isValidId(data.clientId)
+        && (!('department' in data) || data.department == null || (data.department is string && data.department.size() <= 80))
+        && isValidId(data.siteId)
+        && data.homeAddress is string && data.homeAddress.size() >= 2 && data.homeAddress.size() <= 300
+        && (!('pincode' in data) || data.pincode == null || (data.pincode is string && data.pincode.size() <= 16))
+        && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && data.zoneId is string && data.zoneId.size() <= 128
+        && isValidId(data.defaultShiftId)
+        && (!('pickupPoint' in data) || data.pickupPoint == null || (data.pickupPoint is string && data.pickupPoint.size() <= 200))
+        && (!('preferredDropPoint' in data) || data.preferredDropPoint == null || (data.preferredDropPoint is string && data.preferredDropPoint.size() <= 200))
+        && data.specialNeeds is bool
+        && data.escortRequired is bool
+        && data.status in ['Active', 'Inactive']
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /employees/{empDocId} {
+      allow get: if isValidId(empDocId)
+        && isClientMasterReadable(existing().clientId)
+        && (hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+
+      allow list: if isClientMasterReadable(existing().clientId)
+        && (hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+
+      allow create: if isCallerActive()
+        && isValidId(empDocId)
+        && isValidEmployee(incoming(), empDocId)
+        && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && hasModulePermission('employees', 'create')
+        && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId));
+
+      allow update: if isCallerActive()
+        && isValidId(empDocId)
+        && isValidEmployee(incoming(), empDocId)
+        && incoming().id == existing().id
+        && incoming().clientId == existing().clientId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          hasModulePermission('employees', 'edit')
+          || (hasModulePermission('employees', 'delete') && isStatusToggleOnly())
+          || (hasModulePermission('employees', 'create') && isValidEmployee(incoming(), empDocId))
+        )
+        && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId));
+
+      allow delete: if false;
+    }
+
+    function isTripInCallerScope(data) {
+      return callerDoc().orgType == 'platform'
+        || (callerDoc().orgType == 'client' && 'clientId' in data && data.clientId == callerDoc().orgId)
+        || (callerDoc().orgType == 'vendor' && 'vendorId' in data && data.vendorId == callerDoc().orgId)
+        || (callerDoc().orgType == 'subvendor' && 'subVendorId' in data && data.subVendorId == callerDoc().orgId);
+    }
+
+    match /trips/{tripId} {
+      allow get: if isCallerActive()
+        && isValidId(tripId)
+        && isTripInCallerScope(existing());
+
+      allow list: if isCallerActive()
+        && isTripInCallerScope(existing());
+
+      allow write: if false;
+    }
+
+    function isAlertInCallerScope(data) {
+      return callerDoc().orgType == 'platform'
+        || (callerDoc().orgType == 'vendor' && 'vendorId' in data && data.vendorId == callerDoc().orgId)
+        || (callerDoc().orgType == 'subvendor' && 'subVendorId' in data && data.subVendorId == callerDoc().orgId);
+    }
+
+    match /alerts/{alertId} {
+      allow get: if isCallerActive()
+        && isValidId(alertId)
+        && isAlertInCallerScope(existing());
+
+      allow list: if isCallerActive()
+        && isAlertInCallerScope(existing());
+
+      allow write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /notifications/{notificationId}
+    // -------------------------------------------------------------------------
+    match /notifications/{notificationId} {
+      allow get: if isCallerActive()
+        && isValidId(notificationId)
+        && existing().userId == request.auth.uid;
+
+      allow list: if isCallerActive()
+        && existing().userId == request.auth.uid;
+
+      allow create: if isCallerActive()
+        && isValidId(notificationId)
+        && (hasModulePermission('users', 'create')
+            || hasModulePermission('compliance', 'approve')
+            || hasModulePermission('compliance', 'edit')
+            || hasModulePermission('compliance', 'create')
+            || hasModulePermission('vehicles', 'edit')
+            || hasModulePermission('drivers', 'edit'))
+        && incoming().keys().hasAll([
+          'userId',
+          'type',
+          'message',
+          'read',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'userId',
+          'type',
+          'message',
+          'read',
+          'link',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && incoming().userId is string && incoming().userId.size() <= 128
+        && incoming().type is string && incoming().type.size() <= 48
+        && incoming().message is string && incoming().message.size() <= 300
+        && (!('link' in incoming()) || (incoming().link is string && incoming().link.size() <= 200))
+        && incoming().read is bool
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isCallerActive()
+        && isValidId(notificationId)
+        && existing().userId == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt', 'updatedBy'])
+        && incoming().read is bool
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /auditLogs/{logId}
+    // -------------------------------------------------------------------------
+    match /auditLogs/{logId} {
+      allow get: if isCallerActive()
+        && isValidId(logId)
+        && (isPlatformAdmin() || hasModulePermission('settings', 'view') || existing().userId == request.auth.uid);
+
+      allow list: if isCallerActive()
+        && (isPlatformAdmin() || hasModulePermission('settings', 'view') || existing().userId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && incoming().keys().hasAll([
+          'userId',
+          'action',
+          'entity',
+          'entityId',
+          'timestamp',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'userId',
+          'action',
+          'entity',
+          'entityId',
+          'before',
+          'after',
+          'timestamp',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && incoming().userId == request.auth.uid
+        && incoming().action is string && incoming().action.size() <= 64
+        && incoming().entity is string && incoming().entity.size() <= 64
+        && incoming().entityId is string && incoming().entityId.size() <= 160
+        && incoming().timestamp == request.time
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update, delete: if false;
+    }
+  }
+}

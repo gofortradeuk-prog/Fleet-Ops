@@ -1,0 +1,429 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import {
+  Bell,
+  Building2,
+  CalendarClock,
+  Car,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCheck,
+  CreditCard,
+  FileBarChart2,
+  GitBranch,
+  LayoutDashboard,
+  LogOut,
+  MapPin,
+  Menu,
+  Route as RouteIcon,
+  Settings,
+  ShieldCheck,
+  Truck,
+  UserCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import { NAV_ITEMS, type NavItem } from '../../config/navigation';
+import { ROLE_META } from '../../config/permissions';
+import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
+import {
+  hasDailyCheckRunToday,
+  runDailyComplianceCheck,
+} from '../../services/compliance.service';
+import { listUserNotifications, markNotificationRead } from '../../services/users.service';
+import type { AppModule, NotificationRecord } from '../../types/auth';
+
+const MODULE_ICONS: Record<AppModule, React.ComponentType<{ className?: string }>> = {
+  dashboard: LayoutDashboard,
+  clients: Building2,
+  sitesZones: MapPin,
+  vendors: Truck,
+  subVendors: GitBranch,
+  rateCards: CreditCard,
+  vehicles: Car,
+  drivers: UserCheck,
+  compliance: ShieldCheck,
+  employees: Users,
+  roster: CalendarClock,
+  trips: RouteIcon,
+  billing: ClipboardCheck,
+  reports: FileBarChart2,
+  users: Users,
+  settings: Settings,
+};
+
+const GROUPS: NavItem['group'][] = [
+  'Operations',
+  'Network & Fleet',
+  'Finance & Analytics',
+  'Administration',
+];
+
+export const AppShell: React.FC = () => {
+  const { userProfile, signOutUser } = useAuth();
+  const { showToast } = useToast();
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
+  const [loadingNotifs, setLoadingNotifs] = useState(false);
+  const notifRef = useRef<HTMLDivElement>(null);
+
+  const visibleNavItems = NAV_ITEMS.filter((item) => {
+    if (!userProfile) return false;
+    if (userProfile.role === 'SUPER_ADMIN') return true;
+    return Boolean(userProfile.permissions?.[item.module]?.view);
+  });
+
+  const activeNav = NAV_ITEMS.find((item) =>
+    item.path === '/' ? location.pathname === '/' : location.pathname.startsWith(item.path)
+  );
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    const currentUid = userProfile?.uid;
+    if (!currentUid) return;
+    let cancelled = false;
+
+    const loadAndSchedule = async () => {
+      const canCheckCompliance =
+        userProfile.role === 'SUPER_ADMIN' ||
+        Boolean(userProfile.permissions?.compliance?.view);
+
+      if (canCheckCompliance && !hasDailyCheckRunToday(currentUid)) {
+        try {
+          await runDailyComplianceCheck(userProfile);
+        } catch {
+          // Non-blocking background daily compliance sweep
+        }
+      }
+
+      if (cancelled) return;
+      setLoadingNotifs(true);
+      try {
+        const items = await listUserNotifications(currentUid);
+        if (!cancelled) setNotifications(items);
+      } catch {
+        // Silent fallback on notification load so shell remains responsive
+      } finally {
+        if (!cancelled) setLoadingNotifs(false);
+      }
+    };
+
+    void loadAndSchedule();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userProfile]);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const handleMarkRead = async (notif: NotificationRecord) => {
+    if (!userProfile?.uid || notif.read) return;
+    try {
+      await markNotificationRead(userProfile.uid, notif.id);
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
+      );
+    } catch {
+      showToast({
+        variant: 'error',
+        title: 'Could not update notification',
+      });
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOutUser();
+    navigate('/login', { replace: true });
+  };
+
+  const initials =
+    userProfile?.name
+      ?.split(' ')
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase())
+      .join('') || 'FO';
+
+  const renderNavContent = (isMobile = false) => (
+    <div className="flex h-full flex-col bg-slate-950 text-slate-200">
+      {/* Brand header */}
+      <div className="flex h-16 items-center justify-between border-b border-slate-800/80 px-4">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white font-display font-bold text-sm">
+            FO
+          </div>
+          {(!collapsed || isMobile) && (
+            <span className="font-display text-base font-bold tracking-tight text-white whitespace-nowrap truncate">
+              FleetOps
+            </span>
+          )}
+        </div>
+        {isMobile ? (
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            aria-label="Close navigation menu"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors"
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {collapsed ? (
+              <ChevronRight className="h-4 w-4" />
+            ) : (
+              <ChevronLeft className="h-4 w-4" />
+            )}
+          </button>
+        )}
+      </div>
+
+      {/* Navigation items grouped by domain */}
+      <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-5">
+        {GROUPS.map((group) => {
+          const items = visibleNavItems.filter((item) => item.group === group);
+          if (items.length === 0) return null;
+          return (
+            <div key={group}>
+              {(!collapsed || isMobile) && (
+                <p className="px-2.5 pb-1.5 text-xs font-medium text-slate-500">
+                  {group}
+                </p>
+              )}
+              <ul className="space-y-0.5">
+                {items.map((item) => {
+                  const Icon = MODULE_ICONS[item.module];
+                  return (
+                    <li key={item.module}>
+                      <NavLink
+                        to={item.path}
+                        end={item.path === '/'}
+                        title={collapsed && !isMobile ? item.label : undefined}
+                        className={({ isActive }) =>
+                          `flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                            isActive
+                              ? 'bg-blue-600 text-white'
+                              : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                          } ${collapsed && !isMobile ? 'justify-center px-2' : ''}`
+                        }
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        {(!collapsed || isMobile) && (
+                          <span className="truncate">{item.label}</span>
+                        )}
+                      </NavLink>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          );
+        })}
+      </nav>
+
+      {/* Bottom org & role summary */}
+      {(!collapsed || isMobile) && userProfile && (
+        <div className="border-t border-slate-800/80 px-4 py-3 text-xs text-slate-400">
+          <p className="font-medium text-slate-200 truncate">{userProfile.orgName}</p>
+          <p className="mt-0.5 truncate text-slate-400">
+            {ROLE_META[userProfile.role]?.label ?? userProfile.role}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+      {/* Desktop Sidebar */}
+      <aside
+        className={`hidden lg:block shrink-0 border-r border-slate-200 transition-all duration-150 ${
+          collapsed ? 'w-16' : 'w-64'
+        }`}
+      >
+        <div className="sticky top-0 h-screen">{renderNavContent(false)}</div>
+      </aside>
+
+      {/* Mobile Sidebar Overlay */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-40 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-slate-950/60"
+            onClick={() => setMobileOpen(false)}
+          />
+          <aside className="relative z-50 w-64 max-w-[80vw] h-full shadow-xl">
+            {renderNavContent(true)}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+              aria-label="Open navigation menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-sm text-slate-500">
+                <span className="truncate font-medium text-slate-900">
+                  {activeNav?.label ?? 'FleetOps'}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="hidden sm:inline truncate">
+                  {userProfile?.orgName || 'FleetOps Platform'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            {/* Organisation tag as clean unboxed text on larger viewports */}
+            <div className="hidden md:flex items-center gap-2 border-r border-slate-200 pr-3 text-xs text-slate-500">
+              <Building2 className="h-3.5 w-3.5 text-slate-400" />
+              <span className="font-medium text-slate-700 max-w-[180px] truncate">
+                {userProfile?.orgName}
+              </span>
+            </div>
+
+            {/* Notification Bell */}
+            <div className="relative" ref={notifRef}>
+              <button
+                type="button"
+                onClick={() => setNotifOpen((o) => !o)}
+                className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+                aria-label="Notifications"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-semibold text-white tabular-nums">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 rounded-xl border border-slate-200 bg-white shadow-lg z-50">
+                  <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                    <span className="text-sm font-semibold text-slate-900">Notifications</span>
+                    <span className="text-xs text-slate-500 tabular-nums">
+                      {unreadCount} unread
+                    </span>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                    {loadingNotifs ? (
+                      <div className="p-4 text-center text-xs text-slate-500">
+                        Loading notifications…
+                      </div>
+                    ) : notifications.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-500">
+                        No notifications yet.
+                      </div>
+                    ) : (
+                      notifications.map((n) => (
+                        <div
+                          key={n.id}
+                          className={`flex items-start justify-between gap-2 px-4 py-3 text-xs ${
+                            n.read ? 'bg-white text-slate-600' : 'bg-blue-50/40 text-slate-900'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="font-medium">{n.message}</p>
+                            <p className="mt-1 text-[11px] text-slate-400">{n.type}</p>
+                          </div>
+                          {!n.read && (
+                            <button
+                              type="button"
+                              onClick={() => handleMarkRead(n)}
+                              className="shrink-0 rounded p-1 text-blue-600 hover:bg-blue-100"
+                              title="Mark as read"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* User Profile & Logout */}
+            <div className="flex items-center gap-2.5 pl-1">
+              {userProfile?.photoUrl ? (
+                <img
+                  src={userProfile.photoUrl}
+                  alt={userProfile.name}
+                  referrerPolicy="no-referrer"
+                  className="h-8 w-8 rounded-full border border-slate-200 object-cover"
+                />
+              ) : (
+                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white">
+                  {initials}
+                </div>
+              )}
+              <div className="hidden sm:block text-left leading-tight">
+                <p className="text-sm font-medium text-slate-900 max-w-[140px] truncate">
+                  {userProfile?.name}
+                </p>
+                <p className="text-xs text-slate-500 max-w-[140px] truncate">
+                  {userProfile ? ROLE_META[userProfile.role]?.label : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+                title="Sign out"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Logout</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Main Viewport */}
+        <main className="flex-1 p-4 sm:p-6">
+          <div className="mx-auto max-w-[1360px]">
+            <Outlet />
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,82 @@
+import type { AuditFields } from './auth';
+
+export type RateCardType = 'CLIENT' | 'VENDOR' | 'SUB_VENDOR';
+export type RateCardStatus = 'Draft' | 'Active' | 'Expired';
+export type RateTripType = 'PICKUP' | 'DROP' | 'BOTH';
+export type RateShiftType = 'ALL' | 'DAY' | 'NIGHT';
+export type TollMode = 'ACTUAL' | 'INCLUDED';
+export type RatePricingMode = 'ZONE_FIXED' | 'DISTANCE_SLAB';
+
+export type ClubbingRuleMode =
+  | 'EACH_EMPLOYEE_ZONE'
+  | 'HIGHEST_ZONE_ONCE'
+  | 'FLAT_CLUBBED_ROUTE';
+
+export interface RateClubbingRule {
+  mode: ClubbingRuleMode;
+  flatClubbedRate?: number;
+}
+
+export interface RateSlabLine {
+  id: string;
+  zoneId: string;
+  siteId?: string;
+  vehicleTypeId: string;
+  tripType: RateTripType;
+  shiftType: RateShiftType;
+  rate: number;
+  escort: number;
+  night: number;
+  waitingFreeMin: number;
+  waiting: number; // per 15 min after free minutes
+  tollMode: TollMode;
+  toll: number;
+  minTripsGuarantee?: number;
+}
+
+export interface DistanceSlabLine {
+  id: string;
+  label: string;
+  minKm: number;
+  maxKm: number;
+  vehicleTypeId?: string;
+  rate: number;
+}
+
+export type PenaltyRuleType =
+  | 'NO_SHOW_DRIVER'
+  | 'LATE_ARRIVAL'
+  | 'VEHICLE_MISMATCH'
+  | 'CUSTOM';
+
+export type PenaltyCalcMode = 'AMOUNT' | 'PERCENTAGE';
+
+export interface RatePenaltyRule {
+  id: string;
+  type: PenaltyRuleType;
+  label: string;
+  lateThresholdMin?: number;
+  mode: PenaltyCalcMode;
+  value: number;
+}
+
+export interface RateCardRecord extends AuditFields {
+  id: string;
+  seriesId?: string;
+  name: string;
+  type: RateCardType;
+  partyId: string;
+  parentVendorId: string | null;
+  clientIds: string[];
+  version: number;
+  effectiveFrom: string;
+  effectiveTo?: string;
+  status: RateCardStatus | 'Archived' | 'active' | 'inactive';
+  remarks?: string;
+  pricingMode?: RatePricingMode;
+  distanceSlabs?: DistanceSlabLine[];
+  extraPerKm?: number;
+  clubbingRule?: RateClubbingRule;
+  slabs: RateSlabLine[];
+  penalties?: RatePenaltyRule[];
+}

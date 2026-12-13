@@ -1,0 +1,170 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function callerEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function callerDocPath() {
+      return /databases/ai-studio-60e41140-77ad-4f07-b297-5211a2bb224c/documents/users/$(callerEmail());
+    }
+
+    function callerExists() {
+      return isSignedIn() && firestore.exists(callerDocPath());
+    }
+
+    function callerData() {
+      return firestore.get(callerDocPath()).data;
+    }
+
+    function isActiveCaller() {
+      return callerExists()
+        && callerData().status == 'active'
+        && callerData().isActive == true
+        && callerData().isDeleted == false;
+    }
+
+    function hasPerm(module, action) {
+      return isActiveCaller() && (
+        callerData().role == 'SUPER_ADMIN'
+        || (
+          callerData().permissions is map
+          && module in callerData().permissions
+          && callerData().permissions[module] is map
+          && action in callerData().permissions[module]
+          && callerData().permissions[module][action] == true
+        )
+      );
+    }
+
+    function isValidComplianceUpload() {
+      return request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && (
+          request.resource.contentType == 'application/pdf'
+          || request.resource.contentType == 'image/jpeg'
+          || request.resource.contentType == 'image/jpg'
+          || request.resource.contentType == 'image/png'
+        );
+    }
+
+    function ownsVendorEntity(vendorId) {
+      let path = /databases/ai-studio-60e41140-77ad-4f07-b297-5211a2bb224c/documents/vendors/$(vendorId);
+      return callerData().orgId == vendorId
+        || (
+          callerData().orgType == 'vendor'
+          && firestore.exists(path)
+          && firestore.get(path).data.parentVendorId == callerData().orgId
+        );
+    }
+
+    function ownsVehicleEntity(vehicleId) {
+      let path = /databases/ai-studio-60e41140-77ad-4f07-b297-5211a2bb224c/documents/vehicles/$(vehicleId);
+      return firestore.exists(path) && (
+        firestore.get(path).data.ownerVendorId == callerData().orgId
+        || (
+          callerData().orgType == 'vendor'
+          && 'parentVendorId' in firestore.get(path).data
+          && firestore.get(path).data.parentVendorId == callerData().orgId
+        )
+      );
+    }
+
+    function ownsDriverEntity(driverId) {
+      let path = /databases/ai-studio-60e41140-77ad-4f07-b297-5211a2bb224c/documents/drivers/$(driverId);
+      return firestore.exists(path) && (
+        firestore.get(path).data.ownerVendorId == callerData().orgId
+        || (
+          callerData().orgType == 'vendor'
+          && 'parentVendorId' in firestore.get(path).data
+          && firestore.get(path).data.parentVendorId == callerData().orgId
+        )
+      );
+    }
+
+    function canAccessComplianceEntity(entityType, entityId) {
+      return (callerData().orgType == 'platform'
+          && (hasPerm('compliance', 'view')
+              || hasPerm('vendors', 'view')
+              || hasPerm('subVendors', 'view')
+              || hasPerm('vehicles', 'view')
+              || hasPerm('drivers', 'view')))
+        || (entityType in ['vendor', 'subvendor'] && ownsVendorEntity(entityId))
+        || (entityType == 'vehicle' && ownsVehicleEntity(entityId))
+        || (entityType == 'driver' && ownsDriverEntity(entityId));
+    }
+
+    function canWriteComplianceEntity(entityType, entityId) {
+      return (callerData().orgType == 'platform'
+          && (hasPerm('compliance', 'create')
+              || hasPerm('compliance', 'edit')
+              || hasPerm('vendors', 'create')
+              || hasPerm('vendors', 'edit')
+              || hasPerm('subVendors', 'create')
+              || hasPerm('subVendors', 'edit')
+              || hasPerm('vehicles', 'create')
+              || hasPerm('vehicles', 'edit')
+              || hasPerm('drivers', 'create')
+              || hasPerm('drivers', 'edit')))
+        || (
+          (hasPerm('compliance', 'create')
+              || hasPerm('compliance', 'edit')
+              || hasPerm('vehicles', 'create')
+              || hasPerm('vehicles', 'edit')
+              || hasPerm('drivers', 'create')
+              || hasPerm('drivers', 'edit')
+              || hasPerm('subVendors', 'create')
+              || hasPerm('subVendors', 'edit'))
+          && (
+            (entityType in ['vendor', 'subvendor'] && ownsVendorEntity(entityId))
+            || (entityType == 'vehicle' && ownsVehicleEntity(entityId))
+            || (entityType == 'driver' && ownsDriverEntity(entityId))
+          )
+        );
+    }
+
+    // Phase 6 Compliance Engine upload path: /compliance/{entityType}/{entityId}/{docType}/...
+    match /compliance/{entityType}/{entityId}/{docType}/{allPaths=**} {
+      allow read: if isActiveCaller()
+        && entityType in ['vehicle', 'driver', 'vendor', 'subvendor']
+        && canAccessComplianceEntity(entityType, entityId);
+
+      allow write: if isActiveCaller()
+        && entityType in ['vehicle', 'driver', 'vendor', 'subvendor']
+        && canWriteComplianceEntity(entityType, entityId)
+        && isValidComplianceUpload();
+    }
+
+    // Legacy Phase 3/5 storage paths kept compatible with identical strict rules
+    match /vendors/{vendorId}/{allPaths=**} {
+      allow read: if isActiveCaller() && canAccessComplianceEntity('vendor', vendorId);
+      allow write: if isActiveCaller()
+        && canWriteComplianceEntity('vendor', vendorId)
+        && isValidComplianceUpload();
+    }
+
+    match /vehicles/{vehicleId}/{allPaths=**} {
+      allow read: if isActiveCaller() && canAccessComplianceEntity('vehicle', vehicleId);
+      allow write: if isActiveCaller()
+        && canWriteComplianceEntity('vehicle', vehicleId)
+        && isValidComplianceUpload();
+    }
+
+    match /drivers/{driverId}/{allPaths=**} {
+      allow read: if isActiveCaller() && canAccessComplianceEntity('driver', driverId);
+      allow write: if isActiveCaller()
+        && canWriteComplianceEntity('driver', driverId)
+        && isValidComplianceUpload();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

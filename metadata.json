@@ -1,0 +1,6 @@
+{
+  "name": "FleetOps – ETMS",
+  "description": "B2B Employee Transportation Management System with automated rostering, vendor and sub-vendor hierarchy, fleet compliance, live GPS tracking, and zone-wise billing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

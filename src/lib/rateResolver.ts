@@ -1,0 +1,503 @@
+import type { ShiftRecord, ShiftTripType } from '../types/masters';
+import type {
+  ClubbingRuleMode,
+  RateCardRecord,
+  RateCardType,
+  RatePenaltyRule,
+  RateShiftType,
+  RateSlabLine,
+  RateTripType,
+} from '../types/rateCard';
+
+export interface RatePartyQuery {
+  type: RateCardType;
+  partyId: string;
+  clientId?: string;
+}
+
+export interface RateResolveOptions {
+  rateCards: RateCardRecord[];
+  siteId?: string;
+  distanceKm?: number;
+  escortRequired?: boolean;
+  waitingMinutes?: number;
+  actualToll?: number;
+}
+
+export interface ResolvedRateResult {
+  found: boolean;
+  reason?: string;
+  rateCardId?: string;
+  rateCardName?: string;
+  version?: number;
+  pricingMode: 'ZONE_FIXED' | 'DISTANCE_SLAB';
+  clubbingRule: {
+    mode: ClubbingRuleMode;
+    flatClubbedRate: number;
+  };
+  baseRate: number;
+  escortCharge: number;
+  nightCharge: number;
+  waitingCharge: number;
+  tollCharge: number;
+  totalTripRate: number;
+  minTripsGuarantee?: number;
+  matchedSlab?: RateSlabLine;
+  penalties: RatePenaltyRule[];
+}
+
+function normalizeDateIso(tripDate: string | Date): string {
+  if (tripDate instanceof Date) {
+    return tripDate.toISOString().slice(0, 10);
+  }
+  return String(tripDate).slice(0, 10);
+}
+
+function resolveShiftType(shift?: ShiftRecord | RateShiftType | 'day' | 'night' | null): 'DAY' | 'NIGHT' {
+  if (!shift) return 'DAY';
+  if (typeof shift === 'string') {
+    const up = shift.toUpperCase();
+    return up === 'NIGHT' ? 'NIGHT' : 'DAY';
+  }
+  return shift.nightFlag ? 'NIGHT' : 'DAY';
+}
+
+function isCardEligibleOnDate(card: RateCardRecord, tripDateIso: string): boolean {
+  if (card.isDeleted) return false;
+  if (card.status === 'Draft') return false;
+  if (!card.effectiveFrom || card.effectiveFrom > tripDateIso) return false;
+  if (card.effectiveTo && card.effectiveTo.trim() !== '' && tripDateIso > card.effectiveTo) {
+    return false;
+  }
+  return true;
+}
+
+function scoreSlabMatch(
+  slab: RateSlabLine,
+  zoneId: string,
+  siteId: string | undefined,
+  vehicleTypeId: string,
+  tripType: RateTripType | ShiftTripType,
+  shiftType: 'DAY' | 'NIGHT'
+): number {
+  if (slab.vehicleTypeId !== vehicleTypeId) return -1;
+
+  // Zone / Site-Zone matching
+  let specificity = 0;
+  if (siteId && slab.siteId && slab.siteId === siteId && slab.zoneId === zoneId) {
+    specificity += 100;
+  } else if (!slab.siteId && slab.zoneId === zoneId) {
+    specificity += 50;
+  } else {
+    return -1;
+  }
+
+  // Trip Type matching
+  if (slab.tripType === tripType) {
+    specificity += 20;
+  } else if (slab.tripType === 'BOTH') {
+    specificity += 10;
+  } else {
+    return -1;
+  }
+
+  // Shift Type matching
+  if (slab.shiftType === shiftType) {
+    specificity += 8;
+  } else if (slab.shiftType === 'ALL') {
+    specificity += 4;
+  } else {
+    return -1;
+  }
+
+  return specificity;
+}
+
+/**
+ * Resolves the exact per-trip rate from the active/historical rate card valid on `tripDate`.
+ */
+export function getRate(
+  party: RatePartyQuery,
+  zone: string,
+  vehicleType: string,
+  tripType: RateTripType | ShiftTripType,
+  shift: ShiftRecord | RateShiftType | 'day' | 'night' | null | undefined,
+  tripDate: string | Date,
+  options: RateResolveOptions
+): ResolvedRateResult {
+  const tripDateIso = normalizeDateIso(tripDate);
+  const shiftKind = resolveShiftType(shift);
+
+  const candidates = (options.rateCards || [])
+    .filter((rc) => {
+      if (rc.type !== party.type || rc.partyId !== party.partyId) return false;
+      if (party.clientId && rc.clientIds?.length > 0 && !rc.clientIds.includes(party.clientId)) {
+        return false;
+      }
+      return isCardEligibleOnDate(rc, tripDateIso);
+    })
+    .sort((a, b) => {
+      const aActive = a.status === 'Active' || a.status === 'active' ? 1 : 0;
+      const bActive = b.status === 'Active' || b.status === 'active' ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      return (b.version || 0) - (a.version || 0);
+    });
+
+  const activeCard = candidates[0];
+  if (!activeCard) {
+    return {
+      found: false,
+      reason: `No active ${party.type} rate card found for party on ${tripDateIso}.`,
+      pricingMode: 'ZONE_FIXED',
+      clubbingRule: { mode: 'HIGHEST_ZONE_ONCE', flatClubbedRate: 0 },
+      baseRate: 0,
+      escortCharge: 0,
+      nightCharge: 0,
+      waitingCharge: 0,
+      tollCharge: 0,
+      totalTripRate: 0,
+      penalties: [],
+    };
+  }
+
+  const clubbingRule = {
+    mode: activeCard.clubbingRule?.mode ?? ('HIGHEST_ZONE_ONCE' as ClubbingRuleMode),
+    flatClubbedRate: Number(activeCard.clubbingRule?.flatClubbedRate ?? 0),
+  };
+
+  // Match best zone/site-zone slab first (also supplies escort/night/waiting/toll surcharges)
+  let bestSlab: RateSlabLine | undefined;
+  let bestScore = -1;
+  for (const slab of activeCard.slabs || []) {
+    const score = scoreSlabMatch(slab, zone, options.siteId, vehicleType, tripType, shiftKind);
+    if (score > bestScore) {
+      bestScore = score;
+      bestSlab = slab;
+    }
+  }
+
+  let baseRate = bestSlab ? Number(bestSlab.rate) || 0 : 0;
+  const pricingMode = activeCard.pricingMode ?? 'ZONE_FIXED';
+
+  if (pricingMode === 'DISTANCE_SLAB' && typeof options.distanceKm === 'number') {
+    const matchingDistSlabs = (activeCard.distanceSlabs || [])
+      .filter((ds) => !ds.vehicleTypeId || ds.vehicleTypeId === vehicleType)
+      .sort((a, b) => a.minKm - b.minKm);
+
+    if (matchingDistSlabs.length > 0) {
+      const km = Math.max(0, options.distanceKm);
+      const exactDistSlab = matchingDistSlabs.find((ds) => km >= ds.minKm && km <= ds.maxKm);
+      if (exactDistSlab) {
+        baseRate = Number(exactDistSlab.rate) || 0;
+      } else {
+        const lastSlab = matchingDistSlabs[matchingDistSlabs.length - 1];
+        if (km > lastSlab.maxKm) {
+          const extraKm = km - lastSlab.maxKm;
+          const extraRate = Number(activeCard.extraPerKm ?? 0);
+          baseRate = (Number(lastSlab.rate) || 0) + extraKm * extraRate;
+        }
+      }
+    } else if (!bestSlab) {
+      return {
+        found: false,
+        reason: 'No matching distance slab or fallback zone slab found.',
+        rateCardId: activeCard.id,
+        rateCardName: activeCard.name,
+        version: activeCard.version,
+        pricingMode,
+        clubbingRule,
+        baseRate: 0,
+        escortCharge: 0,
+        nightCharge: 0,
+        waitingCharge: 0,
+        tollCharge: 0,
+        totalTripRate: 0,
+        penalties: activeCard.penalties ?? [],
+      };
+    }
+  } else if (!bestSlab) {
+    return {
+      found: false,
+      reason: `No slab matches zone=${zone}, vehicleType=${vehicleType}, tripType=${tripType}, shift=${shiftKind}.`,
+      rateCardId: activeCard.id,
+      rateCardName: activeCard.name,
+      version: activeCard.version,
+      pricingMode,
+      clubbingRule,
+      baseRate: 0,
+      escortCharge: 0,
+      nightCharge: 0,
+      waitingCharge: 0,
+      tollCharge: 0,
+      totalTripRate: 0,
+      penalties: activeCard.penalties ?? [],
+    };
+  }
+
+  const escortCharge = options.escortRequired && bestSlab ? Number(bestSlab.escort) || 0 : 0;
+  const nightCharge = shiftKind === 'NIGHT' && bestSlab ? Number(bestSlab.night) || 0 : 0;
+
+  let waitingCharge = 0;
+  if (bestSlab && (options.waitingMinutes ?? 0) > (bestSlab.waitingFreeMin ?? 0)) {
+    const billableMinutes = (options.waitingMinutes ?? 0) - (bestSlab.waitingFreeMin ?? 0);
+    const blocksOf15 = Math.ceil(billableMinutes / 15);
+    waitingCharge = blocksOf15 * (Number(bestSlab.waiting) || 0);
+  }
+
+  let tollCharge = 0;
+  if (bestSlab && bestSlab.tollMode === 'ACTUAL') {
+    tollCharge = Number(options.actualToll ?? bestSlab.toll ?? 0) || 0;
+  }
+
+  const totalTripRate = Number(
+    (baseRate + escortCharge + nightCharge + waitingCharge + tollCharge).toFixed(2)
+  );
+
+  return {
+    found: true,
+    rateCardId: activeCard.id,
+    rateCardName: activeCard.name,
+    version: activeCard.version,
+    pricingMode,
+    clubbingRule,
+    baseRate,
+    escortCharge,
+    nightCharge,
+    waitingCharge,
+    tollCharge,
+    totalTripRate,
+    minTripsGuarantee: bestSlab?.minTripsGuarantee,
+    matchedSlab: bestSlab,
+    penalties: activeCard.penalties ?? [],
+  };
+}
+
+export interface RateResolverTestCaseResult {
+  name: string;
+  passed: boolean;
+  expected: string;
+  actual: string;
+}
+
+/**
+ * Deterministic unit-test-style suite validating Rate Resolver behavior across
+ * versioning/date windows, night/escort/waiting surcharges, distance slabs, and party isolation.
+ */
+export function runRateResolverTests(): RateResolverTestCaseResult[] {
+  const sampleCards: RateCardRecord[] = [
+    {
+      id: 'rc_client_v1',
+      seriesId: 'series_techcorp',
+      name: 'TechCorp FY26 v1',
+      type: 'CLIENT',
+      partyId: 'cli_techcorp',
+      parentVendorId: null,
+      clientIds: ['cli_techcorp'],
+      version: 1,
+      effectiveFrom: '2026-01-01',
+      effectiveTo: '2026-05-31',
+      status: 'Expired',
+      pricingMode: 'ZONE_FIXED',
+      clubbingRule: { mode: 'HIGHEST_ZONE_ONCE' },
+      slabs: [
+        {
+          id: 's1',
+          zoneId: 'zone_a',
+          vehicleTypeId: 'vt_sedan',
+          tripType: 'BOTH',
+          shiftType: 'ALL',
+          rate: 850,
+          escort: 250,
+          night: 150,
+          waitingFreeMin: 15,
+          waiting: 50,
+          tollMode: 'ACTUAL',
+          toll: 0,
+        },
+      ],
+      penalties: [],
+      isActive: false,
+      isDeleted: false,
+      createdBy: 'test',
+      updatedBy: 'test',
+      createdAt: null,
+      updatedAt: null,
+    },
+    {
+      id: 'rc_client_v2',
+      seriesId: 'series_techcorp',
+      name: 'TechCorp FY26 v2',
+      type: 'CLIENT',
+      partyId: 'cli_techcorp',
+      parentVendorId: null,
+      clientIds: ['cli_techcorp'],
+      version: 2,
+      effectiveFrom: '2026-06-01',
+      effectiveTo: '',
+      status: 'Active',
+      pricingMode: 'ZONE_FIXED',
+      clubbingRule: { mode: 'HIGHEST_ZONE_ONCE' },
+      slabs: [
+        {
+          id: 's2',
+          zoneId: 'zone_a',
+          vehicleTypeId: 'vt_sedan',
+          tripType: 'PICKUP',
+          shiftType: 'NIGHT',
+          rate: 950,
+          escort: 300,
+          night: 200,
+          waitingFreeMin: 15,
+          waiting: 60,
+          tollMode: 'ACTUAL',
+          toll: 0,
+        },
+        {
+          id: 's3',
+          zoneId: 'zone_a',
+          vehicleTypeId: 'vt_sedan',
+          tripType: 'BOTH',
+          shiftType: 'ALL',
+          rate: 900,
+          escort: 300,
+          night: 200,
+          waitingFreeMin: 15,
+          waiting: 60,
+          tollMode: 'INCLUDED',
+          toll: 0,
+        },
+      ],
+      penalties: [],
+      isActive: true,
+      isDeleted: false,
+      createdBy: 'test',
+      updatedBy: 'test',
+      createdAt: null,
+      updatedAt: null,
+    },
+    {
+      id: 'rc_vendor_dist',
+      seriesId: 'series_vnd_dist',
+      name: 'Sai Fleet Distance Card',
+      type: 'VENDOR',
+      partyId: 'vnd_sai',
+      parentVendorId: null,
+      clientIds: ['cli_techcorp'],
+      version: 1,
+      effectiveFrom: '2026-01-01',
+      effectiveTo: '',
+      status: 'Active',
+      pricingMode: 'DISTANCE_SLAB',
+      distanceSlabs: [
+        { id: 'd1', label: '0–10 km', minKm: 0, maxKm: 10, rate: 550 },
+        { id: 'd2', label: '10–20 km', minKm: 10, maxKm: 20, rate: 780 },
+      ],
+      extraPerKm: 18,
+      clubbingRule: { mode: 'FLAT_CLUBBED_ROUTE', flatClubbedRate: 800 },
+      slabs: [
+        {
+          id: 'sv1',
+          zoneId: 'zone_a',
+          vehicleTypeId: 'vt_sedan',
+          tripType: 'BOTH',
+          shiftType: 'ALL',
+          rate: 650,
+          escort: 200,
+          night: 120,
+          waitingFreeMin: 15,
+          waiting: 40,
+          tollMode: 'INCLUDED',
+          toll: 0,
+        },
+      ],
+      penalties: [],
+      isActive: true,
+      isDeleted: false,
+      createdBy: 'test',
+      updatedBy: 'test',
+      createdAt: null,
+      updatedAt: null,
+    },
+  ];
+
+  // Test 1: Historical date picks v1 (850) while June date picks v2 (900)
+  const t1 = getRate(
+    { type: 'CLIENT', partyId: 'cli_techcorp' },
+    'zone_a',
+    'vt_sedan',
+    'DROP',
+    'DAY',
+    '2026-04-15',
+    { rateCards: sampleCards }
+  );
+
+  // Test 2: Specific NIGHT + PICKUP slab + escort + 25 min waiting (10 min over 15 free = 1 block of 60) + actual toll 80
+  const t2 = getRate(
+    { type: 'CLIENT', partyId: 'cli_techcorp' },
+    'zone_a',
+    'vt_sedan',
+    'PICKUP',
+    'NIGHT',
+    '2026-06-10',
+    { rateCards: sampleCards, escortRequired: true, waitingMinutes: 25, actualToll: 80 }
+  );
+
+  // Test 3: Distance slab beyond maxKm (25 km -> 780 + 5 * 18 = 870)
+  const t3 = getRate(
+    { type: 'VENDOR', partyId: 'vnd_sai' },
+    'zone_a',
+    'vt_sedan',
+    'PICKUP',
+    'DAY',
+    '2026-06-10',
+    { rateCards: sampleCards, distanceKm: 25 }
+  );
+
+  // Test 4: Missing party isolation returns found=false
+  const t4 = getRate(
+    { type: 'SUB_VENDOR', partyId: 'sub_unknown' },
+    'zone_a',
+    'vt_sedan',
+    'PICKUP',
+    'DAY',
+    '2026-06-10',
+    { rateCards: sampleCards }
+  );
+
+  return [
+    {
+      name: 'Historical date resolves expired v1 slab',
+      passed: t1.found && t1.version === 1 && t1.totalTripRate === 850,
+      expected: 'v1 · INR 850',
+      actual: t1.found ? `v${t1.version} · INR ${t1.totalTripRate}` : 'Not found',
+    },
+    {
+      name: 'Night + Pickup + Escort + 25m Wait + Toll breakdown',
+      passed:
+        t2.found &&
+        t2.version === 2 &&
+        t2.baseRate === 950 &&
+        t2.escortCharge === 300 &&
+        t2.nightCharge === 200 &&
+        t2.waitingCharge === 60 &&
+        t2.tollCharge === 80 &&
+        t2.totalTripRate === 1590,
+      expected: 'v2 · Base 950 + Escort 300 + Night 200 + Wait 60 + Toll 80 = 1590',
+      actual: t2.found
+        ? `v${t2.version} · Base ${t2.baseRate} + Escort ${t2.escortCharge} + Night ${t2.nightCharge} + Wait ${t2.waitingCharge} + Toll ${t2.tollCharge} = ${t2.totalTripRate}`
+        : 'Not found',
+    },
+    {
+      name: 'Distance slab 25 km (20 km slab 780 + 5 km × 18)',
+      passed: t3.found && t3.baseRate === 870 && t3.totalTripRate === 870,
+      expected: 'INR 870',
+      actual: `INR ${t3.totalTripRate}`,
+    },
+    {
+      name: 'Unconfigured sub-vendor returns not found',
+      passed: !t4.found && t4.totalTripRate === 0,
+      expected: 'found=false, total=0',
+      actual: `found=${t4.found}, total=${t4.totalTripRate}`,
+    },
+  ];
+}

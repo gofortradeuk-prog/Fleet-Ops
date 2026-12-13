@@ -1,0 +1,928 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Invite-only FleetOps user account with role, organisation scope, and granular module permissions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$"
+        },
+        "phone": { "type": "string", "maxLength": 24 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "SUPER_ADMIN",
+            "ADMIN",
+            "ROSTER_PLANNER",
+            "BILLING_MANAGER",
+            "COMPLIANCE_MANAGER",
+            "CLIENT_VIEWER",
+            "VENDOR_ADMIN",
+            "VENDOR_STAFF",
+            "SUB_VENDOR_ADMIN",
+            "SUB_VENDOR_STAFF"
+          ]
+        },
+        "orgType": {
+          "type": "string",
+          "enum": ["platform", "client", "vendor", "subvendor"]
+        },
+        "orgId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orgName": { "type": "string", "maxLength": 120 },
+        "parentVendorId": { "type": "string", "maxLength": 128 },
+        "permissions": { "type": "object" },
+        "status": {
+          "type": "string",
+          "enum": ["active", "inactive"]
+        },
+        "photoUrl": { "type": "string", "maxLength": 512 },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "email",
+        "role",
+        "orgType",
+        "orgId",
+        "permissions",
+        "status",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Corporate client company served by the transport platform.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 24, "pattern": "^[A-Z0-9_\\-]+$" },
+        "gst": { "type": "string", "maxLength": 20 },
+        "pan": { "type": "string", "maxLength": 16 },
+        "address": { "type": "string", "maxLength": 300 },
+        "contactPersons": { "type": "array" },
+        "billingCycle": { "type": "string", "maxLength": 32 },
+        "paymentTerms": { "type": "string", "maxLength": 64 },
+        "paymentTermsDays": { "type": "number" },
+        "invoicePrefix": { "type": "string", "maxLength": 16 },
+        "logoUrl": { "type": "string", "maxLength": 512 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "code",
+        "status",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Site": {
+      "title": "Site",
+      "description": "Client office/campus site with coordinates, zone, working shifts, and security rules.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 300 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "zoneId": { "type": "string", "maxLength": 128 },
+        "shiftIds": { "type": "array" },
+        "rules": { "type": "object" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "clientId",
+        "name",
+        "address",
+        "lat",
+        "lng",
+        "zoneId",
+        "rules",
+        "status",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Zone": {
+      "title": "Zone",
+      "description": "Geographic pricing and mapping zone per client/city.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "city": { "type": "string", "maxLength": 80 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "description": { "type": "string", "maxLength": 250 },
+        "pincodes": { "type": "array" },
+        "areas": { "type": "array" },
+        "distanceBand": { "type": "object" },
+        "pricingModel": { "type": "string", "enum": ["SITE_TO_ZONE", "ZONE_TO_ZONE"] },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "clientId",
+        "name",
+        "code",
+        "pincodes",
+        "areas",
+        "distanceBand",
+        "status",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Shift": {
+      "title": "Shift",
+      "description": "Client working shift timing, trip type, night-shift flag, and buffer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "loginTime": { "type": "string", "maxLength": 10 },
+        "logoutTime": { "type": "string", "maxLength": 10 },
+        "tripType": { "type": "string", "enum": ["PICKUP", "DROP", "BOTH"] },
+        "nightFlag": { "type": "boolean" },
+        "days": { "type": "array" },
+        "bufferMinutes": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "clientId",
+        "name",
+        "loginTime",
+        "logoutTime",
+        "tripType",
+        "nightFlag",
+        "days",
+        "status",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VehicleType": {
+      "title": "VehicleType",
+      "description": "Cab category master with seating capacity, fuel type, and AC flag.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "totalSeats": { "type": "number" },
+        "usableSeats": { "type": "number" },
+        "fuelType": { "type": "string", "enum": ["PETROL", "DIESEL", "CNG", "EV", "HYBRID"] },
+        "ac": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "code",
+        "name",
+        "totalSeats",
+        "usableSeats",
+        "fuelType",
+        "ac",
+        "status",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Vendor": {
+      "title": "Vendor",
+      "description": "Primary cab operator or sub-vendor under a parent vendor.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "legalName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "tradeName": { "type": "string", "maxLength": 120 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 24, "pattern": "^[A-Z0-9_\\-]+$" },
+        "parentVendorId": { "type": "string", "maxLength": 128 },
+        "level": { "type": "string", "enum": ["vendor", "subvendor"] },
+        "contactPerson": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "email": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 300 },
+        "gst": { "type": "string", "maxLength": 20 },
+        "pan": { "type": "string", "maxLength": 16 },
+        "bank": { "type": "object" },
+        "tdsApplicable": { "type": "boolean" },
+        "tdsPct": { "type": "number" },
+        "gstApplicable": { "type": "boolean" },
+        "gstPct": { "type": "number" },
+        "paymentTerms": { "type": "string", "maxLength": 64 },
+        "clientIds": { "type": "array" },
+        "zoneIds": { "type": "array" },
+        "siteIds": { "type": "array" },
+        "clientAssignments": { "type": "array" },
+        "status": {
+          "type": "string",
+          "enum": ["Draft", "Pending Compliance", "Active", "Suspended", "Blacklisted", "active", "inactive"]
+        },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "legalName",
+        "code",
+        "level",
+        "status",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Document": {
+      "title": "Document",
+      "description": "Compliance document attached to a vendor, sub-vendor, vehicle, or driver.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityType": { "type": "string", "enum": ["vendor", "subvendor", "vehicle", "driver"] },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "entityLabel": { "type": "string", "maxLength": 160 },
+        "ownerVendorId": { "type": "string", "maxLength": 128 },
+        "parentVendorId": { "type": "string", "maxLength": 128 },
+        "docTypeId": { "type": "string", "maxLength": 128 },
+        "docType": { "type": "string", "maxLength": 80 },
+        "docNumber": { "type": "string", "maxLength": 64 },
+        "issueDate": { "type": "string", "maxLength": 32 },
+        "expiryDate": { "type": "string", "maxLength": 32 },
+        "fileUrl": { "type": "string", "maxLength": 1024 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "mimeType": { "type": "string", "maxLength": 100 },
+        "fileSizeBytes": { "type": "number" },
+        "storagePath": { "type": "string", "maxLength": 512 },
+        "status": {
+          "type": "string",
+          "enum": ["Uploaded", "Under Review", "Approved", "Rejected", "Expired", "Pending", "Verified"]
+        },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewedAt": { "type": "string", "maxLength": 64 },
+        "rejectReason": { "type": "string", "maxLength": 300 },
+        "version": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "entityType",
+        "entityId",
+        "ownerVendorId",
+        "docType",
+        "fileUrl",
+        "status",
+        "version",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ComplianceDocType": {
+      "title": "ComplianceDocType",
+      "description": "Configurable compliance document type master per entity type (vehicle, driver, vendor).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityType": { "type": "string", "enum": ["vehicle", "driver", "vendor"] },
+        "code": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "mandatory": { "type": "boolean" },
+        "hasExpiry": { "type": "boolean" },
+        "applicableClientIds": { "type": "array" },
+        "reminderDays": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "entityType",
+        "code",
+        "name",
+        "mandatory",
+        "hasExpiry",
+        "applicableClientIds",
+        "reminderDays",
+        "status",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RateCard": {
+      "title": "RateCard",
+      "description": "Zone-wise fixed per-trip rate card strictly isolated by party level.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seriesId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "type": { "type": "string", "enum": ["CLIENT", "VENDOR", "SUB_VENDOR"] },
+        "partyId": { "type": "string", "maxLength": 128 },
+        "parentVendorId": { "type": "string", "maxLength": 128 },
+        "clientIds": { "type": "array" },
+        "version": { "type": "number" },
+        "effectiveFrom": { "type": "string", "maxLength": 32 },
+        "effectiveTo": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["Draft", "Active", "Expired", "Archived", "active", "inactive"] },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "pricingMode": { "type": "string", "enum": ["ZONE_FIXED", "DISTANCE_SLAB"] },
+        "distanceSlabs": { "type": "array" },
+        "extraPerKm": { "type": "number" },
+        "clubbingRule": { "type": "object" },
+        "slabs": { "type": "array" },
+        "penalties": { "type": "array" },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "type",
+        "partyId",
+        "clientIds",
+        "version",
+        "effectiveFrom",
+        "status",
+        "slabs",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Cab fleet asset owned by a vendor or sub-vendor with compliance, duty check-in, and driver tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "regNo": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "vehicleTypeId": { "type": "string", "maxLength": 128 },
+        "make": { "type": "string", "maxLength": 60 },
+        "model": { "type": "string", "maxLength": 60 },
+        "year": { "type": "number" },
+        "fuelType": { "type": "string", "enum": ["PETROL", "DIESEL", "CNG", "EV", "HYBRID"] },
+        "seatingCapacity": { "type": "number" },
+        "colour": { "type": "string", "maxLength": 40 },
+        "ownerVendorId": { "type": "string", "maxLength": 128 },
+        "parentVendorId": { "type": "string", "maxLength": 128 },
+        "gpsDeviceId": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["Active", "Under Maintenance", "Inactive", "Blocked"] },
+        "assignedClientIds": { "type": "array" },
+        "assignedZoneIds": { "type": "array" },
+        "defaultDriverId": { "type": "string", "maxLength": 128 },
+        "currentDutyDriverId": { "type": "string", "maxLength": 128 },
+        "currentDutyDate": { "type": "string", "maxLength": 32 },
+        "currentDutyCheckInAt": { "type": "string", "maxLength": 64 },
+        "lastPhoneLocation": { "type": "object" },
+        "complianceStatus": {
+          "type": "string",
+          "enum": ["Compliant", "Pending Compliance", "Expired Docs", "Non-Compliant"]
+        },
+        "allocatable": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "regNo",
+        "vehicleTypeId",
+        "fuelType",
+        "seatingCapacity",
+        "ownerVendorId",
+        "status",
+        "complianceStatus",
+        "allocatable",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Driver": {
+      "title": "Driver",
+      "description": "Driver profile owned by a vendor or sub-vendor with KYC, compliance, and performance metrics.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 24 },
+        "alternatePhone": { "type": "string", "maxLength": 24 },
+        "email": { "type": "string", "maxLength": 160 },
+        "dob": { "type": "string", "maxLength": 32 },
+        "bloodGroup": { "type": "string", "maxLength": 12 },
+        "address": { "type": "string", "maxLength": 300 },
+        "photoUrl": { "type": "string", "maxLength": 1024 },
+        "licenceNo": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "licenceType": { "type": "string", "maxLength": 40 },
+        "licenceExpiry": { "type": "string", "maxLength": 32 },
+        "aadhaarLast4": { "type": "string", "maxLength": 4, "pattern": "^(\\d{4})?$" },
+        "policeVerificationStatus": {
+          "type": "string",
+          "enum": ["Pending", "Verified", "Expired", "Rejected"]
+        },
+        "backgroundCheckStatus": {
+          "type": "string",
+          "enum": ["Pending", "Verified", "Failed", "Not Initiated"]
+        },
+        "badgeNumber": { "type": "string", "maxLength": 40 },
+        "ownerVendorId": { "type": "string", "maxLength": 128 },
+        "parentVendorId": { "type": "string", "maxLength": 128 },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Inactive", "Blocked", "Pending Compliance"]
+        },
+        "joiningDate": { "type": "string", "maxLength": 32 },
+        "defaultVehicleId": { "type": "string", "maxLength": 128 },
+        "currentDutyVehicleId": { "type": "string", "maxLength": 128 },
+        "currentDutyDate": { "type": "string", "maxLength": 32 },
+        "complianceStatus": {
+          "type": "string",
+          "enum": ["Compliant", "Pending Compliance", "Expired Docs", "Non-Compliant"]
+        },
+        "allocatable": { "type": "boolean" },
+        "performance": { "type": "object" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "phone",
+        "licenceNo",
+        "licenceExpiry",
+        "ownerVendorId",
+        "status",
+        "complianceStatus",
+        "allocatable",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DriverVehicleMapping": {
+      "title": "DriverVehicleMapping",
+      "description": "Historical and current log of default driver assignments and daily driver duty check-ins per cab.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vehicleId": { "type": "string", "maxLength": 128 },
+        "regNo": { "type": "string", "maxLength": 24 },
+        "driverId": { "type": "string", "maxLength": 128 },
+        "driverName": { "type": "string", "maxLength": 120 },
+        "ownerVendorId": { "type": "string", "maxLength": 128 },
+        "parentVendorId": { "type": "string", "maxLength": 128 },
+        "mappingType": { "type": "string", "enum": ["DEFAULT_ASSIGNMENT", "DAILY_DUTY_CHECKIN"] },
+        "dutyDate": { "type": "string", "maxLength": 32 },
+        "assignedFrom": { "type": "string", "maxLength": 64 },
+        "assignedTo": { "type": "string", "maxLength": 64 },
+        "isCurrent": { "type": "boolean" },
+        "locationSource": { "type": "string", "enum": ["DRIVER_PHONE", "GPS_DEVICE", "MANUAL"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "vehicleId",
+        "regNo",
+        "driverId",
+        "driverName",
+        "ownerVendorId",
+        "mappingType",
+        "assignedFrom",
+        "isCurrent",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FleetAvailability": {
+      "title": "FleetAvailability",
+      "description": "Date-range unavailability blocks (maintenance, leave, breakdown) for vehicles and drivers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assetType": { "type": "string", "enum": ["vehicle", "driver"] },
+        "assetId": { "type": "string", "maxLength": 128 },
+        "assetLabel": { "type": "string", "maxLength": 120 },
+        "ownerVendorId": { "type": "string", "maxLength": 128 },
+        "parentVendorId": { "type": "string", "maxLength": 128 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "reason": {
+          "type": "string",
+          "enum": ["Maintenance", "Leave", "Breakdown", "Compliance Hold", "Training", "Other"]
+        },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["Active", "Cancelled"] },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "assetType",
+        "assetId",
+        "assetLabel",
+        "ownerVendorId",
+        "startDate",
+        "endDate",
+        "reason",
+        "status",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Corporate client employee enrolled for daily shift transport with zone mapping, coordinates, and escort compliance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "gender": { "type": "string", "enum": ["Male", "Female", "Other"] },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 24 },
+        "email": { "type": "string", "maxLength": 160 },
+        "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "department": { "type": "string", "maxLength": 80 },
+        "siteId": { "type": "string", "maxLength": 128 },
+        "homeAddress": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "pincode": { "type": "string", "maxLength": 16 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "zoneId": { "type": "string", "maxLength": 128 },
+        "defaultShiftId": { "type": "string", "maxLength": 128 },
+        "pickupPoint": { "type": "string", "maxLength": 200 },
+        "preferredDropPoint": { "type": "string", "maxLength": 200 },
+        "specialNeeds": { "type": "boolean" },
+        "escortRequired": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "employeeId",
+        "name",
+        "gender",
+        "phone",
+        "clientId",
+        "siteId",
+        "homeAddress",
+        "zoneId",
+        "defaultShiftId",
+        "specialNeeds",
+        "escortRequired",
+        "status",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Trip": {
+      "title": "Trip",
+      "description": "Dispatched shift trip for scorecard and billing aggregation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "clientId": { "type": "string" },
+        "vendorId": { "type": "string" },
+        "subVendorId": { "type": "string" },
+        "status": { "type": "string" },
+        "onTime": { "type": "boolean" },
+        "noShow": { "type": "boolean" },
+        "cancelled": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" }
+      }
+    },
+    "Alert": {
+      "title": "Alert",
+      "description": "Operational alert or service complaint.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "vendorId": { "type": "string" },
+        "subVendorId": { "type": "string" },
+        "category": { "type": "string" },
+        "isDeleted": { "type": "boolean" }
+      }
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app user notification.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "maxLength": 48 },
+        "message": { "type": "string", "maxLength": 300 },
+        "read": { "type": "boolean" },
+        "link": { "type": "string", "maxLength": 200 },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "type",
+        "message",
+        "read",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit record of system mutations.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 64 },
+        "entity": { "type": "string", "maxLength": 64 },
+        "entityId": { "type": "string", "maxLength": 160 },
+        "before": { "type": "object" },
+        "after": { "type": "object" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "action",
+        "entity",
+        "entityId",
+        "timestamp",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SettingsBootstrap": {
+      "title": "SettingsBootstrap",
+      "description": "One-time bootstrap sentinel locking initial Super Admin creation.",
+      "type": "object",
+      "properties": {
+        "bootstrappedBy": { "type": "string", "maxLength": 128 },
+        "bootstrappedEmail": { "type": "string", "maxLength": 160 },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "bootstrappedBy",
+        "bootstrappedEmail",
+        "isActive",
+        "isDeleted",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userEmail}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Invite-only user records keyed by lowercase email."
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "Corporate client organizations."
+    },
+    "/sites/{siteId}": {
+      "schema": { "$ref": "#/entities/Site" },
+      "description": "Client office/campus sites."
+    },
+    "/zones/{zoneId}": {
+      "schema": { "$ref": "#/entities/Zone" },
+      "description": "Geographic pricing and pincode/area mapping zones."
+    },
+    "/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/Shift" },
+      "description": "Client login/logout transport shifts."
+    },
+    "/vehicleTypes/{vehicleTypeId}": {
+      "schema": { "$ref": "#/entities/VehicleType" },
+      "description": "Fleet vehicle category master."
+    },
+    "/vendors/{vendorId}": {
+      "schema": { "$ref": "#/entities/Vendor" },
+      "description": "Primary vendors (parentVendorId = null) and sub-vendors."
+    },
+    "/documents/{docId}": {
+      "schema": { "$ref": "#/entities/Document" },
+      "description": "Compliance document metadata pointing to Firebase Storage files."
+    },
+    "/complianceDocTypes/{docTypeId}": {
+      "schema": { "$ref": "#/entities/ComplianceDocType" },
+      "description": "Configurable compliance document types master."
+    },
+    "/rateCards/{rateCardId}": {
+      "schema": { "$ref": "#/entities/RateCard" },
+      "description": "Party-isolated fixed per-trip zone rate cards."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Vendor and sub-vendor cab inventory."
+    },
+    "/drivers/{driverId}": {
+      "schema": { "$ref": "#/entities/Driver" },
+      "description": "Vendor and sub-vendor drivers."
+    },
+    "/driverVehicleMappings/{mappingId}": {
+      "schema": { "$ref": "#/entities/DriverVehicleMapping" },
+      "description": "Default driver-to-vehicle attachment and daily duty check-in history."
+    },
+    "/fleetAvailability/{availabilityId}": {
+      "schema": { "$ref": "#/entities/FleetAvailability" },
+      "description": "Vehicle and driver unavailability blocks for maintenance and leave."
+    },
+    "/employees/{empDocId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Corporate client employees with geocoded addresses, zones, shifts, and escort flags."
+    },
+    "/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/Trip" },
+      "description": "Executed and scheduled shift trips."
+    },
+    "/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/Alert" },
+      "description": "Operational SLA and complaint alerts."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Per-user operational notifications."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable security and operational audit trail."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SettingsBootstrap" },
+      "description": "System settings and bootstrap lock document."
+    }
+  }
+}

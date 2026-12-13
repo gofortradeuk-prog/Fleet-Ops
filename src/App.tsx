@@ -1,0 +1,209 @@
+import { useEffect, useState } from 'react';
+import { APIProvider } from '@vis.gl/react-google-maps';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { ProtectedRoute } from './components/auth/Can';
+import { AppShell } from './components/layout/AppShell';
+import { ErrorBoundary } from './components/layout/ErrorBoundary';
+import { NAV_ITEMS } from './config/navigation';
+import { AuthProvider } from './context/AuthContext';
+import { ToastProvider } from './context/ToastContext';
+import { LoginPage } from './pages/auth/LoginPage';
+import { CompliancePage } from './pages/compliance/CompliancePage';
+import { DashboardPage } from './pages/dashboard/DashboardPage';
+import { EmployeesPage } from './pages/employees/EmployeesPage';
+import { ForbiddenPage } from './pages/errors/ForbiddenPage';
+import { NotFoundPage } from './pages/errors/NotFoundPage';
+import { DriversPage } from './pages/fleet/DriversPage';
+import { VehiclesPage } from './pages/fleet/VehiclesPage';
+import { ClientsPage } from './pages/masters/ClientsPage';
+import { SitesZonesPage } from './pages/masters/SitesZonesPage';
+import { PlaceholderModulePage } from './pages/PlaceholderModulePage';
+import { RateCardsPage } from './pages/rateCards/RateCardsPage';
+import { UsersPage } from './pages/users/UsersPage';
+import { VendorsPage } from './pages/vendors/VendorsPage';
+
+const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() ?? '';
+
+export default function App() {
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const handleQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+  }, []);
+
+  const placeholderRoutes = NAV_ITEMS.filter(
+    (item) =>
+      item.module !== 'dashboard' &&
+      item.module !== 'users' &&
+      item.module !== 'clients' &&
+      item.module !== 'sitesZones' &&
+      item.module !== 'vendors' &&
+      item.module !== 'subVendors' &&
+      item.module !== 'rateCards' &&
+      item.module !== 'vehicles' &&
+      item.module !== 'drivers' &&
+      item.module !== 'compliance' &&
+      item.module !== 'employees'
+  );
+
+  const routerContent = (
+    <BrowserRouter>
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/403" element={<ForbiddenPage />} />
+
+        <Route
+          element={
+            <ProtectedRoute>
+              <AppShell />
+            </ProtectedRoute>
+          }
+        >
+          <Route
+            path="/"
+            element={
+              <ProtectedRoute module="dashboard" action="view">
+                <DashboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/employees"
+            element={
+              <ProtectedRoute module="employees" action="view">
+                <EmployeesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/clients"
+            element={
+              <ProtectedRoute module="clients" action="view">
+                <ClientsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/sites-zones"
+            element={
+              <ProtectedRoute module="sitesZones" action="view">
+                <SitesZonesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/vendors"
+            element={
+              <ProtectedRoute module="vendors" action="view">
+                <VendorsPage mode="vendors" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/sub-vendors"
+            element={
+              <ProtectedRoute module="subVendors" action="view">
+                <VendorsPage mode="subvendors" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/vehicles"
+            element={
+              <ProtectedRoute module="vehicles" action="view">
+                <VehiclesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/drivers"
+            element={
+              <ProtectedRoute module="drivers" action="view">
+                <DriversPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/compliance"
+            element={
+              <ProtectedRoute module="compliance" action="view">
+                <CompliancePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rate-cards"
+            element={
+              <ProtectedRoute module="rateCards" action="view">
+                <RateCardsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/users"
+            element={
+              <ProtectedRoute module="users" action="view">
+                <UsersPage />
+              </ProtectedRoute>
+            }
+          />
+
+          {placeholderRoutes.map((item) => (
+            <Route
+              key={item.module}
+              path={item.path}
+              element={
+                <ProtectedRoute module={item.module} action="view">
+                  <PlaceholderModulePage module={item.module} />
+                </ProtectedRoute>
+              }
+            />
+          ))}
+
+          <Route path="/404" element={<NotFoundPage />} />
+          <Route path="*" element={<Navigate to="/404" replace />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  );
+
+  return (
+    <ErrorBoundary>
+      <ToastProvider>
+        <AuthProvider>
+          {MAPS_API_KEY ? (
+            <APIProvider
+              apiKey={MAPS_API_KEY}
+              libraries={['marker', 'places']}
+              language="en"
+              region="IN"
+            >
+              {routerContent}
+            </APIProvider>
+          ) : (
+            routerContent
+          )}
+        </AuthProvider>
+      </ToastProvider>
+    </ErrorBoundary>
+  );
+}
+
