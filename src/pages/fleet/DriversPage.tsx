@@ -7,10 +7,12 @@ import {
   Eye,
   Plus,
   Search,
+  Smartphone,
   Star,
   Upload,
   Users,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Can } from '../../components/auth/Can';
 import { DriverDetailDrawer } from '../../components/fleet/DriverDetailDrawer';
 import { DriverFormModal } from '../../components/fleet/DriverFormModal';
@@ -543,6 +545,13 @@ export const DriversPage: React.FC = () => {
 
                           <td className="px-4 py-3 text-right">
                             <div className="inline-flex items-center gap-1.5">
+                              <Link
+                                to={`/driver?simulateDriverId=${d.id}`}
+                                title="Simulate Driver App PWA"
+                                className="rounded-lg border border-indigo-200 bg-indigo-50 p-1.5 text-indigo-700 hover:bg-indigo-100"
+                              >
+                                <Smartphone className="h-3.5 w-3.5" />
+                              </Link>
                               <button
                                 type="button"
                                 onClick={() => setSelectedDriverId(d.id)}

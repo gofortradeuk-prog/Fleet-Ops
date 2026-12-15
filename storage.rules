@@ -3,6 +3,14 @@ service firebase.storage {
   match /b/{bucket}/o {
     function isSignedIn() {
       return request.auth != null
+        && (
+          (request.auth.token.email != null && request.auth.token.email_verified == true)
+          || (request.auth.token.phone_number != null && request.auth.token.phone_number.size() >= 8)
+        );
+    }
+
+    function hasVerifiedEmail() {
+      return request.auth != null
         && request.auth.token.email != null
         && request.auth.token.email_verified == true;
     }
@@ -16,7 +24,7 @@ service firebase.storage {
     }
 
     function callerExists() {
-      return isSignedIn() && firestore.exists(callerDocPath());
+      return hasVerifiedEmail() && firestore.exists(callerDocPath());
     }
 
     function callerData() {
@@ -28,6 +36,35 @@ service firebase.storage {
         && callerData().status == 'active'
         && callerData().isActive == true
         && callerData().isDeleted == false;
+    }
+
+    function driverSessionPath() {
+      return /databases/ai-studio-60e41140-77ad-4f07-b297-5211a2bb224c/documents/driverSessions/$(request.auth.uid);
+    }
+
+    function hasDriverSession() {
+      return isSignedIn()
+        && firestore.exists(driverSessionPath())
+        && firestore.exists(
+          /databases/ai-studio-60e41140-77ad-4f07-b297-5211a2bb224c/documents/drivers/$(firestore.get(driverSessionPath()).data.driverId)
+        );
+    }
+
+    function sessionDriverId() {
+      return firestore.get(driverSessionPath()).data.driverId;
+    }
+
+    function sessionDriverData() {
+      return firestore.get(
+        /databases/ai-studio-60e41140-77ad-4f07-b297-5211a2bb224c/documents/drivers/$(sessionDriverId())
+      ).data;
+    }
+
+    function isCompliantDriverCaller() {
+      return hasDriverSession()
+        && sessionDriverData().isDeleted == false
+        && sessionDriverData().status == 'Active'
+        && sessionDriverData().complianceStatus == 'Compliant';
     }
 
     function hasPerm(module, action) {
@@ -51,6 +88,7 @@ service firebase.storage {
           || request.resource.contentType == 'image/jpeg'
           || request.resource.contentType == 'image/jpg'
           || request.resource.contentType == 'image/png'
+          || request.resource.contentType == 'image/webp'
         );
     }
 
@@ -148,19 +186,51 @@ service firebase.storage {
         );
     }
 
-    // Phase 6 Compliance Engine upload path: /compliance/{entityType}/{entityId}/{docType}/...
-    match /compliance/{entityType}/{entityId}/{docType}/{allPaths=**} {
-      allow read: if isActiveCaller()
-        && entityType in ['vehicle', 'driver', 'vendor', 'subvendor', 'guard']
-        && canAccessComplianceEntity(entityType, entityId);
-
-      allow write: if isActiveCaller()
-        && entityType in ['vehicle', 'driver', 'vendor', 'subvendor', 'guard']
-        && canWriteComplianceEntity(entityType, entityId)
-        && isValidComplianceUpload();
+    function canDriverAccessTripFile(tripId) {
+      let tPath = /databases/ai-studio-60e41140-77ad-4f07-b297-5211a2bb224c/documents/trips/$(tripId);
+      return isCompliantDriverCaller()
+        && firestore.exists(tPath)
+        && firestore.get(tPath).data.driverId == sessionDriverId();
     }
 
-    // Legacy Phase 3/5 storage paths kept compatible with identical strict rules
+    function canOperatorAccessTripFile(tripId) {
+      let tPath = /databases/ai-studio-60e41140-77ad-4f07-b297-5211a2bb224c/documents/trips/$(tripId);
+      return isActiveCaller()
+        && firestore.exists(tPath)
+        && (
+          callerData().orgType == 'platform'
+          || (callerData().orgType == 'client' && firestore.get(tPath).data.clientId == callerData().orgId)
+          || (callerData().orgType == 'vendor' && firestore.get(tPath).data.vendorId == callerData().orgId)
+          || (callerData().orgType == 'subvendor' && firestore.get(tPath).data.subVendorId == callerData().orgId)
+        );
+    }
+
+    // Phase 6 Compliance Engine upload path + Driver Renewal Uploads
+    match /compliance/{entityType}/{entityId}/{docType}/{allPaths=**} {
+      allow read: if (
+          isActiveCaller()
+          && entityType in ['vehicle', 'driver', 'vendor', 'subvendor', 'guard']
+          && canAccessComplianceEntity(entityType, entityId)
+        )
+        || (hasDriverSession() && entityType == 'driver' && entityId == sessionDriverId());
+
+      allow write: if isValidComplianceUpload() && (
+        (
+          isActiveCaller()
+          && entityType in ['vehicle', 'driver', 'vendor', 'subvendor', 'guard']
+          && canWriteComplianceEntity(entityType, entityId)
+        )
+        || (hasDriverSession() && entityType == 'driver' && entityId == sessionDriverId())
+      );
+    }
+
+    // Phase 9A Trip Execution Photos (odometer, receipts, no-show & breakdown photos)
+    match /trips/{tripId}/{allPaths=**} {
+      allow read: if canOperatorAccessTripFile(tripId) || canDriverAccessTripFile(tripId);
+      allow write: if isValidComplianceUpload()
+        && (canDriverAccessTripFile(tripId) || (canOperatorAccessTripFile(tripId) && (hasPerm('trips', 'edit') || hasPerm('trips', 'create'))));
+    }
+
     match /vendors/{vendorId}/{allPaths=**} {
       allow read: if isActiveCaller() && canAccessComplianceEntity('vendor', vendorId);
       allow write: if isActiveCaller()
@@ -176,10 +246,12 @@ service firebase.storage {
     }
 
     match /drivers/{driverId}/{allPaths=**} {
-      allow read: if isActiveCaller() && canAccessComplianceEntity('driver', driverId);
-      allow write: if isActiveCaller()
-        && canWriteComplianceEntity('driver', driverId)
-        && isValidComplianceUpload();
+      allow read: if (isActiveCaller() && canAccessComplianceEntity('driver', driverId))
+        || (hasDriverSession() && driverId == sessionDriverId());
+      allow write: if isValidComplianceUpload() && (
+        (isActiveCaller() && canWriteComplianceEntity('driver', driverId))
+        || (hasDriverSession() && driverId == sessionDriverId())
+      );
     }
 
     match /guards/{guardId}/{allPaths=**} {

@@ -46,6 +46,23 @@ export interface RosterConfigRecord extends AuditFields {
   adjacentZoneMaxKm: number;
   useGoogleDistanceMatrix: boolean;
   allowVehicleUpsizing: boolean;
+  requireTripClosureApproval?: boolean;
+  enableTripOtp?: boolean;
+  driverAcceptTimeoutMin?: number;
+  enableDriverPhoneOtp?: boolean;
+  emergencyContactPhones?: string[];
+  trackingLeadMinBeforeStart?: number;
+  gpsUpdateIntervalSec?: number;
+  gpsUpdateDistanceM?: number;
+  geofenceRadiusM?: number;
+  trackRetentionDays?: number;
+  lateStartAlertMin?: number;
+  noSignalAlertMin?: number;
+  routeDeviationMaxM?: number;
+  overspeedLimitKmph?: number;
+  longStopAlertMin?: number;
+  etaBufferAlertMin?: number;
+  kmVarianceThresholdPct?: number;
   guardRules?: GuardRulesConfig;
   vendorAllocations: VendorAllocationRule[];
 }
@@ -97,6 +114,17 @@ export interface RosterStop {
   directMinToSite: number;
   escortRequired: boolean;
   specialNeeds: boolean;
+  boardingStatus?: 'Pending' | 'Boarded' | 'No-show' | 'Cancelled';
+  actualTime?: string | null;
+  delayMin?: number | null;
+  otp?: string | null;
+  otpVerified?: boolean;
+  boardingRemark?: string | null;
+  waitingStartedAt?: string | null;
+  callAttemptCount?: number;
+  lastCalledAt?: string | null;
+  noShowPhotoUrl?: string | null;
+  geofenceRadiusM?: number;
 }
 
 export interface RosterRoute {
@@ -241,12 +269,18 @@ export interface FleetGapSummary {
 }
 
 export type TripStatus =
-  | 'Scheduled'
-  | 'Vendor Pending'
-  | 'Driver Assigned'
+  | 'Planned'
+  | 'Vendor Assigned'
+  | 'Sub-vendor Assigned'
+  | 'Vehicle & Driver Assigned'
+  | 'Dispatched'
   | 'In Progress'
   | 'Completed'
-  | 'Cancelled';
+  | 'Cancelled'
+  | 'No-show'
+  | 'Scheduled'
+  | 'Vendor Pending'
+  | 'Driver Assigned';
 
 export type TripDispatchStatus =
   | 'PENDING_VENDOR'
@@ -255,11 +289,160 @@ export type TripDispatchStatus =
   | 'ACTIVE'
   | 'COMPLETED';
 
+export type TripBillingStatus = 'Pending' | 'Billable' | 'Billed' | 'Disputed';
+
+export type TripClosureStatus = 'Open' | 'Pending Approval' | 'Approved' | 'Rejected';
+
+export type TripDisputeStatus = 'None' | 'Open' | 'Under Review' | 'Resolved';
+
+export type DriverAppLiveStatus =
+  | 'OFFLINE'
+  | 'ON_DUTY'
+  | 'EN_ROUTE'
+  | 'AT_STOP'
+  | 'IN_PROGRESS'
+  | 'COMPLETED';
+
+export interface TripStatusHistoryEntry {
+  status: TripStatus;
+  timestamp: string;
+  userId: string;
+  userName?: string;
+  remark?: string | null;
+}
+
+export interface TripTaxiDeployment {
+  isExternalTaxi: boolean;
+  supplierName?: string;
+  cabRegNo?: string;
+  driverName?: string;
+  driverPhone?: string;
+  fixedAmount?: number | null;
+  notes?: string;
+}
+
+export interface TripClosureDetails {
+  actualKm: number;
+  actualDurationMin: number;
+  tollAmount: number;
+  parkingAmount: number;
+  waitingMinutes: number;
+  penaltyAmount: number;
+  penaltyReason?: string | null;
+  closureNotes?: string | null;
+  submittedBy?: string | null;
+  submittedAt?: string | null;
+  closureStatus: TripClosureStatus;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
+  rejectionReason?: string | null;
+}
+
+export interface TripRateSnapshot {
+  lockedAt: string;
+  lockedBy: string;
+  zoneId: string;
+  clientRateCardId?: string | null;
+  vendorRateCardId?: string | null;
+  subVendorRateCardId?: string | null;
+  clientBaseRate: number;
+  clientGuardAmount: number;
+  clientNightAmount: number;
+  clientWaitingAmount: number;
+  clientTollAmount: number;
+  clientParkingAmount: number;
+  clientPenaltyAmount: number;
+  clientTotalBillable: number;
+  vendorBaseRate: number;
+  vendorGuardAmount: number;
+  vendorNightAmount: number;
+  vendorWaitingAmount: number;
+  vendorTollAmount: number;
+  vendorParkingAmount: number;
+  vendorPenaltyAmount: number;
+  vendorTotalPayable: number;
+  subVendorBaseRate: number;
+  subVendorGuardAmount: number;
+  subVendorNightAmount: number;
+  subVendorWaitingAmount: number;
+  subVendorTollAmount: number;
+  subVendorParkingAmount: number;
+  subVendorPenaltyAmount: number;
+  subVendorTotalPayable: number;
+}
+
+export interface TripDisputeComment {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  orgType: 'platform' | 'client' | 'vendor' | 'subvendor';
+  message: string;
+  createdAt: string;
+}
+
+export interface TripDriverLiveLocation {
+  lat: number;
+  lng: number;
+  speedKmph?: number;
+  heading?: number;
+  updatedAt: string;
+}
+
+export interface TripDriverEvent {
+  id: string;
+  type: string;
+  label: string;
+  timestamp: string;
+  lat?: number;
+  lng?: number;
+  note?: string;
+}
+
+export interface DriverChecklistState {
+  vehicleClean: boolean;
+  acWorking: boolean;
+  gpsOn: boolean;
+  docsCarried: boolean;
+  completedAt: string;
+}
+
+export interface TripSubEventRecord {
+  id: string;
+  tripId: string;
+  driverId: string;
+  type:
+    | 'ACCEPT_TRIP'
+    | 'REJECT_TRIP'
+    | 'START_TRIP'
+    | 'GUARD_BOARDED'
+    | 'GUARD_NOT_BOARDED'
+    | 'ARRIVED_STOP'
+    | 'BOARDED_STOP'
+    | 'NO_SHOW_STOP'
+    | 'REACHED_DROP'
+    | 'COMPLETE_TRIP'
+    | 'SOS'
+    | 'ISSUE_REPORT'
+    | 'GPS_PING';
+  label: string;
+  stopSequence?: number | null;
+  employeeDocId?: string | null;
+  employeeName?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  note?: string | null;
+  photoUrl?: string | null;
+  actorUid: string;
+  timestamp: string;
+  createdAt?: unknown;
+}
+
 export interface TripRecord extends AuditFields {
   id: string;
   rosterId: string;
   routeId: string;
   routeCode?: string;
+  source?: 'ROSTER' | 'MANUAL' | 'EXCEL';
   clientId: string;
   siteId: string;
   shiftId: string;
@@ -280,10 +463,12 @@ export interface TripRecord extends AuditFields {
   escortVerified?: boolean;
   guardId?: string | null;
   guard?: RouteGuardInfo | null;
+  taxiDetails?: TripTaxiDeployment | null;
   startedAt?: string | null;
   startedBy?: string | null;
   completedAt?: string | null;
   actualStartTime?: string | null;
+  actualEndTime?: string | null;
   isClubbed?: boolean;
   clubGroupId?: string | null;
   originalZoneIds?: string[];
@@ -291,13 +476,149 @@ export interface TripRecord extends AuditFields {
   employeeIds: string[];
   totalKm?: number;
   totalDurationMin?: number;
+  actualKm?: number | null;
+  actualDurationMin?: number | null;
   seatsUsed?: number;
   status: TripStatus;
   dispatchStatus?: TripDispatchStatus;
+  statusHistory?: TripStatusHistoryEntry[];
+  remarks?: string | null;
+  otpEnabled?: boolean;
+  closure?: TripClosureDetails | null;
+  billingStatus?: TripBillingStatus;
+  rateLocked?: boolean;
+  rateLockedAt?: string | null;
+  rateLockedBy?: string | null;
+  rateSnapshot?: TripRateSnapshot | null;
+  disputed?: boolean;
+  disputeStatus?: TripDisputeStatus;
+  disputeComments?: TripDisputeComment[];
+  driverAppStatus?: DriverAppLiveStatus;
+  liveLocation?: TripDriverLiveLocation | null;
+  driverEvents?: TripDriverEvent[];
+  driverAcceptedAt?: string | null;
+  driverRejectedAt?: string | null;
+  driverRejectedReason?: string | null;
+  driverAcceptDeadlineAt?: string | null;
+  startOdometer?: number | null;
+  endOdometer?: number | null;
+  startOdometerPhotoUrl?: string | null;
+  endOdometerPhotoUrl?: string | null;
+  tollReceiptPhotoUrl?: string | null;
+  driverChecklist?: DriverChecklistState | null;
   onTime?: boolean;
   noShow?: boolean;
   cancelled?: boolean;
   controlledEditReason?: string | null;
+  gpsKm?: number | null;
+  gpsStatus?: 'PENDING' | 'AVAILABLE' | 'PARTIAL' | 'GPS_NOT_AVAILABLE';
+  kmVariancePct?: number | null;
+  kmVarianceFlagged?: boolean;
+  gpsApprovalRequired?: boolean;
+  gpsApprovalReason?: string | null;
+  geofenceSuggestions?: TripGeofenceSuggestion[];
+  activeShareToken?: string | null;
+}
+
+export interface TripGeofenceSuggestion {
+  id: string;
+  kind: 'ARRIVED_STOP' | 'REACHED_OFFICE';
+  stopSequence?: number | null;
+  employeeName?: string | null;
+  label: string;
+  detectedAt: string;
+  lat: number;
+  lng: number;
+  distanceM: number;
+  confirmed?: boolean;
+  dismissed?: boolean;
+}
+
+export type LiveCabMarkerStatus =
+  | 'On time'
+  | 'Delayed'
+  | 'Not started'
+  | 'SOS'
+  | 'No signal';
+
+export interface LiveLocationRecord {
+  id: string;
+  vehicleId: string;
+  vehicleRegNo: string;
+  tripId: string;
+  routeCode?: string | null;
+  driverId: string;
+  driverName: string;
+  clientId: string;
+  siteId: string;
+  shiftId: string;
+  ownerVendorId: string;
+  parentVendorId: string | null;
+  lat: number;
+  lng: number;
+  speedKmph: number;
+  heading: number;
+  accuracyM: number;
+  batteryPct?: number | null;
+  timestamp: string;
+  updatedAtEpochMs: number;
+  status: LiveCabMarkerStatus;
+  activeTrip: boolean;
+  nextStopLabel?: string | null;
+  etaMin?: number | null;
+  delayMin?: number | null;
+  updatedBy: string;
+  updatedAt: unknown;
+}
+
+export interface TrackPointSample {
+  lat: number;
+  lng: number;
+  speedKmph: number;
+  heading: number;
+  accuracyM: number;
+  batteryPct?: number | null;
+  timestamp: string;
+  epochMs: number;
+}
+
+export interface TrackPointChunkRecord extends AuditFields {
+  id: string;
+  tripId: string;
+  vehicleId: string;
+  driverId: string;
+  clientId: string;
+  ownerVendorId: string;
+  parentVendorId: string | null;
+  seq: number;
+  startTime: string;
+  endTime: string;
+  pointCount: number;
+  expiresAtMs: number;
+  points: TrackPointSample[];
+}
+
+export interface TrackingLinkRecord extends AuditFields {
+  id: string;
+  token: string;
+  tripId: string;
+  routeCode?: string | null;
+  clientId: string;
+  siteName: string;
+  direction: RosterDirection;
+  driverId?: string | null;
+  vehicleRegNo: string;
+  driverFirstName: string;
+  status: LiveCabMarkerStatus | string;
+  lat: number | null;
+  lng: number | null;
+  speedKmph?: number | null;
+  heading?: number | null;
+  nextStopArea?: string | null;
+  etaMin?: number | null;
+  expiresAt: string;
+  expiresAtMs: number;
+  active: boolean;
 }
 
 export interface DistanceMatrixEntry {

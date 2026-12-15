@@ -1,0 +1,1697 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertOctagon,
+  AlertTriangle,
+  Bell,
+  CalendarDays,
+  ChevronRight,
+  Clock,
+  LocateFixed,
+  LogOut,
+  Navigation,
+  RefreshCw,
+  ShieldCheck,
+  UserCircle2,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
+import { DriverAuthGate } from '../../components/driver/DriverAuthGate';
+import { DriverDutyPanel } from '../../components/driver/DriverDutyPanel';
+import { DriverProfileTab } from '../../components/driver/DriverProfileTab';
+import { DriverSosModal } from '../../components/driver/DriverSosModal';
+import { DriverTripExecutionView } from '../../components/driver/DriverTripExecutionView';
+import { DriverTripListCard } from '../../components/driver/DriverTripListCard';
+import { PWAInstallButton } from '../../components/driver/PWAInstallButton';
+import { auth } from '../../config/firebase';
+import { useAuth } from '../../context/AuthContext';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
+import {
+  cacheDriverSnapshot,
+  escalateAcceptTimeoutAlert,
+  evaluateDriverAppEligibility,
+  executeAcceptTrip,
+  executeCompleteDutyCycle,
+  executeCompleteTrip,
+  executeEndDuty,
+  executeReachedDrop,
+  executeRejectTrip,
+  executeStartDuty,
+  executeStartTrip,
+  executeStopArrival,
+  executeStopBoarded,
+  executeStopCallAttempt,
+  executeStopNoShow,
+  executeSubmitDriverIssue,
+  executeTriggerSos,
+  fetchDriverAppSettings,
+  fetchDriverByIdForSimulation,
+  flushDriverMutationQueue,
+  getOrCreateDriverDeviceId,
+  getTodayIso,
+  listenForDeviceSessionTakeover,
+  loadDriverDocuments,
+  loadDriverDutyLogs,
+  loadDriverMasterLookups,
+  loadDriverVehicles,
+  playNewTripChime,
+  pushDriverLiveGps,
+  readCachedDriverSnapshot,
+  readQueuedDriverMutations,
+  resolveDriverForFirebaseUser,
+  runOrQueueDriverMutation,
+  signOutDriverApp,
+  subscribeDriverTrips,
+  type DriverAlertIssueCategory,
+  type DriverMasterLookups,
+} from '../../services/driverApp.service';
+import {
+  finalizeTripGpsMetrics,
+  flushOfflineTrackPoints,
+  haversineMeters,
+  publishDriverLivePositionAndTrack,
+  runInstantSimulatedTripGps,
+  saveDriverTrackingConsent,
+} from '../../services/tracking.service';
+import type { DriverDutyLogRecord, DriverRecord, VehicleRecord } from '../../types/fleet';
+import type {
+  DriverChecklistState,
+  TripGeofenceSuggestion,
+  TripRecord,
+} from '../../types/roster';
+import type { VendorDocumentRecord } from '../../types/vendor';
+
+type DriverBottomTab = 'today' | 'upcoming' | 'active' | 'profile';
+
+export const DriverAppPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const simulateDriverId = searchParams.get('simulateDriverId');
+  const { userProfile, authReady } = useAuth();
+
+  const [fbUser, setFbUser] = useState<FirebaseUser | null>(() => auth.currentUser);
+  const [authInitialized, setAuthInitialized] = useState(false);
+
+  const deviceId = useMemo(() => getOrCreateDriverDeviceId(), []);
+  const [enablePhoneOtp, setEnablePhoneOtp] = useState(false);
+
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [driver, setDriver] = useState<DriverRecord | null>(null);
+  const [blockedDriver, setBlockedDriver] = useState<DriverRecord | null>(null);
+  const [blockedReason, setBlockedReason] = useState<string | null>(null);
+  const [allBlockReasons, setAllBlockReasons] = useState<string[]>([]);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [deviceRevoked, setDeviceRevoked] = useState(false);
+
+  const [trips, setTrips] = useState<TripRecord[]>([]);
+  const [vehicles, setVehicles] = useState<VehicleRecord[]>([]);
+  const [documents, setDocuments] = useState<VendorDocumentRecord[]>([]);
+  const [dutyLogs, setDutyLogs] = useState<DriverDutyLogRecord[]>([]);
+  const [lookups, setLookups] = useState<DriverMasterLookups>({
+    clients: {},
+    sites: {},
+    shifts: {},
+    vehicleTypes: {},
+    rosterConfigs: {},
+    globalSettings: {
+      enableDriverPhoneOtp: false,
+      emergencyContactPhones: [],
+      driverAcceptTimeoutMin: 30,
+    },
+  });
+
+  const [activeTab, setActiveTab] = useState<DriverBottomTab>('today');
+  const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+  const [sosModalOpen, setSosModalOpen] = useState(false);
+  const [sosActive, setSosActive] = useState(false);
+  const [newTripAlertBanner, setNewTripAlertBanner] = useState<string | null>(null);
+  const [bannerNotice, setBannerNotice] = useState<string | null>(null);
+  const [gpsHealthError, setGpsHealthError] = useState<string | null>(null);
+  const [backgroundedWarning, setBackgroundedWarning] = useState(false);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [liveSpeedKmph, setLiveSpeedKmph] = useState<number | null>(null);
+  const [geofencePrompt, setGeofencePrompt] = useState<TripGeofenceSuggestion | null>(null);
+  const [dismissedGeofenceIds, setDismissedGeofenceIds] = useState<Set<string>>(() => new Set());
+  const [simulatingGps, setSimulatingGps] = useState(false);
+  const [savingConsent, setSavingConsent] = useState(false);
+
+  const seenTripIdsRef = useRef<Set<string> | null>(null);
+  const lastGpsPushMsRef = useRef<number>(0);
+  const lastPushCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const latestCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const wakeLockSentinelRef = useRef<{ release: () => Promise<void> } | null>(null);
+
+  const canSimulateDriver = Boolean(
+    simulateDriverId &&
+      userProfile &&
+      (userProfile.role === 'SUPER_ADMIN' ||
+        userProfile.role === 'ADMIN' ||
+        userProfile.permissions?.trips?.edit ||
+        userProfile.permissions?.drivers?.view)
+  );
+  const isSimulationMode = Boolean(simulateDriverId && canSimulateDriver);
+
+  const actorUid = useMemo(
+    () => fbUser?.uid || userProfile?.uid || driver?.id || 'driver_session',
+    [driver?.id, fbUser?.uid, userProfile?.uid]
+  );
+
+  const handleQueueSync = useCallback(async () => {
+    const mutationCount = await flushDriverMutationQueue(driver?.id);
+    const trackCount = await flushOfflineTrackPoints().catch(() => 0);
+    return mutationCount + trackCount;
+  }, [driver?.id]);
+
+  const onlineStatus = useOnlineStatus(handleQueueSync);
+
+  // Sync queued count badge on load
+  useEffect(() => {
+    onlineStatus.setPendingCount(readQueuedDriverMutations(driver?.id).length);
+  }, [driver?.id, onlineStatus]);
+
+  // Listen to Firebase Auth state directly so Google & Phone OTP work smoothly
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setFbUser(u);
+      setAuthInitialized(true);
+    });
+    return () => unsub();
+  }, []);
+
+  // Load public setting for Phone OTP toggle
+  useEffect(() => {
+    void fetchDriverAppSettings().then((s) => {
+      setEnablePhoneOtp(s.enableDriverPhoneOtp);
+    });
+  }, []);
+
+  const hydrateDriverWorkspace = useCallback(async () => {
+    if (!authInitialized) return;
+    if (simulateDriverId && !authReady) return;
+
+    setLoading(true);
+    setLookupError(null);
+    setDeviceRevoked(false);
+
+    try {
+      // Simulator mode for Admins
+      if (simulateDriverId) {
+        if (!canSimulateDriver) {
+          setDriver(null);
+          setBlockedDriver(null);
+          setLookupError(
+            'Admin simulation requires an active Portal session with trips.edit or drivers.view permission.'
+          );
+          setLoading(false);
+          return;
+        }
+        const simDriver = await fetchDriverByIdForSimulation(simulateDriverId);
+        if (!simDriver) {
+          setDriver(null);
+          setLookupError('Simulated driver record not found.');
+          setLoading(false);
+          return;
+        }
+        const [docs, vehs, dLogs] = await Promise.all([
+          loadDriverDocuments(simDriver.id),
+          loadDriverVehicles(simDriver),
+          loadDriverDutyLogs(simDriver.id),
+        ]);
+        setDocuments(docs);
+        setVehicles(vehs);
+        setDutyLogs(dLogs);
+        setBlockedDriver(null);
+        setBlockedReason(null);
+        setDriver(simDriver);
+        setLoading(false);
+        return;
+      }
+
+      // Standard Driver Auth flow
+      if (!fbUser) {
+        setDriver(null);
+        setBlockedDriver(null);
+        setBlockedReason(null);
+        setLoading(false);
+        return;
+      }
+
+      const resolved = await resolveDriverForFirebaseUser(fbUser, deviceId);
+      if (!resolved.driver) {
+        setDriver(null);
+        setBlockedDriver(null);
+        setLookupError(resolved.blockReason || 'Driver account not found.');
+        setLoading(false);
+        return;
+      }
+
+      const docs = await loadDriverDocuments(resolved.driver.id);
+      setDocuments(docs);
+      const eligibility = evaluateDriverAppEligibility(resolved.driver, docs);
+      if (!eligibility.allowed) {
+        setDriver(null);
+        setBlockedDriver(resolved.driver);
+        setBlockedReason(eligibility.primaryReason);
+        setAllBlockReasons(eligibility.allReasons);
+        setLoading(false);
+        return;
+      }
+
+      const [vehs, dLogs] = await Promise.all([
+        loadDriverVehicles(resolved.driver),
+        loadDriverDutyLogs(resolved.driver.id),
+      ]);
+      setVehicles(vehs);
+      setDutyLogs(dLogs);
+      setBlockedDriver(null);
+      setBlockedReason(null);
+      setAllBlockReasons([]);
+      setDriver(resolved.driver);
+    } catch (err) {
+      // Offline fallback to cached driver snapshot if network unavailable
+      if (simulateDriverId) {
+        const cached = readCachedDriverSnapshot(simulateDriverId);
+        if (cached) {
+          setDriver(cached.driver);
+          setTrips(cached.trips);
+          setVehicles(cached.vehicles);
+          setDocuments(cached.documents);
+          setDutyLogs(cached.dutyLogs);
+          setLookups(cached.lookups);
+        }
+      }
+      setLookupError(err instanceof Error ? err.message : 'Unable to load driver workspace');
+    } finally {
+      setLoading(false);
+    }
+  }, [authInitialized, authReady, canSimulateDriver, deviceId, fbUser, simulateDriverId]);
+
+  useEffect(() => {
+    void hydrateDriverWorkspace();
+  }, [hydrateDriverWorkspace]);
+
+  // Single-active-device takeover listener (skipped in Admin Simulator mode)
+  useEffect(() => {
+    if (!driver || isSimulationMode) return;
+    return listenForDeviceSessionTakeover(driver.id, deviceId, () => {
+      setDeviceRevoked(true);
+    });
+  }, [deviceId, driver, isSimulationMode]);
+
+  // Real-time Trips listener + Offline Cache update + New Trip Sound/Vibrate alert
+  useEffect(() => {
+    if (!driver) return;
+
+    // Seed immediately from offline cache while live listener connects
+    const cached = readCachedDriverSnapshot(driver.id);
+    if (cached) {
+      setTrips(cached.trips);
+      setLookups(cached.lookups);
+    }
+
+    const unsub = subscribeDriverTrips(
+      driver.id,
+      (incomingTrips) => {
+        setTrips(incomingTrips);
+
+        const incomingIds = new Set(incomingTrips.map((t) => t.id));
+        if (seenTripIdsRef.current !== null) {
+          const newlyAdded = incomingTrips.filter(
+            (t) =>
+              !seenTripIdsRef.current!.has(t.id) &&
+              t.status !== 'Completed' &&
+              t.status !== 'Cancelled'
+          );
+          if (newlyAdded.length > 0) {
+            playNewTripChime();
+            setNewTripAlertBanner(
+              `New trip assigned: ${newlyAdded[0].routeCode || newlyAdded[0].routeId} (${
+                newlyAdded[0].date
+              } · ${newlyAdded[0].shiftTime || ''})`
+            );
+          }
+        }
+        seenTripIdsRef.current = incomingIds;
+
+        void loadDriverMasterLookups(incomingTrips).then((masterLookups) => {
+          setLookups(masterLookups);
+          cacheDriverSnapshot({
+            driverId: driver.id,
+            cachedAt: new Date().toISOString(),
+            driver,
+            trips: incomingTrips,
+            vehicles,
+            documents,
+            dutyLogs,
+            lookups: masterLookups,
+          });
+        });
+      },
+      () => {
+        // Offline read error falls back silently to cached trips
+      }
+    );
+
+    return () => unsub();
+  }, [documents, driver, dutyLogs, vehicles]);
+
+  // Active duty log for today
+  const todayIso = getTodayIso();
+  const activeDutyLog = useMemo(
+    () =>
+      dutyLogs.find(
+        (l) => l.dutyDate === todayIso && (l.status === 'ON_DUTY' || l.status === 'DUTY_COMPLETE')
+      ) ?? null,
+    [dutyLogs, todayIso]
+  );
+
+  // Active & filtered trip lists
+  const todayTrips = useMemo(
+    () => trips.filter((t) => t.date === todayIso && t.status !== 'Cancelled'),
+    [todayIso, trips]
+  );
+
+  const upcomingTrips = useMemo(
+    () => trips.filter((t) => t.date > todayIso && t.status !== 'Cancelled'),
+    [todayIso, trips]
+  );
+
+  const activeTrip = useMemo(() => {
+    if (selectedTripId) {
+      const found = trips.find((t) => t.id === selectedTripId);
+      if (found) return found;
+    }
+    return trips.find((t) => t.status === 'In Progress') ?? null;
+  }, [selectedTripId, trips]);
+
+  // Active trips eligible for GPS capture: In Progress, SOS active, or within X min before shiftTime
+  const inProgressTrip = useMemo(
+    () => trips.find((t) => t.status === 'In Progress') ?? null,
+    [trips]
+  );
+
+  const preStartTrackingTrip = useMemo(() => {
+    if (inProgressTrip) return null;
+    const now = new Date();
+    for (const t of todayTrips) {
+      if (t.status === 'Completed' || t.status === 'Cancelled' || t.status === 'No-show') {
+        continue;
+      }
+      if (!t.shiftTime || !/^\d{2}:\d{2}$/.test(t.shiftTime)) continue;
+      const leadMin = lookups.rosterConfigs[t.clientId]?.trackingLeadMinBeforeStart ?? 15;
+      if (leadMin <= 0) continue;
+      const [hh, mm] = t.shiftTime.split(':').map(Number);
+      const startDt = new Date();
+      startDt.setHours(hh, mm, 0, 0);
+      const diffMin = (startDt.getTime() - now.getTime()) / 60_000;
+      if (diffMin <= leadMin && diffMin >= -120) {
+        return t;
+      }
+    }
+    return null;
+  }, [inProgressTrip, todayTrips, lookups.rosterConfigs]);
+
+  const trackedTrip = inProgressTrip ?? preStartTrackingTrip;
+  const hasTrackingConsent = Boolean(driver?.trackingConsentAt) || isSimulationMode;
+  const trackingActive = Boolean(
+    driver && hasTrackingConsent && (trackedTrip || sosActive)
+  );
+
+  // Screen Wake Lock + backgrounding detector during live tracking
+  useEffect(() => {
+    if (!trackingActive) {
+      setWakeLockActive(false);
+      setBackgroundedWarning(false);
+      if (wakeLockSentinelRef.current) {
+        void wakeLockSentinelRef.current.release().catch(() => undefined);
+        wakeLockSentinelRef.current = null;
+      }
+      return;
+    }
+
+    const requestWakeLock = async () => {
+      try {
+        const nav = navigator as Navigator & {
+          wakeLock?: { request: (kind: 'screen') => Promise<{ release: () => Promise<void> }> };
+        };
+        if (nav.wakeLock && document.visibilityState === 'visible') {
+          const sentinel = await nav.wakeLock.request('screen');
+          wakeLockSentinelRef.current = sentinel;
+          setWakeLockActive(true);
+        }
+      } catch {
+        setWakeLockActive(false);
+      }
+    };
+
+    void requestWakeLock();
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        setBackgroundedWarning(true);
+        setWakeLockActive(false);
+      } else {
+        void requestWakeLock();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (wakeLockSentinelRef.current) {
+        void wakeLockSentinelRef.current.release().catch(() => undefined);
+        wakeLockSentinelRef.current = null;
+      }
+      setWakeLockActive(false);
+    };
+  }, [trackingActive]);
+
+  // High-accuracy GPS watchPosition (every 10-15s OR 50m) + geofencing + alert triggers
+  useEffect(() => {
+    if (!driver || !trackingActive) {
+      setGpsHealthError(null);
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsHealthError('GPS hardware or browser Geolocation API is unavailable on this device.');
+      return;
+    }
+
+    const activeCfg = trackedTrip ? lookups.rosterConfigs[trackedTrip.clientId] ?? null : null;
+    const minIntervalMs = Math.max(10, Math.min(15, activeCfg?.gpsUpdateIntervalSec ?? 12)) * 1000;
+    const minDistanceM = activeCfg?.gpsUpdateDistanceM ?? 50;
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        setGpsHealthError(null);
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        latestCoordsRef.current = { lat, lng };
+
+        const speedKmph =
+          typeof pos.coords.speed === 'number' && Number.isFinite(pos.coords.speed)
+            ? Math.max(0, Math.round(pos.coords.speed * 3.6))
+            : 0;
+        const heading =
+          typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
+            ? pos.coords.heading
+            : 0;
+        const accuracyM =
+          typeof pos.coords.accuracy === 'number' && Number.isFinite(pos.coords.accuracy)
+            ? pos.coords.accuracy
+            : 15;
+        setLiveSpeedKmph(speedKmph);
+
+        const now = Date.now();
+        const elapsedMs = now - lastGpsPushMsRef.current;
+        const movedM = lastPushCoordsRef.current
+          ? haversineMeters(
+              lastPushCoordsRef.current.lat,
+              lastPushCoordsRef.current.lng,
+              lat,
+              lng
+            )
+          : 999;
+
+        if (elapsedMs < minIntervalMs && movedM < minDistanceM) {
+          return;
+        }
+        lastGpsPushMsRef.current = now;
+        lastPushCoordsRef.current = { lat, lng };
+
+        const readBatteryAndPublish = async () => {
+          let batteryPct: number | null = null;
+          try {
+            const nav = navigator as Navigator & {
+              getBattery?: () => Promise<{ level: number }>;
+            };
+            if (typeof nav.getBattery === 'function') {
+              const bat = await nav.getBattery();
+              batteryPct = Math.round(bat.level * 100);
+            }
+          } catch {
+            batteryPct = null;
+          }
+
+          await pushDriverLiveGps({
+            actorUid,
+            driver,
+            tripId: trackedTrip?.id ?? null,
+            vehicleId: activeDutyLog?.vehicleId ?? trackedTrip?.vehicleId ?? null,
+            lat,
+            lng,
+            speedKmph,
+            heading,
+          });
+
+          if (trackedTrip) {
+            const site = lookups.sites[trackedTrip.siteId] ?? null;
+            const res = await publishDriverLivePositionAndTrack({
+              actorUid,
+              trip: {
+                ...trackedTrip,
+                vehicleId:
+                  trackedTrip.vehicleId ?? activeDutyLog?.vehicleId ?? null,
+              },
+              site,
+              config: activeCfg,
+              lat,
+              lng,
+              speedKmph,
+              heading,
+              accuracyM,
+              batteryPct,
+            });
+            if (
+              res.geofenceSuggestion &&
+              !dismissedGeofenceIds.has(res.geofenceSuggestion.id)
+            ) {
+              setGeofencePrompt(res.geofenceSuggestion);
+            }
+          }
+        };
+
+        void readBatteryAndPublish();
+      },
+      (err) => {
+        if (err.code === 1) {
+          setGpsHealthError(
+            'Location permission denied. Enable GPS permission in browser settings immediately for live trip tracking.'
+          );
+        } else if (err.code === 2) {
+          setGpsHealthError(
+            'GPS signal unavailable or device Location is switched OFF. Turn ON GPS immediately.'
+          );
+        } else {
+          setGpsHealthError(
+            'GPS fix timed out. Move to an open sky view or check location accuracy.'
+          );
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 4000, timeout: 12000 }
+    );
+
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [
+    activeDutyLog?.vehicleId,
+    actorUid,
+    dismissedGeofenceIds,
+    driver,
+    lookups.rosterConfigs,
+    lookups.sites,
+    sosActive,
+    trackedTrip,
+    trackingActive,
+  ]);
+
+  const showTempNotice = (msg: string) => {
+    setBannerNotice(msg);
+    window.setTimeout(() => {
+      setBannerNotice((cur) => (cur === msg ? null : cur));
+    }, 4500);
+  };
+
+  const getCurrentCoords = (): { lat: number | null; lng: number | null } => ({
+    lat: latestCoordsRef.current?.lat ?? null,
+    lng: latestCoordsRef.current?.lng ?? null,
+  });
+
+  // ---------------------------------------------------------------------------
+  // ACTION HANDLERS (ONLINE + OFFLINE QUEUE FALLBACK)
+  // ---------------------------------------------------------------------------
+  const handleStartDuty = async (params: {
+    vehicle: VehicleRecord;
+    startOdometer: number | null;
+    startOdometerPhotoDataUrl: string | null;
+  }) => {
+    if (!driver) return;
+    setBusy(true);
+    try {
+      const { lat, lng } = getCurrentCoords();
+      const res = await runOrQueueDriverMutation({
+        kind: 'START_DUTY',
+        driverId: driver.id,
+        actorUid,
+        payload: {
+          driver,
+          vehicle: params.vehicle,
+          startOdometer: params.startOdometer,
+          startOdometerPhotoDataUrl: params.startOdometerPhotoDataUrl,
+          lat,
+          lng,
+        },
+        onlineExecutor: async () => {
+          const created = await executeStartDuty({
+            actorUid,
+            driver,
+            vehicle: params.vehicle,
+            startOdometer: params.startOdometer,
+            startOdometerPhotoDataUrl: params.startOdometerPhotoDataUrl,
+            lat,
+            lng,
+          });
+          setDutyLogs((prev) => [created, ...prev]);
+        },
+      });
+      if (res.queued) {
+        const optimistic: DriverDutyLogRecord = {
+          id: `offline_${Date.now()}`,
+          driverId: driver.id,
+          driverName: driver.name,
+          vehicleId: params.vehicle.id,
+          vehicleRegNo: params.vehicle.regNo,
+          ownerVendorId: driver.ownerVendorId,
+          parentVendorId: driver.parentVendorId ?? null,
+          dutyDate: todayIso,
+          status: 'ON_DUTY',
+          checkInAt: new Date().toISOString(),
+          startOdometer: params.startOdometer,
+          isActive: true,
+          isDeleted: false,
+          createdBy: actorUid,
+          updatedBy: actorUid,
+          createdAt: null,
+          updatedAt: null,
+        };
+        setDutyLogs((prev) => [optimistic, ...prev]);
+        onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
+        showTempNotice('Offline: Duty check-in queued for sync.');
+      } else {
+        showTempNotice(`Duty started with cab ${params.vehicle.regNo}.`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCompleteDuty = async (dutyLog: DriverDutyLogRecord) => {
+    if (!driver) return;
+    setBusy(true);
+    try {
+      const res = await runOrQueueDriverMutation({
+        kind: 'COMPLETE_DUTY',
+        driverId: driver.id,
+        actorUid,
+        payload: { dutyLog },
+        onlineExecutor: async () => {
+          const updated = await executeCompleteDutyCycle({ actorUid, dutyLog });
+          setDutyLogs((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+        },
+      });
+      if (res.queued) {
+        setDutyLogs((prev) =>
+          prev.map((l) => (l.id === dutyLog.id ? { ...l, status: 'DUTY_COMPLETE' } : l))
+        );
+        onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
+        showTempNotice('Offline: Duty Complete saved locally.');
+      } else {
+        showTempNotice('Duty cycle marked complete.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEndDuty = async (params: {
+    dutyLog: DriverDutyLogRecord;
+    endOdometer: number | null;
+    endOdometerPhotoDataUrl: string | null;
+  }) => {
+    if (!driver) return;
+    setBusy(true);
+    try {
+      const res = await runOrQueueDriverMutation({
+        kind: 'END_DUTY',
+        driverId: driver.id,
+        actorUid,
+        payload: {
+          driver,
+          dutyLog: params.dutyLog,
+          endOdometer: params.endOdometer,
+          endOdometerPhotoDataUrl: params.endOdometerPhotoDataUrl,
+        },
+        onlineExecutor: async () => {
+          const updated = await executeEndDuty({
+            actorUid,
+            driver,
+            dutyLog: params.dutyLog,
+            endOdometer: params.endOdometer,
+            endOdometerPhotoDataUrl: params.endOdometerPhotoDataUrl,
+          });
+          setDutyLogs((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+        },
+      });
+      if (res.queued) {
+        setDutyLogs((prev) =>
+          prev.map((l) => (l.id === params.dutyLog.id ? { ...l, status: 'OFF_DUTY' } : l))
+        );
+        onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
+        showTempNotice('Offline: Off-duty sign-off queued.');
+      } else {
+        showTempNotice('Signed off duty for today.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAcceptTrip = async (trip: TripRecord) => {
+    if (!driver) return;
+    setBusy(true);
+    try {
+      const { lat, lng } = getCurrentCoords();
+      const res = await runOrQueueDriverMutation({
+        kind: 'ACCEPT_TRIP',
+        driverId: driver.id,
+        actorUid,
+        payload: { driver, tripId: trip.id, lat, lng },
+        onlineExecutor: async () => {
+          await executeAcceptTrip({ actorUid, driver, trip, lat, lng });
+        },
+      });
+      if (res.queued) {
+        setTrips((prev) =>
+          prev.map((t) =>
+            t.id === trip.id
+              ? { ...t, status: 'Dispatched', driverAcceptedAt: new Date().toISOString() }
+              : t
+          )
+        );
+        onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
+        showTempNotice('Offline: Trip acceptance queued.');
+      } else {
+        showTempNotice(`Accepted trip ${trip.routeCode || trip.routeId}.`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRejectTrip = async (trip: TripRecord, reason: string) => {
+    if (!driver) return;
+    setBusy(true);
+    try {
+      const res = await runOrQueueDriverMutation({
+        kind: 'REJECT_TRIP',
+        driverId: driver.id,
+        actorUid,
+        payload: { driver, tripId: trip.id, reason },
+        onlineExecutor: async () => {
+          await executeRejectTrip({ actorUid, driver, trip, reason });
+        },
+      });
+      setTrips((prev) => prev.filter((t) => t.id !== trip.id));
+      if (selectedTripId === trip.id) {
+        setSelectedTripId(null);
+        setActiveTab('today');
+      }
+      if (res.queued) {
+        onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
+        showTempNotice('Offline: Trip rejection queued.');
+      } else {
+        showTempNotice('Trip returned to vendor for re-allocation.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTimeoutEscalate = useCallback(
+    async (trip: TripRecord) => {
+      if (!driver || !navigator.onLine) return;
+      try {
+        await escalateAcceptTimeoutAlert({ actorUid, driver, trip });
+      } catch {
+        // Avoid duplicate toast noise on timeout SLA
+      }
+    },
+    [actorUid, driver]
+  );
+
+  const handleStartTrip = async (params: {
+    trip: TripRecord;
+    checklist: DriverChecklistState;
+    startOdometer: number | null;
+    startOdometerPhotoDataUrl: string | null;
+    guardBoarded: boolean;
+    guardNotBoardedNote?: string;
+  }) => {
+    if (!driver) return;
+    setBusy(true);
+    try {
+      const { lat, lng } = getCurrentCoords();
+      const res = await runOrQueueDriverMutation({
+        kind: 'START_TRIP',
+        driverId: driver.id,
+        actorUid,
+        payload: {
+          driver,
+          tripId: params.trip.id,
+          checklist: params.checklist,
+          startOdometer: params.startOdometer,
+          startOdometerPhotoDataUrl: params.startOdometerPhotoDataUrl,
+          guardBoarded: params.guardBoarded,
+          guardNotBoardedNote: params.guardNotBoardedNote,
+          lat,
+          lng,
+        },
+        onlineExecutor: async () => {
+          await executeStartTrip({
+            actorUid,
+            driver,
+            trip: params.trip,
+            checklist: params.checklist,
+            startOdometer: params.startOdometer,
+            startOdometerPhotoDataUrl: params.startOdometerPhotoDataUrl,
+            guardBoarded: params.guardBoarded,
+            guardNotBoardedNote: params.guardNotBoardedNote,
+            lat,
+            lng,
+          });
+        },
+      });
+      if (res.queued) {
+        setTrips((prev) =>
+          prev.map((t) =>
+            t.id === params.trip.id
+              ? { ...t, status: 'In Progress', startOdometer: params.startOdometer }
+              : t
+          )
+        );
+        onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
+        showTempNotice('Offline: Trip start queued for sync.');
+      } else {
+        showTempNotice('Trip started — drive safely!');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStopArrived = async (trip: TripRecord, stopSequence: number) => {
+    if (!driver) return;
+    setBusy(true);
+    try {
+      const { lat, lng } = getCurrentCoords();
+      const nowIso = new Date().toISOString();
+      const res = await runOrQueueDriverMutation({
+        kind: 'ARRIVED_STOP',
+        driverId: driver.id,
+        actorUid,
+        payload: { driver, tripId: trip.id, stopSequence, lat, lng },
+        onlineExecutor: async () => {
+          await executeStopArrival({ actorUid, driver, trip, stopSequence, lat, lng });
+        },
+      });
+      if (res.queued) {
+        setTrips((prev) =>
+          prev.map((t) =>
+            t.id === trip.id
+              ? {
+                  ...t,
+                  stops: t.stops.map((s) =>
+                    s.sequence === stopSequence ? { ...s, waitingStartedAt: nowIso } : s
+                  ),
+                }
+              : t
+          )
+        );
+        onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStopCallAttempt = async (trip: TripRecord, stopSequence: number) => {
+    if (!driver) return;
+    await runOrQueueDriverMutation({
+      kind: 'CALL_STOP',
+      driverId: driver.id,
+      actorUid,
+      payload: { tripId: trip.id, stopSequence },
+      onlineExecutor: async () => {
+        await executeStopCallAttempt({ actorUid, trip, stopSequence });
+      },
+    });
+  };
+
+  const handleStopBoarded = async (
+    trip: TripRecord,
+    stopSequence: number,
+    otpVerified: boolean
+  ) => {
+    if (!driver) return;
+    setBusy(true);
+    try {
+      const { lat, lng } = getCurrentCoords();
+      const res = await runOrQueueDriverMutation({
+        kind: 'BOARDED_STOP',
+        driverId: driver.id,
+        actorUid,
+        payload: { driver, tripId: trip.id, stopSequence, otpVerified, lat, lng },
+        onlineExecutor: async () => {
+          await executeStopBoarded({ actorUid, driver, trip, stopSequence, otpVerified, lat, lng });
+        },
+      });
+      if (res.queued) {
+        setTrips((prev) =>
+          prev.map((t) =>
+            t.id === trip.id
+              ? {
+                  ...t,
+                  stops: t.stops.map((s) =>
+                    s.sequence === stopSequence
+                      ? { ...s, boardingStatus: 'Boarded', otpVerified }
+                      : s
+                  ),
+                }
+              : t
+          )
+        );
+        onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStopNoShow = async (params: {
+    trip: TripRecord;
+    stopSequence: number;
+    reason: string;
+    photoDataUrl: string | null;
+  }) => {
+    if (!driver) return;
+    setBusy(true);
+    try {
+      const { lat, lng } = getCurrentCoords();
+      const res = await runOrQueueDriverMutation({
+        kind: 'NO_SHOW_STOP',
+        driverId: driver.id,
+        actorUid,
+        payload: {
+          driver,
+          tripId: params.trip.id,
+          stopSequence: params.stopSequence,
+          reason: params.reason,
+          photoDataUrl: params.photoDataUrl,
+          lat,
+          lng,
+        },
+        onlineExecutor: async () => {
+          await executeStopNoShow({
+            actorUid,
+            driver,
+            trip: params.trip,
+            stopSequence: params.stopSequence,
+            reason: params.reason,
+            photoDataUrl: params.photoDataUrl,
+            lat,
+            lng,
+          });
+        },
+      });
+      if (res.queued) {
+        setTrips((prev) =>
+          prev.map((t) =>
+            t.id === params.trip.id
+              ? {
+                  ...t,
+                  stops: t.stops.map((s) =>
+                    s.sequence === params.stopSequence ? { ...s, boardingStatus: 'No-show' } : s
+                  ),
+                }
+              : t
+          )
+        );
+        onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReachedDrop = async (trip: TripRecord) => {
+    if (!driver) return;
+    setBusy(true);
+    try {
+      const { lat, lng } = getCurrentCoords();
+      const res = await runOrQueueDriverMutation({
+        kind: 'REACHED_DROP',
+        driverId: driver.id,
+        actorUid,
+        payload: { driver, tripId: trip.id, lat, lng },
+        onlineExecutor: async () => {
+          await executeReachedDrop({ actorUid, driver, trip, lat, lng });
+        },
+      });
+      if (res.queued) {
+        setTrips((prev) =>
+          prev.map((t) =>
+            t.id === trip.id
+              ? {
+                  ...t,
+                  driverEvents: [
+                    ...(t.driverEvents ?? []),
+                    {
+                      id: `ev_${Date.now()}`,
+                      type: 'REACHED_DROP',
+                      label: 'Reached drop',
+                      timestamp: new Date().toISOString(),
+                    },
+                  ],
+                }
+              : t
+          )
+        );
+        onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
+      } else {
+        showTempNotice('Drop arrival logged. Enter closing odometer to finish.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCompleteTrip = async (params: {
+    trip: TripRecord;
+    endOdometer: number | null;
+    tollAmount: number;
+    parkingAmount: number;
+    notes: string;
+    endOdometerPhotoDataUrl: string | null;
+    tollReceiptPhotoDataUrl: string | null;
+  }) => {
+    if (!driver) return;
+    setBusy(true);
+    try {
+      const { lat, lng } = getCurrentCoords();
+      const res = await runOrQueueDriverMutation({
+        kind: 'COMPLETE_TRIP',
+        driverId: driver.id,
+        actorUid,
+        payload: {
+          driver,
+          tripId: params.trip.id,
+          endOdometer: params.endOdometer,
+          tollAmount: params.tollAmount,
+          parkingAmount: params.parkingAmount,
+          notes: params.notes,
+          endOdometerPhotoDataUrl: params.endOdometerPhotoDataUrl,
+          tollReceiptPhotoDataUrl: params.tollReceiptPhotoDataUrl,
+          lat,
+          lng,
+        },
+        onlineExecutor: async () => {
+          await executeCompleteTrip({
+            actorUid,
+            driver,
+            trip: params.trip,
+            endOdometer: params.endOdometer,
+            tollAmount: params.tollAmount,
+            parkingAmount: params.parkingAmount,
+            notes: params.notes,
+            endOdometerPhotoDataUrl: params.endOdometerPhotoDataUrl,
+            tollReceiptPhotoDataUrl: params.tollReceiptPhotoDataUrl,
+            lat,
+            lng,
+          });
+          const odoKm =
+            typeof params.trip.startOdometer === 'number' &&
+            typeof params.endOdometer === 'number' &&
+            params.endOdometer >= params.trip.startOdometer
+              ? Number((params.endOdometer - params.trip.startOdometer).toFixed(1))
+              : null;
+          await finalizeTripGpsMetrics({
+            actorUid,
+            trip: params.trip,
+            config: lookups.rosterConfigs[params.trip.clientId] ?? null,
+            odometerKm: odoKm,
+          }).catch(() => undefined);
+        },
+      });
+      if (res.queued) {
+        setTrips((prev) =>
+          prev.map((t) =>
+            t.id === params.trip.id ? { ...t, status: 'Completed', endOdometer: params.endOdometer } : t
+          )
+        );
+        onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
+        showTempNotice('Offline: Trip completion queued for sync.');
+      } else {
+        showTempNotice('Trip completed and GPS distance audited.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmGeofence = async (suggestion: TripGeofenceSuggestion) => {
+    if (!activeTrip || !driver) return;
+    setDismissedGeofenceIds((prev) => new Set(prev).add(suggestion.id));
+    setGeofencePrompt(null);
+    if (suggestion.kind === 'ARRIVED_STOP' && typeof suggestion.stopSequence === 'number') {
+      await handleStopArrived(activeTrip, suggestion.stopSequence);
+      showTempNotice(`Confirmed arrival at Stop #${suggestion.stopSequence}.`);
+    } else if (suggestion.kind === 'REACHED_OFFICE') {
+      await handleReachedDrop(activeTrip);
+    }
+  };
+
+  const handleDismissGeofence = (suggestion: TripGeofenceSuggestion) => {
+    setDismissedGeofenceIds((prev) => new Set(prev).add(suggestion.id));
+    setGeofencePrompt(null);
+  };
+
+  const handleSimulateTripGps = async (trip: TripRecord) => {
+    if (!driver) return;
+    setSimulatingGps(true);
+    try {
+      const cfg = lookups.rosterConfigs[trip.clientId] ?? null;
+      const site = lookups.sites[trip.siteId] ?? null;
+      const res = await runInstantSimulatedTripGps({
+        actorUid,
+        trip: {
+          ...trip,
+          vehicleId: trip.vehicleId ?? activeDutyLog?.vehicleId ?? null,
+          driverId: trip.driverId ?? driver.id,
+        },
+        site,
+        config: cfg,
+        injectSpeedOrDeviationAlert: true,
+      });
+      showTempNotice(
+        `Simulated ${res.pointsWritten} GPS points (${res.gpsKm ?? 0} km)${
+          res.geofenceTriggered ? ' · Geofence hit!' : ''
+        }`
+      );
+    } catch (err) {
+      showTempNotice(err instanceof Error ? err.message : 'GPS simulation failed.');
+    } finally {
+      setSimulatingGps(false);
+    }
+  };
+
+  const handleAcceptConsent = async () => {
+    if (!driver) return;
+    setSavingConsent(true);
+    try {
+      const ts = await saveDriverTrackingConsent({ actorUid, driverId: driver.id });
+      setDriver((prev) => (prev ? { ...prev, trackingConsentAt: ts } : prev));
+      showTempNotice('Location tracking consent saved.');
+    } catch (err) {
+      showTempNotice(err instanceof Error ? err.message : 'Unable to save tracking consent.');
+    } finally {
+      setSavingConsent(false);
+    }
+  };
+
+  const handleSubmitIssue = async (params: {
+    trip: TripRecord;
+    issueType: DriverAlertIssueCategory;
+    description: string;
+    photoDataUrl: string | null;
+  }) => {
+    if (!driver) return;
+    setBusy(true);
+    try {
+      const { lat, lng } = getCurrentCoords();
+      const res = await runOrQueueDriverMutation({
+        kind: 'ISSUE_REPORT',
+        driverId: driver.id,
+        actorUid,
+        payload: {
+          driver,
+          tripId: params.trip.id,
+          issueType: params.issueType,
+          description: params.description,
+          photoDataUrl: params.photoDataUrl,
+          lat,
+          lng,
+        },
+        onlineExecutor: async () => {
+          await executeSubmitDriverIssue({
+            actorUid,
+            driver,
+            trip: params.trip,
+            issueType: params.issueType,
+            description: params.description,
+            photoDataUrl: params.photoDataUrl,
+            lat,
+            lng,
+          });
+        },
+      });
+      if (res.queued) {
+        onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
+        showTempNotice('Offline: Issue alert queued for immediate sync.');
+      } else {
+        showTempNotice('Issue alert sent to Transport Control Desk.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTriggerSos = async (note: string) => {
+    if (!driver) return;
+    setBusy(true);
+    try {
+      const { lat, lng } = getCurrentCoords();
+      setSosActive(true);
+      await runOrQueueDriverMutation({
+        kind: 'SOS',
+        driverId: driver.id,
+        actorUid,
+        payload: { driver, tripId: activeTrip?.id ?? null, lat, lng, note },
+        onlineExecutor: async () => {
+          await executeTriggerSos({
+            actorUid,
+            driver,
+            trip: activeTrip ?? null,
+            lat,
+            lng,
+            note,
+          });
+        },
+      });
+      showTempNotice('SOS EMERGENCY ALERT TRANSMITTED!');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Gate view when loading / unauthenticated / blocked / device revoked
+  if (loading || !driver || blockedDriver || deviceRevoked) {
+    return (
+      <DriverAuthGate
+        loading={loading}
+        authEmailOrPhone={fbUser?.email || fbUser?.phoneNumber || null}
+        enablePhoneOtp={enablePhoneOtp}
+        lookupError={lookupError}
+        blockedDriver={blockedDriver}
+        blockedReason={blockedReason}
+        allBlockReasons={allBlockReasons}
+        driverDocuments={documents}
+        actorUid={actorUid}
+        deviceTakeoverRevoked={deviceRevoked}
+        onRetryResolve={hydrateDriverWorkspace}
+        onRenewalUploaded={(docItem) => setDocuments((prev) => [docItem, ...prev])}
+      />
+    );
+  }
+
+  const emergencyPhones = Array.from(
+    new Set([
+      ...lookups.globalSettings.emergencyContactPhones,
+      ...Object.values(lookups.rosterConfigs).flatMap((c) => c.emergencyContactPhones || []),
+    ])
+  );
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 pb-24">
+      {/* Simulator Banner for Admins */}
+      {isSimulationMode && (
+        <div className="bg-indigo-900 text-white px-3 py-2 text-xs flex items-center justify-between gap-2">
+          <span>
+            Admin Simulator: Viewing as <strong>{driver.name}</strong> ({driver.phone})
+          </span>
+          <Link to="/trips" className="underline font-semibold shrink-0">
+            Exit Simulator
+          </Link>
+        </div>
+      )}
+
+      {/* Compact Sticky Top Bar */}
+      <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-3 py-2.5">
+        <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-slate-900 truncate">{driver.name}</div>
+            <div className="flex items-center gap-2 mt-0.5">
+              {onlineStatus.isSyncing ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700">
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                  Syncing ({onlineStatus.pendingCount})
+                </span>
+              ) : !onlineStatus.isOnline ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700">
+                  <WifiOff className="w-3 h-3" />
+                  Offline
+                  {onlineStatus.pendingCount > 0 ? ` · ${onlineStatus.pendingCount} queued` : ''}
+                </span>
+              ) : onlineStatus.pendingCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => void onlineStatus.runSync()}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 underline"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  Sync {onlineStatus.pendingCount} pending
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                  <Wifi className="w-3 h-3" />
+                  Online
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
+
+            <button
+              type="button"
+              onClick={() => setSosModalOpen(true)}
+              className={`min-h-[40px] px-3 rounded-xl text-xs font-extrabold tracking-wide inline-flex items-center gap-1.5 text-white ${
+                sosActive ? 'bg-rose-700 animate-pulse' : 'bg-rose-600 hover:bg-rose-700'
+              }`}
+            >
+              <AlertOctagon className="w-4 h-4" />
+              SOS
+            </button>
+
+            {!isSimulationMode && (
+              <button
+                type="button"
+                onClick={() => void signOutDriverApp()}
+                title="Sign out"
+                className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 text-slate-600 flex items-center justify-center hover:bg-slate-50"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Persistent Live Tracking & Health Banners */}
+      {trackingActive && (
+        <div className="bg-emerald-900 text-white px-3 py-2 text-xs">
+          <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <LocateFixed className="w-3.5 h-3.5 text-emerald-300 animate-pulse shrink-0" />
+              Keep this app open for live tracking
+            </span>
+            <span className="font-mono tabular-nums text-[11px] text-emerald-200 shrink-0">
+              {liveSpeedKmph !== null ? `${liveSpeedKmph} km/h` : 'GPS'} ·{' '}
+              {wakeLockActive ? 'Screen Awake' : 'Active'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {gpsHealthError && (
+        <div className="bg-rose-700 text-white px-3 py-2.5 text-xs font-semibold">
+          <div className="max-w-lg mx-auto flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{gpsHealthError}</span>
+          </div>
+        </div>
+      )}
+
+      {backgroundedWarning && trackingActive && (
+        <div className="bg-amber-500 text-slate-950 px-3 py-2 text-xs font-bold">
+          <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
+            <span>App went to background — keep FleetOps open so GPS updates stay uninterrupted.</span>
+            <button
+              type="button"
+              onClick={() => setBackgroundedWarning(false)}
+              className="underline shrink-0"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* First-Login GPS Consent Gate */}
+      {!hasTrackingConsent && !isSimulationMode && (
+        <div className="fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
+              <LocateFixed className="w-6 h-6" />
+            </div>
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900">
+                Live Trip Location Consent
+              </h2>
+              <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                To safeguard employees and verify trip distance, FleetOps captures your phone&apos;s
+                GPS location <strong>only during active shifts and assigned trips</strong>.
+                Tracking stops automatically when your trip completes and you sign off duty.
+              </p>
+            </div>
+            <ul className="text-xs text-slate-700 space-y-1.5 bg-slate-50 rounded-xl p-3 border border-slate-200">
+              <li>• Active only from pre-start window until trip completion.</li>
+              <li>• Never tracks outside your duty hours.</li>
+              <li>• Keeps your screen awake while driving an active route.</li>
+            </ul>
+            <button
+              type="button"
+              disabled={savingConsent}
+              onClick={() => void handleAcceptConsent()}
+              className="w-full min-h-[48px] rounded-xl bg-slate-900 text-white text-sm font-extrabold hover:bg-slate-800 disabled:opacity-50"
+            >
+              {savingConsent ? 'Saving Consent...' : 'Agree & Enable Trip Tracking'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Mobile Container */}
+      <main className="max-w-lg mx-auto px-3 pt-3 space-y-4">
+        {newTripAlertBanner && (
+          <div className="rounded-2xl bg-indigo-600 text-white p-3.5 flex items-center justify-between gap-3 shadow-sm">
+            <div className="flex items-center gap-2.5 text-xs font-semibold">
+              <Bell className="w-4 h-4 shrink-0" />
+              <span>{newTripAlertBanner}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNewTripAlertBanner(null)}
+              className="text-xs font-bold underline shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {bannerNotice && (
+          <div className="rounded-xl bg-slate-900 text-white px-3.5 py-2.5 text-xs font-medium flex items-center justify-between">
+            <span>{bannerNotice}</span>
+          </div>
+        )}
+
+        {activeTab === 'today' && (
+          <div className="space-y-4">
+            <DriverDutyPanel
+              driver={driver}
+              vehicles={vehicles}
+              activeDutyLog={activeDutyLog}
+              busy={busy}
+              onStartDuty={handleStartDuty}
+              onCompleteDuty={handleCompleteDuty}
+              onEndDuty={handleEndDuty}
+            />
+
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Today&apos;s Trips ({todayTrips.length})
+              </h2>
+              <span className="text-xs font-mono text-slate-500">{todayIso}</span>
+            </div>
+
+            {todayTrips.length === 0 ? (
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-1">
+                <ShieldCheck className="w-7 h-7 text-slate-300 mx-auto" />
+                <div className="text-sm font-bold text-slate-800">No trips scheduled today</div>
+                <p className="text-xs text-slate-500">
+                  New trip dispatches will alert you automatically here.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {todayTrips.map((t) => (
+                  <DriverTripListCard
+                    key={t.id}
+                    trip={t}
+                    clientName={lookups.clients[t.clientId]?.name ?? t.clientId}
+                    siteName={lookups.sites[t.siteId]?.name ?? t.siteId}
+                    shiftName={lookups.shifts[t.shiftId]?.name ?? t.shiftTime ?? t.shiftId}
+                    busy={busy}
+                    onAccept={handleAcceptTrip}
+                    onReject={handleRejectTrip}
+                    onTimeoutEscalate={handleTimeoutEscalate}
+                    onOpenTrip={(tripItem) => {
+                      setSelectedTripId(tripItem.id);
+                      setActiveTab('active');
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'upcoming' && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Upcoming Roster Trips ({upcomingTrips.length})
+              </h2>
+            </div>
+
+            {upcomingTrips.length === 0 ? (
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-1">
+                <CalendarDays className="w-7 h-7 text-slate-300 mx-auto" />
+                <div className="text-sm font-bold text-slate-800">No upcoming trips yet</div>
+                <p className="text-xs text-slate-500">
+                  Tomorrow&apos;s published roster trips appear here as soon as assigned.
+                </p>
+              </div>
+            ) : (
+              upcomingTrips.map((t) => (
+                <DriverTripListCard
+                  key={t.id}
+                  trip={t}
+                  clientName={lookups.clients[t.clientId]?.name ?? t.clientId}
+                  siteName={lookups.sites[t.siteId]?.name ?? t.siteId}
+                  shiftName={lookups.shifts[t.shiftId]?.name ?? t.shiftTime ?? t.shiftId}
+                  busy={busy}
+                  onAccept={handleAcceptTrip}
+                  onReject={handleRejectTrip}
+                  onTimeoutEscalate={handleTimeoutEscalate}
+                  onOpenTrip={(tripItem) => {
+                    setSelectedTripId(tripItem.id);
+                    setActiveTab('active');
+                  }}
+                />
+              ))
+            )}
+          </div>
+        )}
+
+        {activeTab === 'active' && (
+          <>
+            {activeTrip ? (
+              <DriverTripExecutionView
+                trip={activeTrip}
+                clientName={lookups.clients[activeTrip.clientId]?.name ?? activeTrip.clientId}
+                siteName={lookups.sites[activeTrip.siteId]?.name ?? activeTrip.siteId}
+                shiftName={
+                  lookups.shifts[activeTrip.shiftId]?.name ??
+                  activeTrip.shiftTime ??
+                  activeTrip.shiftId
+                }
+                maxWaitMinAtPickup={
+                  lookups.rosterConfigs[activeTrip.clientId]?.maxWaitMinAtPickup ?? 3
+                }
+                busy={busy}
+                onBack={() => setActiveTab('today')}
+                onStartTrip={handleStartTrip}
+                onStopArrived={handleStopArrived}
+                onStopCallAttempt={handleStopCallAttempt}
+                onStopBoarded={handleStopBoarded}
+                onStopNoShow={handleStopNoShow}
+                onReachedDrop={handleReachedDrop}
+                onCompleteTrip={handleCompleteTrip}
+                onSubmitIssue={handleSubmitIssue}
+                geofencePrompt={geofencePrompt}
+                onConfirmGeofence={handleConfirmGeofence}
+                onDismissGeofence={handleDismissGeofence}
+                onSimulateGps={handleSimulateTripGps}
+                simulatingGps={simulatingGps}
+              />
+            ) : (
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-3">
+                <Navigation className="w-7 h-7 text-slate-300 mx-auto" />
+                <div className="text-sm font-bold text-slate-800">No Active Trip Selected</div>
+                <p className="text-xs text-slate-500">
+                  Open an accepted trip from Today&apos;s tab to navigate stops and log boarding.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('today')}
+                  className="min-h-[44px] px-4 rounded-xl bg-slate-900 text-white text-xs font-bold inline-flex items-center gap-1"
+                >
+                  Go to Today&apos;s Trips
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+        {activeTab === 'profile' && (
+          <DriverProfileTab
+            driver={driver}
+            vehicles={vehicles}
+            documents={documents}
+            trips={trips}
+            dutyLogs={dutyLogs}
+            actorUid={actorUid}
+            isSimulationMode={isSimulationMode}
+            onRenewalUploaded={(docItem) => setDocuments((prev) => [docItem, ...prev])}
+          />
+        )}
+      </main>
+
+      {/* Bottom Thumb Tab Bar */}
+      <nav className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 pb-[env(safe-area-inset-bottom)]">
+        <div className="max-w-lg mx-auto grid grid-cols-4">
+          {[
+            { id: 'today' as const, label: 'Today', icon: Clock, count: todayTrips.length },
+            {
+              id: 'upcoming' as const,
+              label: 'Upcoming',
+              icon: CalendarDays,
+              count: upcomingTrips.length,
+            },
+            {
+              id: 'active' as const,
+              label: 'Trip',
+              icon: Navigation,
+              count: inProgressTrip ? 1 : 0,
+            },
+            { id: 'profile' as const, label: 'Profile', icon: UserCircle2, count: 0 },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`min-h-[56px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition ${
+                  selected ? 'text-indigo-700 bg-indigo-50/60' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <div className="relative">
+                  <Icon className="w-5 h-5" />
+                  {tab.count > 0 && (
+                    <span className="absolute -top-1 -right-2.5 px-1 min-w-[16px] h-[16px] rounded-full bg-slate-900 text-white text-[10px] font-mono flex items-center justify-center">
+                      {tab.count}
+                    </span>
+                  )}
+                </div>
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      <DriverSosModal
+        isOpen={sosModalOpen}
+        emergencyPhones={emergencyPhones}
+        sosActive={sosActive}
+        busy={busy}
+        onTriggerSos={handleTriggerSos}
+        onClose={() => setSosModalOpen(false)}
+      />
+    </div>
+  );
+};

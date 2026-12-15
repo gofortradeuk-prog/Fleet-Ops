@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   MapPin,
+  Navigation,
   Plus,
   Save,
   Settings2,
@@ -16,6 +17,7 @@ import { usePermission } from '../../hooks/usePermission';
 import { buildDefaultRosterConfig } from '../../lib/rosterEngine';
 import { listClients, listShifts, listSites, listZones } from '../../services/masters.service';
 import { getRosterConfig, saveRosterConfig } from '../../services/roster.service';
+import { purgeExpiredTrackPoints } from '../../services/tracking.service';
 import { listScopedVendors } from '../../services/vendors.service';
 import type { ClientRecord, VendorRecord } from '../../types/auth';
 import { DEFAULT_GUARD_RULES, type GuardBillingMode, type GuardRulesConfig } from '../../types/guard';
@@ -35,6 +37,7 @@ export const SettingsPage: React.FC = () => {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [purgingTracks, setPurgingTracks] = useState(false);
 
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [sites, setSites] = useState<SiteRecord[]>([]);
@@ -127,6 +130,31 @@ export const SettingsPage: React.FC = () => {
           adjacentZoneMaxKm: cfg.adjacentZoneMaxKm,
           useGoogleDistanceMatrix: cfg.useGoogleDistanceMatrix,
           allowVehicleUpsizing: cfg.allowVehicleUpsizing,
+          requireTripClosureApproval: cfg.requireTripClosureApproval !== false,
+          enableTripOtp: Boolean(cfg.enableTripOtp),
+          driverAcceptTimeoutMin: Number(cfg.driverAcceptTimeoutMin) || 30,
+          enableDriverPhoneOtp: Boolean(cfg.enableDriverPhoneOtp),
+          emergencyContactPhones: Array.isArray(cfg.emergencyContactPhones)
+            ? cfg.emergencyContactPhones
+            : [],
+          trackingLeadMinBeforeStart:
+            cfg.trackingLeadMinBeforeStart !== undefined
+              ? Number(cfg.trackingLeadMinBeforeStart)
+              : 15,
+          gpsUpdateIntervalSec: Number(cfg.gpsUpdateIntervalSec) || 12,
+          gpsUpdateDistanceM: Number(cfg.gpsUpdateDistanceM) || 50,
+          geofenceRadiusM: Number(cfg.geofenceRadiusM) || 100,
+          trackRetentionDays: Number(cfg.trackRetentionDays) || 90,
+          lateStartAlertMin: Number(cfg.lateStartAlertMin) || 15,
+          noSignalAlertMin: Number(cfg.noSignalAlertMin) || 5,
+          routeDeviationMaxM: Number(cfg.routeDeviationMaxM) || 1000,
+          overspeedLimitKmph: Number(cfg.overspeedLimitKmph) || 80,
+          longStopAlertMin: Number(cfg.longStopAlertMin) || 10,
+          etaBufferAlertMin: Number(cfg.etaBufferAlertMin) || 10,
+          kmVarianceThresholdPct:
+            cfg.kmVarianceThresholdPct !== undefined
+              ? Number(cfg.kmVarianceThresholdPct)
+              : 10,
           guardRules: { ...DEFAULT_GUARD_RULES, ...(cfg.guardRules ?? {}) },
           vendorAllocations: cfg.vendorAllocations ?? [],
         });
@@ -234,6 +262,33 @@ export const SettingsPage: React.FC = () => {
       });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handlePurgeExpiredTracks = async () => {
+    if (!userProfile?.uid) return;
+    setPurgingTracks(true);
+    try {
+      const { deletedChunks } = await purgeExpiredTrackPoints({
+        actorUid: userProfile.uid,
+        retentionDays: form.trackRetentionDays ?? 90,
+      });
+      showToast({
+        title: 'Track retention cleanup complete',
+        description:
+          deletedChunks > 0
+            ? `Deleted ${deletedChunks} expired raw GPS track chunks. Trip summaries remain intact.`
+            : 'No raw GPS track chunks exceeded retention window.',
+        variant: 'success',
+      });
+    } catch (err) {
+      showToast({
+        title: 'Cleanup failed',
+        description: err instanceof Error ? err.message : 'Unable to purge raw track chunks.',
+        variant: 'error',
+      });
+    } finally {
+      setPurgingTracks(false);
     }
   };
 
@@ -825,6 +880,356 @@ export const SettingsPage: React.FC = () => {
                   })}
                 </div>
               )}
+            </div>
+          </div>
+
+          {/* Trip Execution, Closure Approval & OTP */}
+          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="border-b border-slate-100 pb-3">
+              <h2 className="text-base font-semibold text-slate-900">
+                Trip Execution &amp; Closure Controls
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Configure billing rate-lock approval workflow and employee boarding OTP verification on trips.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 text-sm">
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  checked={form.requireTripClosureApproval !== false}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, requireTripClosureApproval: e.target.checked }))
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span>
+                  <strong className="block text-slate-800">
+                    Require Admin / Client approval before locking trip closure &amp; marking Billable
+                  </strong>
+                  <span className="text-xs text-slate-500">
+                    When disabled, submitting closure metrics immediately approves and freezes rate snapshots on the trip.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.enableTripOtp)}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, enableTripOtp: e.target.checked }))
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                  <span>
+                    <strong className="block text-slate-800">
+                      Enable 4-digit employee boarding OTP on Trip Sheets
+                    </strong>
+                    <span className="text-xs text-slate-500">
+                      Generates per-stop OTPs on published trips for verification on the Trip Sheet and Driver App.
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 md:grid-cols-3 text-sm">
+                <label className="block text-xs font-medium text-slate-700">
+                  Driver Trip Accept Timeout (min)
+                  <input
+                    type="number"
+                    min={5}
+                    max={240}
+                    value={form.driverAcceptTimeoutMin ?? 30}
+                    onChange={(e) =>
+                      setForm((p) => ({
+                        ...p,
+                        driverAcceptTimeoutMin: Math.max(5, Math.min(240, Number(e.target.value) || 30)),
+                      }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  />
+                  <span className="mt-1 block text-[11px] font-normal text-slate-500">
+                    Unaccepted trips after this SLA raise an alert for dispatcher re-allocation.
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.enableDriverPhoneOtp)}
+                    onChange={(e) =>
+                      setForm((p) => ({ ...p, enableDriverPhoneOtp: e.target.checked }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                  />
+                  <span>
+                    <strong className="block text-slate-800">
+                      Enable Phone OTP Login on Driver App
+                    </strong>
+                    <span className="text-xs text-slate-500">
+                      Allows drivers without a Gmail account to sign in via SMS OTP at /driver.
+                    </span>
+                  </span>
+                </label>
+
+                <label className="block text-xs font-medium text-slate-700">
+                  Control Room / SOS Phones
+                  <input
+                    type="text"
+                    value={(form.emergencyContactPhones ?? []).join(', ')}
+                    onChange={(e) =>
+                      setForm((p) => ({
+                        ...p,
+                        emergencyContactPhones: e.target.value
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean)
+                          .slice(0, 5),
+                      }))
+                    }
+                    placeholder="e.g. +91 9876543210, 112"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  />
+                  <span className="mt-1 block text-[11px] font-normal text-slate-500">
+                    Shown on the Driver App SOS screen for one-tap emergency calling.
+                  </span>
+                </label>
+              </div>
+            </div>
+
+          {/* Live Vehicle Tracking, Geofencing & GPS Alerts */}
+          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Navigation className="h-4 w-4 text-emerald-600" />
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Live GPS Tracking, Geofencing &amp; Alert Thresholds
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Configure driver GPS capture cadence, stop/site geofences, real-time alert SLAs, distance audit tolerance, and raw track retention.
+                  </p>
+                </div>
+              </div>
+              {canSave && (
+                <button
+                  type="button"
+                  onClick={handlePurgeExpiredTracks}
+                  disabled={purgingTracks}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {purgingTracks
+                    ? 'Purging...'
+                    : `Purge Tracks > ${form.trackRetentionDays ?? 90}d`}
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4 text-sm">
+              <label className="block text-xs font-medium text-slate-700">
+                Pre-Start Tracking Window (min)
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={form.trackingLeadMinBeforeStart ?? 15}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      trackingLeadMinBeforeStart: Math.max(0, Math.min(60, Number(e.target.value) || 0)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                GPS Update Interval (sec)
+                <input
+                  type="number"
+                  min={5}
+                  max={60}
+                  value={form.gpsUpdateIntervalSec ?? 12}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      gpsUpdateIntervalSec: Math.max(5, Math.min(60, Number(e.target.value) || 12)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                GPS Distance Trigger (m)
+                <input
+                  type="number"
+                  min={10}
+                  max={500}
+                  value={form.gpsUpdateDistanceM ?? 50}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      gpsUpdateDistanceM: Math.max(10, Math.min(500, Number(e.target.value) || 50)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Stop / Site Geofence Radius (m)
+                <input
+                  type="number"
+                  min={25}
+                  max={1000}
+                  value={form.geofenceRadiusM ?? 100}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      geofenceRadiusM: Math.max(25, Math.min(1000, Number(e.target.value) || 100)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Late Start Alert After (min)
+                <input
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={form.lateStartAlertMin ?? 15}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      lateStartAlertMin: Math.max(1, Math.min(120, Number(e.target.value) || 15)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                No GPS Signal Alert (min)
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={form.noSignalAlertMin ?? 5}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      noSignalAlertMin: Math.max(1, Math.min(60, Number(e.target.value) || 5)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Max Route Deviation (m)
+                <input
+                  type="number"
+                  min={100}
+                  max={10000}
+                  value={form.routeDeviationMaxM ?? 1000}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      routeDeviationMaxM: Math.max(100, Math.min(10000, Number(e.target.value) || 1000)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Overspeed Limit (km/h)
+                <input
+                  type="number"
+                  min={30}
+                  max={160}
+                  value={form.overspeedLimitKmph ?? 80}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      overspeedLimitKmph: Math.max(30, Math.min(160, Number(e.target.value) || 80)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Long Unplanned Stop (min)
+                <input
+                  type="number"
+                  min={2}
+                  max={120}
+                  value={form.longStopAlertMin ?? 10}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      longStopAlertMin: Math.max(2, Math.min(120, Number(e.target.value) || 10)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Late ETA Buffer Alert (min)
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={form.etaBufferAlertMin ?? 10}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      etaBufferAlertMin: Math.max(1, Math.min(60, Number(e.target.value) || 10)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                GPS vs Odo Variance Flag (%)
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={form.kmVarianceThresholdPct ?? 10}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      kmVarianceThresholdPct: Math.max(1, Math.min(100, Number(e.target.value) || 10)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Raw Track Retention (days)
+                <input
+                  type="number"
+                  min={7}
+                  max={730}
+                  value={form.trackRetentionDays ?? 90}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      trackRetentionDays: Math.max(7, Math.min(730, Number(e.target.value) || 90)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
             </div>
           </div>
 

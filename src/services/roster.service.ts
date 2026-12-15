@@ -82,6 +82,31 @@ export async function getRosterConfig(clientId: string): Promise<RosterConfigRec
       return {
         ...defaults,
         ...data,
+        requireTripClosureApproval: data.requireTripClosureApproval !== false,
+        enableTripOtp: Boolean(data.enableTripOtp),
+        driverAcceptTimeoutMin: Number(data.driverAcceptTimeoutMin) || 30,
+        enableDriverPhoneOtp: Boolean(data.enableDriverPhoneOtp),
+        emergencyContactPhones: Array.isArray(data.emergencyContactPhones)
+          ? data.emergencyContactPhones
+          : [],
+        trackingLeadMinBeforeStart:
+          data.trackingLeadMinBeforeStart !== undefined
+            ? Number(data.trackingLeadMinBeforeStart)
+            : 15,
+        gpsUpdateIntervalSec: Number(data.gpsUpdateIntervalSec) || 12,
+        gpsUpdateDistanceM: Number(data.gpsUpdateDistanceM) || 50,
+        geofenceRadiusM: Number(data.geofenceRadiusM) || 100,
+        trackRetentionDays: Number(data.trackRetentionDays) || 90,
+        lateStartAlertMin: Number(data.lateStartAlertMin) || 15,
+        noSignalAlertMin: Number(data.noSignalAlertMin) || 5,
+        routeDeviationMaxM: Number(data.routeDeviationMaxM) || 1000,
+        overspeedLimitKmph: Number(data.overspeedLimitKmph) || 80,
+        longStopAlertMin: Number(data.longStopAlertMin) || 10,
+        etaBufferAlertMin: Number(data.etaBufferAlertMin) || 10,
+        kmVarianceThresholdPct:
+          data.kmVarianceThresholdPct !== undefined
+            ? Number(data.kmVarianceThresholdPct)
+            : 10,
         guardRules: {
           ...DEFAULT_GUARD_RULES,
           ...(data.guardRules ?? {}),
@@ -162,6 +187,34 @@ export async function saveRosterConfig(
       adjacentZoneMaxKm: Math.max(1, Math.min(100, Number(input.adjacentZoneMaxKm) || 10)),
       useGoogleDistanceMatrix: Boolean(input.useGoogleDistanceMatrix),
       allowVehicleUpsizing: Boolean(input.allowVehicleUpsizing),
+      requireTripClosureApproval: input.requireTripClosureApproval !== false,
+      enableTripOtp: Boolean(input.enableTripOtp),
+      driverAcceptTimeoutMin: Math.max(
+        5,
+        Math.min(240, Number(input.driverAcceptTimeoutMin) || 30)
+      ),
+      enableDriverPhoneOtp: Boolean(input.enableDriverPhoneOtp),
+      emergencyContactPhones: Array.isArray(input.emergencyContactPhones)
+        ? input.emergencyContactPhones.map((s) => String(s).trim()).filter(Boolean).slice(0, 5)
+        : [],
+      trackingLeadMinBeforeStart: Math.max(
+        0,
+        Math.min(60, Number(input.trackingLeadMinBeforeStart ?? 15))
+      ),
+      gpsUpdateIntervalSec: Math.max(5, Math.min(60, Number(input.gpsUpdateIntervalSec) || 12)),
+      gpsUpdateDistanceM: Math.max(10, Math.min(500, Number(input.gpsUpdateDistanceM) || 50)),
+      geofenceRadiusM: Math.max(25, Math.min(1000, Number(input.geofenceRadiusM) || 100)),
+      trackRetentionDays: Math.max(7, Math.min(730, Number(input.trackRetentionDays) || 90)),
+      lateStartAlertMin: Math.max(1, Math.min(120, Number(input.lateStartAlertMin) || 15)),
+      noSignalAlertMin: Math.max(1, Math.min(60, Number(input.noSignalAlertMin) || 5)),
+      routeDeviationMaxM: Math.max(100, Math.min(10000, Number(input.routeDeviationMaxM) || 1000)),
+      overspeedLimitKmph: Math.max(30, Math.min(160, Number(input.overspeedLimitKmph) || 80)),
+      longStopAlertMin: Math.max(2, Math.min(120, Number(input.longStopAlertMin) || 10)),
+      etaBufferAlertMin: Math.max(1, Math.min(60, Number(input.etaBufferAlertMin) || 10)),
+      kmVarianceThresholdPct: Math.max(
+        1,
+        Math.min(100, Number(input.kmVarianceThresholdPct ?? 10))
+      ),
       guardRules: cleanGuardRules,
       vendorAllocations: cleanAllocations,
     };
@@ -176,6 +229,28 @@ export async function saveRosterConfig(
         ...baseData,
         ...buildCreateAuditFields(actorUid),
       });
+    }
+
+    try {
+      const driverAppRef = doc(db, 'settings', 'driverApp');
+      const driverAppSnap = await getDoc(driverAppRef);
+      const driverAppFields = {
+        enableDriverPhoneOtp: baseData.enableDriverPhoneOtp,
+        updatedBy: actorUid,
+      };
+      if (driverAppSnap.exists()) {
+        await updateDoc(driverAppRef, {
+          ...driverAppFields,
+          ...buildUpdateAuditFields(actorUid),
+        });
+      } else {
+        await setDoc(driverAppRef, {
+          ...driverAppFields,
+          ...buildCreateAuditFields(actorUid),
+        });
+      }
+    } catch {
+      // Non-blocking if settings doc creation is restricted to settings.edit role
     }
 
     await writeAuditLog({
@@ -558,6 +633,10 @@ function makeTripId(rosterId: string, routeId: string): string {
   return `trp_${cleanRoster}_${cleanRoute}`.slice(0, 128);
 }
 
+function makeTripOtp(): string {
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
+
 function buildTripPayloadFromRoute(params: {
   actorUid: string;
   roster: RosterRecord;
@@ -565,26 +644,56 @@ function buildTripPayloadFromRoute(params: {
   shift: ShiftRecord;
   vehicleTypesById: Map<string, VehicleTypeRecord>;
   controlledEditReason?: string | null;
+  otpEnabled?: boolean;
+  driverAcceptTimeoutMin?: number;
 }) {
-  const { actorUid, roster, route, shift, vehicleTypesById, controlledEditReason } = params;
+  const {
+    actorUid,
+    roster,
+    route,
+    shift,
+    vehicleTypesById,
+    controlledEditReason,
+    otpEnabled,
+    driverAcceptTimeoutMin,
+  } = params;
   const tripId = makeTripId(roster.id, route.id);
   const vt = vehicleTypesById.get(route.vehicleTypeId);
+  const nowIso = new Date().toISOString();
+  const timeoutMin = Math.max(5, Number(driverAcceptTimeoutMin) || 30);
+  const acceptDeadline = route.driverId
+    ? new Date(Date.now() + timeoutMin * 60_000).toISOString()
+    : null;
 
-  let status: TripStatus = 'Scheduled';
+  let status: TripStatus = 'Planned';
   let dispatchStatus: TripDispatchStatus = 'PENDING_VENDOR';
   if (route.vehicleId && route.driverId) {
-    status = 'Driver Assigned';
+    status = 'Vehicle & Driver Assigned';
     dispatchStatus = 'PUSHED_TO_DRIVER';
+  } else if (route.subVendorId) {
+    status = 'Sub-vendor Assigned';
+    dispatchStatus = 'PENDING_ALLOCATION';
   } else if (route.vendorId) {
-    status = 'Vendor Pending';
+    status = 'Vendor Assigned';
     dispatchStatus = 'PENDING_ALLOCATION';
   }
+
+  const normalizedStops = route.stops.map((s) => ({
+    ...s,
+    boardingStatus: s.boardingStatus ?? ('Pending' as const),
+    actualTime: s.actualTime ?? null,
+    delayMin: s.delayMin ?? null,
+    otp: otpEnabled ? s.otp ?? makeTripOtp() : s.otp ?? null,
+    otpVerified: Boolean(s.otpVerified),
+    boardingRemark: s.boardingRemark ?? null,
+  }));
 
   return {
     id: tripId,
     rosterId: roster.id,
     routeId: route.id,
     routeCode: route.code,
+    source: 'ROSTER' as const,
     clientId: roster.clientId,
     siteId: roster.siteId,
     shiftId: roster.shiftId,
@@ -605,16 +714,54 @@ function buildTripPayloadFromRoute(params: {
     escortVerified: Boolean(route.guard?.boarded),
     guardId: route.guard?.guardId ?? null,
     guard: route.guard ?? null,
+    taxiDetails: null,
     isClubbed: Boolean(route.isClubbed),
     clubGroupId: route.clubGroupId ?? null,
     originalZoneIds: route.originalZoneIds?.length ? route.originalZoneIds : route.zoneIds,
-    stops: route.stops,
-    employeeIds: route.stops.map((s) => s.employeeDocId),
+    stops: normalizedStops,
+    employeeIds: normalizedStops.map((s) => s.employeeDocId),
     totalKm: route.totalKm,
     totalDurationMin: route.totalDurationMin,
+    actualKm: null,
+    actualDurationMin: null,
     seatsUsed: route.seatsUsed,
     status,
     dispatchStatus,
+    statusHistory: [
+      {
+        status,
+        timestamp: nowIso,
+        userId: actorUid,
+        userName: actorUid,
+        remark: controlledEditReason
+          ? `Controlled roster edit: ${controlledEditReason}`
+          : 'Trip generated from published roster',
+      },
+    ],
+    remarks: null,
+    otpEnabled: Boolean(otpEnabled),
+    closure: null,
+    billingStatus: 'Pending' as const,
+    rateLocked: false,
+    rateLockedAt: null,
+    rateLockedBy: null,
+    rateSnapshot: null,
+    disputed: false,
+    disputeStatus: 'None' as const,
+    disputeComments: [],
+    driverAppStatus: 'OFFLINE' as const,
+    liveLocation: null,
+    driverEvents: [],
+    driverAcceptedAt: null,
+    driverRejectedAt: null,
+    driverRejectedReason: null,
+    driverAcceptDeadlineAt: acceptDeadline,
+    startOdometer: null,
+    endOdometer: null,
+    startOdometerPhotoUrl: null,
+    endOdometerPhotoUrl: null,
+    tollReceiptPhotoUrl: null,
+    driverChecklist: null,
     onTime: true,
     noShow: false,
     cancelled: false,
@@ -698,6 +845,16 @@ export async function publishRoster(params: {
   const assignedVendorIds = extractAssignedVendorIds(roster.routes);
   const nowIso = new Date().toISOString();
 
+  let otpEnabled = false;
+  let driverAcceptTimeoutMin = 30;
+  try {
+    const cfg = await getRosterConfig(roster.clientId);
+    otpEnabled = Boolean(cfg.enableTripOtp);
+    driverAcceptTimeoutMin = Number(cfg.driverAcceptTimeoutMin) || 30;
+  } catch {
+    otpEnabled = false;
+  }
+
   try {
     const batch = writeBatch(db);
     for (const route of roster.routes) {
@@ -707,6 +864,8 @@ export async function publishRoster(params: {
         route,
         shift,
         vehicleTypesById: vtMap,
+        otpEnabled,
+        driverAcceptTimeoutMin,
       });
       batch.set(doc(db, 'trips', tripPayload.id), tripPayload);
     }
@@ -858,10 +1017,12 @@ export async function updateRouteAllocationAndSyncTrip(params: {
       if (tripSnap.exists()) {
         const status: TripStatus =
           targetRoute.vehicleId && targetRoute.driverId
-            ? 'Driver Assigned'
+            ? 'Vehicle & Driver Assigned'
+            : targetRoute.subVendorId
+            ? 'Sub-vendor Assigned'
             : targetRoute.vendorId
-            ? 'Vendor Pending'
-            : 'Scheduled';
+            ? 'Vendor Assigned'
+            : 'Planned';
         const dispatchStatus: TripDispatchStatus =
           targetRoute.vehicleId && targetRoute.driverId
             ? 'PUSHED_TO_DRIVER'

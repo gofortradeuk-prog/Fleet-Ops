@@ -12,6 +12,7 @@ export const NAV_ITEMS: NavItem[] = [
   { module: 'dashboard', label: 'Dashboard', path: '/', group: 'Operations', phase: 1 },
   { module: 'roster', label: 'Roster & Clubbing', path: '/roster', group: 'Operations', phase: 2 },
   { module: 'trips', label: 'Trips & Tracking', path: '/trips', group: 'Operations', phase: 2 },
+  { module: 'trips', label: 'Live Tracking', path: '/tracking', group: 'Operations', phase: 2 },
   { module: 'employees', label: 'Employees', path: '/employees', group: 'Operations', phase: 2 },
 
   { module: 'clients', label: 'Clients', path: '/clients', group: 'Network & Fleet', phase: 2 },

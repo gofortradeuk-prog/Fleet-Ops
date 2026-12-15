@@ -44,8 +44,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const resolveUserProfile = useCallback(
     async (fbUser: FirebaseUser): Promise<UserRecord | null> => {
+      const isDriverRoute =
+        typeof window !== 'undefined' &&
+        (window.location.pathname.startsWith('/driver') ||
+          window.location.pathname.startsWith('/track/'));
+
       const rawEmail = fbUser.email;
       if (!rawEmail || !fbUser.emailVerified) {
+        if (isDriverRoute) {
+          return null;
+        }
         setAuthError('Access denied – verified Google email is required.');
         await signOut(auth);
         return null;
@@ -58,12 +66,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         userSnap = await getDoc(userDocRef);
       } catch (err) {
+        if (isDriverRoute) {
+          return null;
+        }
         handleFirestoreError(err, OperationType.GET, `users/${emailKey}`);
       }
 
       if (userSnap.exists()) {
         const data = userSnap.data() as UserRecord;
         if (data.status !== 'active' || data.isDeleted || !data.isActive) {
+          if (isDriverRoute) {
+            return null;
+          }
           setAuthError('Access denied – contact your administrator');
           await signOut(auth);
           return null;
@@ -92,7 +106,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               });
             }
           } catch (err) {
-            handleFirestoreError(err, OperationType.UPDATE, `users/${emailKey}`);
+            if (!isDriverRoute) {
+              handleFirestoreError(err, OperationType.UPDATE, `users/${emailKey}`);
+            }
           }
         }
 
@@ -102,6 +118,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           photoUrl: fbUser.photoURL ?? data.photoUrl ?? null,
           permissions: normalizePermissions(data.permissions),
         };
+      }
+
+      if (isDriverRoute) {
+        // Driver Gmail user has no /users portal doc; keep Firebase Auth session intact for DriverAppPage.
+        return null;
       }
 
       // User record does not exist: check if this is first-run bootstrap
@@ -187,6 +208,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       setLoading(true);
+      const isDriverRoute =
+        typeof window !== 'undefined' &&
+        (window.location.pathname.startsWith('/driver') ||
+          window.location.pathname.startsWith('/track/'));
+
       if (!fbUser) {
         setFirebaseUser(null);
         setUserProfile(null);
@@ -202,19 +228,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setFirebaseUser(fbUser);
           setUserProfile(profile);
           setAuthError(null);
+        } else if (isDriverRoute) {
+          setFirebaseUser(fbUser);
+          setUserProfile(null);
+          setAuthError(null);
         } else {
           setFirebaseUser(null);
           setUserProfile(null);
         }
       } catch (err) {
-        const friendly = extractFriendlyErrorMessage(err);
-        setAuthError(friendly);
-        setFirebaseUser(null);
-        setUserProfile(null);
-        try {
-          await signOut(auth);
-        } catch {
-          // Ignore signout cleanup error
+        if (isDriverRoute) {
+          setFirebaseUser(fbUser);
+          setUserProfile(null);
+        } else {
+          const friendly = extractFriendlyErrorMessage(err);
+          setAuthError(friendly);
+          setFirebaseUser(null);
+          setUserProfile(null);
+          try {
+            await signOut(auth);
+          } catch {
+            // Ignore signout cleanup error
+          }
         }
       } finally {
         setAuthReady(true);

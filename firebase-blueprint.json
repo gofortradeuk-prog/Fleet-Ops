@@ -559,6 +559,7 @@
           "enum": ["Compliant", "Pending Compliance", "Expired Docs", "Non-Compliant"]
         },
         "allocatable": { "type": "boolean" },
+        "trackingConsentAt": { "type": "string", "maxLength": 64 },
         "performance": { "type": "object" },
         "notes": { "type": "string", "maxLength": 500 },
         "isActive": { "type": "boolean" },
@@ -751,6 +752,23 @@
         "adjacentZoneMaxKm": { "type": "number" },
         "useGoogleDistanceMatrix": { "type": "boolean" },
         "allowVehicleUpsizing": { "type": "boolean" },
+        "requireTripClosureApproval": { "type": "boolean" },
+        "enableTripOtp": { "type": "boolean" },
+        "driverAcceptTimeoutMin": { "type": "number" },
+        "enableDriverPhoneOtp": { "type": "boolean" },
+        "emergencyContactPhones": { "type": "array" },
+        "trackingLeadMinBeforeStart": { "type": "number" },
+        "gpsUpdateIntervalSec": { "type": "number" },
+        "gpsUpdateDistanceM": { "type": "number" },
+        "geofenceRadiusM": { "type": "number" },
+        "trackRetentionDays": { "type": "number" },
+        "lateStartAlertMin": { "type": "number" },
+        "noSignalAlertMin": { "type": "number" },
+        "routeDeviationMaxM": { "type": "number" },
+        "overspeedLimitKmph": { "type": "number" },
+        "longStopAlertMin": { "type": "number" },
+        "etaBufferAlertMin": { "type": "number" },
+        "kmVarianceThresholdPct": { "type": "number" },
         "guardRules": { "type": "object" },
         "vendorAllocations": { "type": "array" },
         "isActive": { "type": "boolean" },
@@ -852,6 +870,7 @@
         "rosterId": { "type": "string", "maxLength": 128 },
         "routeId": { "type": "string", "maxLength": 128 },
         "routeCode": { "type": "string", "maxLength": 48 },
+        "source": { "type": "string", "enum": ["ROSTER", "MANUAL", "EXCEL"] },
         "clientId": { "type": "string", "maxLength": 128 },
         "siteId": { "type": "string", "maxLength": 128 },
         "shiftId": { "type": "string", "maxLength": 128 },
@@ -872,10 +891,12 @@
         "escortVerified": { "type": "boolean" },
         "guardId": { "type": "string", "maxLength": 128 },
         "guard": { "type": "object" },
+        "taxiDetails": { "type": "object" },
         "startedAt": { "type": "string", "maxLength": 64 },
         "startedBy": { "type": "string", "maxLength": 128 },
         "completedAt": { "type": "string", "maxLength": 64 },
         "actualStartTime": { "type": "string", "maxLength": 16 },
+        "actualEndTime": { "type": "string", "maxLength": 16 },
         "isClubbed": { "type": "boolean" },
         "clubGroupId": { "type": "string", "maxLength": 128 },
         "originalZoneIds": { "type": "array" },
@@ -883,19 +904,73 @@
         "employeeIds": { "type": "array" },
         "totalKm": { "type": "number" },
         "totalDurationMin": { "type": "number" },
+        "actualKm": { "type": "number" },
+        "actualDurationMin": { "type": "number" },
         "seatsUsed": { "type": "number" },
         "status": {
           "type": "string",
-          "enum": ["Scheduled", "Vendor Pending", "Driver Assigned", "In Progress", "Completed", "Cancelled"]
+          "enum": [
+            "Planned",
+            "Vendor Assigned",
+            "Sub-vendor Assigned",
+            "Vehicle & Driver Assigned",
+            "Dispatched",
+            "In Progress",
+            "Completed",
+            "Cancelled",
+            "No-show",
+            "Scheduled",
+            "Vendor Pending",
+            "Driver Assigned"
+          ]
         },
         "dispatchStatus": {
           "type": "string",
           "enum": ["PENDING_VENDOR", "PENDING_ALLOCATION", "PUSHED_TO_DRIVER", "ACTIVE", "COMPLETED"]
         },
+        "statusHistory": { "type": "array" },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "otpEnabled": { "type": "boolean" },
+        "closure": { "type": "object" },
+        "billingStatus": { "type": "string", "enum": ["Pending", "Billable", "Billed", "Disputed"] },
+        "rateLocked": { "type": "boolean" },
+        "rateLockedAt": { "type": "string", "maxLength": 64 },
+        "rateLockedBy": { "type": "string", "maxLength": 128 },
+        "rateSnapshot": { "type": "object" },
+        "disputed": { "type": "boolean" },
+        "disputeStatus": { "type": "string", "enum": ["None", "Open", "Under Review", "Resolved"] },
+        "disputeComments": { "type": "array" },
+        "driverAppStatus": {
+          "type": "string",
+          "enum": ["OFFLINE", "ON_DUTY", "EN_ROUTE", "AT_STOP", "IN_PROGRESS", "COMPLETED"]
+        },
+        "liveLocation": { "type": "object" },
+        "driverEvents": { "type": "array" },
+        "driverAcceptedAt": { "type": "string", "maxLength": 64 },
+        "driverRejectedAt": { "type": "string", "maxLength": 64 },
+        "driverRejectedReason": { "type": "string", "maxLength": 300 },
+        "driverAcceptDeadlineAt": { "type": "string", "maxLength": 64 },
+        "startOdometer": { "type": "number" },
+        "endOdometer": { "type": "number" },
+        "startOdometerPhotoUrl": { "type": "string", "maxLength": 1024 },
+        "endOdometerPhotoUrl": { "type": "string", "maxLength": 1024 },
+        "tollReceiptPhotoUrl": { "type": "string", "maxLength": 1024 },
+        "driverChecklist": { "type": "object" },
         "onTime": { "type": "boolean" },
         "noShow": { "type": "boolean" },
         "cancelled": { "type": "boolean" },
         "controlledEditReason": { "type": "string", "maxLength": 300 },
+        "gpsKm": { "type": "number" },
+        "gpsStatus": {
+          "type": "string",
+          "enum": ["PENDING", "AVAILABLE", "PARTIAL", "GPS_NOT_AVAILABLE"]
+        },
+        "kmVariancePct": { "type": "number" },
+        "kmVarianceFlagged": { "type": "boolean" },
+        "gpsApprovalRequired": { "type": "boolean" },
+        "gpsApprovalReason": { "type": "string", "maxLength": 300 },
+        "geofenceSuggestions": { "type": "array" },
+        "activeShareToken": { "type": "string", "maxLength": 128 },
         "isActive": { "type": "boolean" },
         "isDeleted": { "type": "boolean" },
         "createdBy": { "type": "string", "maxLength": 128 },
@@ -1085,6 +1160,144 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DriverDutyLog": {
+      "title": "DriverDutyLog",
+      "description": "Daily driver duty check-in, cycle completion, and check-out logs for hours billing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "driverId": { "type": "string" },
+        "driverName": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "vehicleRegNo": { "type": "string" },
+        "ownerVendorId": { "type": "string" },
+        "parentVendorId": { "type": "string" },
+        "dutyDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["ON_DUTY", "DUTY_COMPLETE", "OFF_DUTY"] },
+        "checkInAt": { "type": "string" },
+        "dutyCompletedAt": { "type": "string" },
+        "checkOutAt": { "type": "string" },
+        "totalDutyMinutes": { "type": "number" },
+        "startOdometer": { "type": "number" },
+        "startOdometerPhotoUrl": { "type": "string" },
+        "endOdometer": { "type": "number" },
+        "endOdometerPhotoUrl": { "type": "string" },
+        "checkInLat": { "type": "number" },
+        "checkInLng": { "type": "number" },
+        "notes": { "type": "string" }
+      }
+    },
+    "DeviceToken": {
+      "title": "DeviceToken",
+      "description": "Single-active-device lock and push notification token per driver.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "driverId": { "type": "string" },
+        "authUid": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "deviceLabel": { "type": "string" },
+        "fcmToken": { "type": "string" },
+        "platform": { "type": "string" },
+        "active": { "type": "boolean" },
+        "lastActiveAt": { "type": "string" }
+      }
+    },
+    "DriverSession": {
+      "title": "DriverSession",
+      "description": "Authenticated Firebase UID to Driver record session link verified by Firestore security rules.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "driverId": { "type": "string" },
+        "ownerVendorId": { "type": "string" },
+        "parentVendorId": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "active": { "type": "boolean" }
+      }
+    },
+    "LiveLocation": {
+      "title": "LiveLocation",
+      "description": "Single-document per vehicle live GPS snapshot for low-cost live dashboard rendering.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "vehicleRegNo": { "type": "string" },
+        "tripId": { "type": "string" },
+        "routeCode": { "type": "string" },
+        "driverId": { "type": "string" },
+        "driverName": { "type": "string" },
+        "clientId": { "type": "string" },
+        "siteId": { "type": "string" },
+        "shiftId": { "type": "string" },
+        "ownerVendorId": { "type": "string" },
+        "parentVendorId": { "type": "string" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "speedKmph": { "type": "number" },
+        "heading": { "type": "number" },
+        "accuracyM": { "type": "number" },
+        "batteryPct": { "type": "number" },
+        "timestamp": { "type": "string" },
+        "updatedAtEpochMs": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["On time", "Delayed", "Not started", "SOS", "No signal"]
+        },
+        "nextStopLabel": { "type": "string" },
+        "etaMin": { "type": "number" },
+        "delayMin": { "type": "number" }
+      }
+    },
+    "TrackPointChunk": {
+      "title": "TrackPointChunk",
+      "description": "Chunked historical GPS samples (up to 20 points per document) for trip playback, km verification, and retention cleanup.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tripId": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "driverId": { "type": "string" },
+        "clientId": { "type": "string" },
+        "ownerVendorId": { "type": "string" },
+        "parentVendorId": { "type": "string" },
+        "seq": { "type": "number" },
+        "startTime": { "type": "string" },
+        "endTime": { "type": "string" },
+        "pointCount": { "type": "number" },
+        "expiresAtMs": { "type": "number" },
+        "points": { "type": "array" }
+      }
+    },
+    "TrackingLink": {
+      "title": "TrackingLink",
+      "description": "Tokenised expiring shareable tracking snapshot with zero passenger or driver phone numbers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "token": { "type": "string" },
+        "tripId": { "type": "string" },
+        "routeCode": { "type": "string" },
+        "clientId": { "type": "string" },
+        "siteName": { "type": "string" },
+        "direction": { "type": "string" },
+        "vehicleRegNo": { "type": "string" },
+        "driverFirstName": { "type": "string" },
+        "status": { "type": "string" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "speedKmph": { "type": "number" },
+        "heading": { "type": "number" },
+        "nextStopArea": { "type": "string" },
+        "etaMin": { "type": "number" },
+        "expiresAt": { "type": "string" },
+        "expiresAtMs": { "type": "number" },
+        "active": { "type": "boolean" }
+      }
     }
   },
   "firestore": {
@@ -1176,9 +1389,37 @@
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Immutable security and operational audit trail."
     },
+    "/trips/{tripId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable driver execution events with GPS coordinates."
+    },
+    "/driverDutyLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DriverDutyLog" },
+      "description": "Daily driver check-in/out logs and duty hours."
+    },
+    "/deviceTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/DeviceToken" },
+      "description": "Single-device active push tokens per driver."
+    },
+    "/driverSessions/{uid}": {
+      "schema": { "$ref": "#/entities/DriverSession" },
+      "description": "Verified driver auth session mapping."
+    },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/SettingsBootstrap" },
       "description": "System settings and bootstrap lock document."
+    },
+    "/liveLocations/{vehicleId}": {
+      "schema": { "$ref": "#/entities/LiveLocation" },
+      "description": "Latest cab GPS snapshot keyed by vehicle ID."
+    },
+    "/trackPoints/{chunkId}": {
+      "schema": { "$ref": "#/entities/TrackPointChunk" },
+      "description": "Batched GPS track chunks of 20 samples for trip replay and km calculation."
+    },
+    "/trackingLinks/{token}": {
+      "schema": { "$ref": "#/entities/TrackingLink" },
+      "description": "Expiring zero-PII tokenised cab tracking snapshots."
     }
   }
 }

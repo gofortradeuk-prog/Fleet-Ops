@@ -128,6 +128,7 @@ export interface DriverRecord extends AuditFields {
   currentDutyDate: string | null;
   complianceStatus: FleetComplianceStatus;
   allocatable: boolean;
+  trackingConsentAt?: string | null;
   performance?: DriverPerformance;
   notes?: string;
 }
@@ -173,4 +174,53 @@ export interface FleetComplianceEvaluation {
   verifiedMandatoryCount: number;
   requiredMandatoryCount: number;
   missingMandatoryTypes: string[];
+}
+
+export type DriverDutyStatus = 'ON_DUTY' | 'DUTY_COMPLETE' | 'OFF_DUTY';
+
+export interface DriverDutyLogRecord extends AuditFields {
+  id: string;
+  driverId: string;
+  driverName: string;
+  vehicleId: string;
+  vehicleRegNo: string;
+  ownerVendorId: string;
+  parentVendorId: string | null;
+  dutyDate: string;
+  status: DriverDutyStatus;
+  checkInAt: string;
+  dutyCompletedAt?: string | null;
+  checkOutAt?: string | null;
+  totalDutyMinutes?: number | null;
+  startOdometer?: number | null;
+  startOdometerPhotoUrl?: string | null;
+  endOdometer?: number | null;
+  endOdometerPhotoUrl?: string | null;
+  checkInLat?: number | null;
+  checkInLng?: number | null;
+  notes?: string | null;
+}
+
+export interface DeviceTokenRecord extends AuditFields {
+  id: string;
+  driverId: string;
+  authUid: string;
+  deviceId: string;
+  deviceLabel?: string | null;
+  fcmToken?: string | null;
+  platform?: string | null;
+  active: boolean;
+  lastActiveAt: string;
+}
+
+export interface DriverSessionRecord {
+  uid: string;
+  driverId: string;
+  ownerVendorId: string;
+  parentVendorId: string | null;
+  email?: string | null;
+  phone?: string | null;
+  deviceId: string;
+  active: boolean;
+  updatedAt: unknown;
 }

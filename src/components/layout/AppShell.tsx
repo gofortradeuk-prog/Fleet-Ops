@@ -16,6 +16,7 @@ import {
   LogOut,
   MapPin,
   Menu,
+  Navigation,
   Route as RouteIcon,
   Settings,
   Shield,
@@ -221,9 +222,10 @@ export const AppShell: React.FC = () => {
               )}
               <ul className="space-y-0.5">
                 {items.map((item) => {
-                  const Icon = MODULE_ICONS[item.module];
+                  const Icon =
+                    item.path === '/tracking' ? Navigation : MODULE_ICONS[item.module];
                   return (
-                    <li key={item.module}>
+                    <li key={item.path}>
                       <NavLink
                         to={item.path}
                         end={item.path === '/'}

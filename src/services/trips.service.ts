@@ -10,6 +10,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import * as XLSX from 'xlsx';
 import { db } from '../config/firebase';
 import {
   buildCreateAuditFields,
@@ -17,8 +18,11 @@ import {
   writeAuditLog,
 } from '../lib/auditFields';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
-import { buildDefaultRosterConfig } from '../lib/rosterEngine';
-import type { UserRecord } from '../types/auth';
+import { computeTripGuardAmounts, getRate } from '../lib/rateResolver';
+import { buildDefaultRosterConfig, parseTimeToMinutes } from '../lib/rosterEngine';
+import type { ClientRecord, UserRecord, VendorRecord } from '../types/auth';
+import type { EmployeeRecord } from '../types/employee';
+import type { DriverRecord, VehicleRecord } from '../types/fleet';
 import {
   DEFAULT_GUARD_RULES,
   type AlertRecord,
@@ -27,7 +31,24 @@ import {
   type RouteGuardAssignmentMode,
   type RouteGuardInfo,
 } from '../types/guard';
-import type { RosterConfigRecord, TripRecord, TripStatus } from '../types/roster';
+import type { ShiftRecord, SiteRecord, VehicleTypeRecord, ZoneRecord } from '../types/masters';
+import type { RateCardRecord } from '../types/rateCard';
+import type {
+  RosterConfigRecord,
+  RosterDirection,
+  RosterStop,
+  TripClosureDetails,
+  TripClosureStatus,
+  TripDispatchStatus,
+  TripDisputeComment,
+  TripDisputeStatus,
+  TripRateSnapshot,
+  TripRecord,
+  TripStatus,
+  TripStatusHistoryEntry,
+  TripTaxiDeployment,
+} from '../types/roster';
+import { maskPhoneNumber } from './employees.service';
 
 function makeDocId(prefix: string, seed: string): string {
   const clean = seed
@@ -39,6 +60,82 @@ function makeDocId(prefix: string, seed: string): string {
   return `${prefix}_${clean || 'item'}_${Date.now().toString(36)}_${Math.random()
     .toString(36)
     .slice(2, 5)}`;
+}
+
+function makeTripOtp(): string {
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
+
+export const PHASE9_TRIP_STATUSES: TripStatus[] = [
+  'Planned',
+  'Vendor Assigned',
+  'Sub-vendor Assigned',
+  'Vehicle & Driver Assigned',
+  'Dispatched',
+  'In Progress',
+  'Completed',
+  'Cancelled',
+  'No-show',
+];
+
+export function normalizePhase9TripStatus(status: TripStatus): TripStatus {
+  if (status === 'Scheduled') return 'Planned';
+  if (status === 'Vendor Pending') return 'Vendor Assigned';
+  if (status === 'Driver Assigned') return 'Vehicle & Driver Assigned';
+  return status;
+}
+
+export function canShowFullPassengerPhones(
+  user: UserRecord | null,
+  trip: TripRecord
+): boolean {
+  if (!user) return false;
+  if (user.orgType === 'platform') return true;
+  if (user.orgType === 'client' && trip.clientId === user.orgId) return true;
+  if (user.orgType === 'vendor' && trip.vendorId === user.orgId) return true;
+  if (user.orgType === 'subvendor' && trip.subVendorId === user.orgId) return true;
+  return false;
+}
+
+export function formatStopPhoneForViewer(
+  phone: string,
+  user: UserRecord | null,
+  trip: TripRecord
+): string {
+  if (!phone) return '—';
+  if (canShowFullPassengerPhones(user, trip)) return phone;
+  return maskPhoneNumber(phone);
+}
+
+export function computeDelayMinutes(
+  plannedHHmm?: string | null,
+  actualHHmm?: string | null
+): number | null {
+  if (!plannedHHmm || !actualHHmm) return null;
+  const pMin = parseTimeToMinutes(plannedHHmm);
+  const aMin = parseTimeToMinutes(actualHHmm);
+  let diff = aMin - pMin;
+  if (diff < -720) diff += 1440;
+  if (diff > 720) diff -= 1440;
+  return diff;
+}
+
+function appendStatusHistory(
+  existingHistory: TripStatusHistoryEntry[] | undefined,
+  status: TripStatus,
+  userId: string,
+  userName: string,
+  remark?: string | null
+): TripStatusHistoryEntry[] {
+  const prev = Array.isArray(existingHistory) ? existingHistory : [];
+  const next: TripStatusHistoryEntry = {
+    status,
+    timestamp: new Date().toISOString(),
+    userId,
+    userName: (userName || userId).slice(0, 80),
+    remark: remark ? remark.slice(0, 240) : null,
+  };
+  return [...prev, next].slice(-50);
 }
 
 export function sanitizeRouteGuardInfo(guard?: RouteGuardInfo | null): RouteGuardInfo | null {
@@ -120,7 +217,11 @@ export async function listScopedTrips(
         if (filters?.date && t.date !== filters.date) return false;
         if (filters?.fromDate && t.date < filters.fromDate) return false;
         if (filters?.toDate && t.date > filters.toDate) return false;
-        if (filters?.status && filters.status !== 'ALL' && t.status !== filters.status) {
+        if (
+          filters?.status &&
+          filters.status !== 'ALL' &&
+          normalizePhase9TripStatus(t.status) !== normalizePhase9TripStatus(filters.status)
+        ) {
           return false;
         }
         if (filters?.guardRequiredOnly && !(t.guard?.required || t.escortNeeded)) {
@@ -153,6 +254,13 @@ export async function listScopedRosterConfigs(
         map.set(cfg.clientId, {
           ...buildDefaultRosterConfig(cfg.clientId),
           ...cfg,
+          requireTripClosureApproval: cfg.requireTripClosureApproval !== false,
+          enableTripOtp: Boolean(cfg.enableTripOtp),
+          driverAcceptTimeoutMin: Number(cfg.driverAcceptTimeoutMin) || 30,
+          enableDriverPhoneOtp: Boolean(cfg.enableDriverPhoneOtp),
+          emergencyContactPhones: Array.isArray(cfg.emergencyContactPhones)
+            ? cfg.emergencyContactPhones
+            : [],
           guardRules: {
             ...DEFAULT_GUARD_RULES,
             ...(cfg.guardRules ?? {}),
@@ -166,6 +274,13 @@ export async function listScopedRosterConfigs(
         map.set(cfg.clientId, {
           ...buildDefaultRosterConfig(cfg.clientId),
           ...cfg,
+          requireTripClosureApproval: cfg.requireTripClosureApproval !== false,
+          enableTripOtp: Boolean(cfg.enableTripOtp),
+          driverAcceptTimeoutMin: Number(cfg.driverAcceptTimeoutMin) || 30,
+          enableDriverPhoneOtp: Boolean(cfg.enableDriverPhoneOtp),
+          emergencyContactPhones: Array.isArray(cfg.emergencyContactPhones)
+            ? cfg.emergencyContactPhones
+            : [],
           guardRules: {
             ...DEFAULT_GUARD_RULES,
             ...(cfg.guardRules ?? {}),
@@ -173,7 +288,6 @@ export async function listScopedRosterConfigs(
         });
       }
     } else if (clientIds && clientIds.length > 0) {
-      // Vendor/sub-vendor may not have rosterConfigs read permission on all docs; fetch safely per client
       await Promise.all(
         Array.from(new Set(clientIds)).map(async (cid) => {
           try {
@@ -183,6 +297,13 @@ export async function listScopedRosterConfigs(
               map.set(cfg.clientId, {
                 ...buildDefaultRosterConfig(cfg.clientId),
                 ...cfg,
+                requireTripClosureApproval: cfg.requireTripClosureApproval !== false,
+                enableTripOtp: Boolean(cfg.enableTripOtp),
+                driverAcceptTimeoutMin: Number(cfg.driverAcceptTimeoutMin) || 30,
+                enableDriverPhoneOtp: Boolean(cfg.enableDriverPhoneOtp),
+                emergencyContactPhones: Array.isArray(cfg.emergencyContactPhones)
+                  ? cfg.emergencyContactPhones
+                  : [],
                 guardRules: {
                   ...DEFAULT_GUARD_RULES,
                   ...(cfg.guardRules ?? {}),
@@ -196,7 +317,7 @@ export async function listScopedRosterConfigs(
       );
     }
   } catch {
-    // Non-blocking: callers fall back to DEFAULT_GUARD_RULES
+    // Non-blocking: callers fall back to defaults
   }
   return map;
 }
@@ -302,6 +423,60 @@ async function notifySupervisorsGuardAlert(params: {
     await batch.commit();
   } catch (err) {
     console.warn('Guard notification warning:', err);
+  }
+}
+
+async function notifyScopedOrgUsers(params: {
+  currentUser: UserRecord;
+  orgIds: string[];
+  type: string;
+  message: string;
+}) {
+  const { currentUser, orgIds, type, message } = params;
+  const actorUid = currentUser.uid ?? currentUser.email;
+  const cleanOrgIds = Array.from(new Set(orgIds.filter(Boolean)));
+  if (cleanOrgIds.length === 0) return;
+
+  const targetUids = new Set<string>();
+  if (currentUser.orgType === 'platform') {
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, 'users'),
+          where('orgType', 'in', ['client', 'vendor', 'subvendor']),
+          limit(200)
+        )
+      );
+      snap.forEach((d) => {
+        const u = d.data() as UserRecord;
+        if (u.uid && u.status === 'active' && !u.isDeleted && cleanOrgIds.includes(u.orgId)) {
+          targetUids.add(u.uid);
+        }
+      });
+    } catch {
+      // Non-blocking fallback
+    }
+  } else if (currentUser.uid) {
+    targetUids.add(currentUser.uid);
+  }
+
+  if (targetUids.size === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const uid of targetUids) {
+      const notifId = makeDocId('ntf', `${type}_${uid}`);
+      batch.set(doc(db, 'notifications', notifId), {
+        userId: uid,
+        type: type.slice(0, 48),
+        message: message.slice(0, 295),
+        read: false,
+        link: '/trips',
+        ...buildCreateAuditFields(actorUid),
+      });
+    }
+    await batch.commit();
+  } catch (err) {
+    console.warn('Trip notification warning:', err);
   }
 }
 
@@ -415,15 +590,25 @@ export async function startTripWithGuardCheck(params: {
         };
       }
 
+      const nextHistory = appendStatusHistory(
+        trip.statusHistory,
+        'In Progress',
+        actorUid,
+        currentUser.name || actorUid,
+        `Trip started without guard (${trimmedReason})`
+      );
+
       await updateDoc(doc(db, 'trips', trip.id), {
         guard: nextGuard,
         escortNeeded: true,
         escortVerified: false,
         status: 'In Progress',
         dispatchStatus: 'ACTIVE',
+        driverAppStatus: 'IN_PROGRESS',
         startedAt: nowIso,
         startedBy: currentUser.name || actorUid,
         actualStartTime: nowTime,
+        statusHistory: nextHistory,
         ...buildUpdateAuditFields(actorUid),
       });
 
@@ -468,15 +653,25 @@ export async function startTripWithGuardCheck(params: {
           status: 'Not Required',
         });
 
+    const nextHistory = appendStatusHistory(
+      trip.statusHistory,
+      'In Progress',
+      actorUid,
+      currentUser.name || actorUid,
+      required ? 'Trip started with Guard boarded' : 'Trip started'
+    );
+
     await updateDoc(doc(db, 'trips', trip.id), {
       guard: nextGuard,
       escortNeeded: required,
       escortVerified: required ? true : false,
       status: 'In Progress',
       dispatchStatus: 'ACTIVE',
+      driverAppStatus: 'IN_PROGRESS',
       startedAt: nowIso,
       startedBy: currentUser.name || actorUid,
       actualStartTime: nowTime,
+      statusHistory: nextHistory,
       ...buildUpdateAuditFields(actorUid),
     });
 
@@ -557,6 +752,14 @@ export async function supervisorOverrideTripGuard(params: {
     supervisorOverrideAt: nowIso,
   });
 
+  const nextHistory = appendStatusHistory(
+    trip.statusHistory,
+    'In Progress',
+    actorUid,
+    currentUser.name || actorUid,
+    `Guard start override: ${trimmedReason}`
+  );
+
   try {
     await updateDoc(doc(db, 'trips', trip.id), {
       guard: nextGuard,
@@ -564,9 +767,11 @@ export async function supervisorOverrideTripGuard(params: {
       escortVerified: false,
       status: 'In Progress',
       dispatchStatus: 'ACTIVE',
+      driverAppStatus: 'IN_PROGRESS',
       startedAt: trip.startedAt ?? nowIso,
       startedBy: trip.startedBy ?? (currentUser.name || actorUid),
       actualStartTime: trip.actualStartTime ?? nowTime,
+      statusHistory: nextHistory,
       ...buildUpdateAuditFields(actorUid),
     });
 
@@ -670,15 +875,26 @@ export async function replaceTripGuard(params: {
 
 export async function completeTrip(params: {
   actorUid: string;
+  actorName?: string;
   trip: TripRecord;
 }): Promise<void> {
-  const { actorUid, trip } = params;
+  const { actorUid, actorName, trip } = params;
   const nowIso = new Date().toISOString();
+  const nextHistory = appendStatusHistory(
+    trip.statusHistory,
+    'Completed',
+    actorUid,
+    actorName || actorUid,
+    'Trip marked Completed'
+  );
   try {
     await updateDoc(doc(db, 'trips', trip.id), {
       status: 'Completed',
       dispatchStatus: 'COMPLETED',
+      driverAppStatus: 'COMPLETED',
       completedAt: nowIso,
+      actualEndTime: nowIso.slice(11, 16),
+      statusHistory: nextHistory,
       ...buildUpdateAuditFields(actorUid),
     });
 
@@ -693,4 +909,1544 @@ export async function completeTrip(params: {
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `trips/${trip.id}`);
   }
+}
+
+// ---------------------------------------------------------------------------
+// PHASE 9: DISPATCH, DELEGATION & RE-ALLOCATION
+// ---------------------------------------------------------------------------
+export async function delegateTripToSubVendor(params: {
+  currentUser: UserRecord;
+  trip: TripRecord;
+  subVendor: VendorRecord;
+  remark?: string;
+}): Promise<void> {
+  const { currentUser, trip, subVendor, remark } = params;
+  const actorUid = currentUser.uid ?? currentUser.email;
+  if (!trip.vendorId) {
+    throw new Error('Assign a primary vendor before delegating to a sub-vendor.');
+  }
+  if (subVendor.level !== 'subvendor' || subVendor.parentVendorId !== trip.vendorId) {
+    throw new Error('Selected sub-vendor does not belong to the assigned primary vendor.');
+  }
+
+  const nextHistory = appendStatusHistory(
+    trip.statusHistory,
+    'Sub-vendor Assigned',
+    actorUid,
+    currentUser.name || actorUid,
+    remark || `Delegated to sub-vendor ${subVendor.tradeName || subVendor.legalName}`
+  );
+
+  try {
+    await updateDoc(doc(db, 'trips', trip.id), {
+      subVendorId: subVendor.id,
+      vehicleId: null,
+      vehicleRegNo: null,
+      driverId: null,
+      driverName: null,
+      driverPhone: null,
+      taxiDetails: null,
+      status: 'Sub-vendor Assigned',
+      dispatchStatus: 'PENDING_ALLOCATION',
+      statusHistory: nextHistory,
+      ...buildUpdateAuditFields(actorUid),
+    });
+
+    await notifyScopedOrgUsers({
+      currentUser,
+      orgIds: [subVendor.id],
+      type: 'TRIP_DELEGATED',
+      message: `Trip ${trip.routeCode ?? trip.routeId} (${trip.date}) delegated to you for vehicle & driver assignment.`,
+    });
+
+    await writeAuditLog({
+      userId: actorUid,
+      action: 'TRIP_DELEGATED_SUB_VENDOR',
+      entity: 'trips',
+      entityId: trip.id,
+      before: { subVendorId: trip.subVendorId, status: trip.status },
+      after: {
+        subVendorId: subVendor.id,
+        subVendorName: subVendor.tradeName || subVendor.legalName,
+        status: 'Sub-vendor Assigned',
+      },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `trips/${trip.id}`);
+  }
+}
+
+export async function assignCompliantCabAndDriver(params: {
+  currentUser: UserRecord;
+  trip: TripRecord;
+  vendorId?: string | null;
+  subVendorId?: string | null;
+  vehicle: VehicleRecord | null;
+  driver: DriverRecord | null;
+  taxiDetails?: TripTaxiDeployment | null;
+  markDispatched?: boolean;
+  remark?: string;
+}): Promise<void> {
+  const {
+    currentUser,
+    trip,
+    vendorId,
+    subVendorId,
+    vehicle,
+    driver,
+    taxiDetails,
+    markDispatched,
+    remark,
+  } = params;
+  const actorUid = currentUser.uid ?? currentUser.email;
+
+  const isTaxi = Boolean(taxiDetails?.isExternalTaxi);
+  if (!isTaxi) {
+    if (!vehicle || !driver) {
+      throw new Error('Select both a compliant vehicle and a compliant driver.');
+    }
+    if (!vehicle.allocatable || vehicle.complianceStatus !== 'Compliant') {
+      throw new Error(`Vehicle ${vehicle.regNo} is non-compliant and cannot be assigned.`);
+    }
+    if (!driver.allocatable || driver.complianceStatus !== 'Compliant') {
+      throw new Error(`Driver ${driver.name} is non-compliant and cannot be assigned.`);
+    }
+  } else if (!taxiDetails?.cabRegNo?.trim() || !taxiDetails?.driverName?.trim()) {
+    throw new Error('Enter external taxi cab registration and driver name.');
+  }
+
+  const nextStatus: TripStatus = markDispatched
+    ? 'Dispatched'
+    : 'Vehicle & Driver Assigned';
+  const nextDispatchStatus: TripDispatchStatus = 'PUSHED_TO_DRIVER';
+
+  const resolvedVendorId = vendorId !== undefined ? vendorId : trip.vendorId;
+  const resolvedSubVendorId = subVendorId !== undefined ? subVendorId : trip.subVendorId;
+
+  const regNo = isTaxi ? taxiDetails!.cabRegNo!.trim().toUpperCase() : vehicle!.regNo;
+  const driverName = isTaxi ? taxiDetails!.driverName!.trim() : driver!.name;
+  const driverPhone = isTaxi
+    ? (taxiDetails!.driverPhone ?? '').trim() || null
+    : driver!.phone || null;
+
+  const summary = isTaxi
+    ? `External taxi ${regNo} / ${driverName} assigned`
+    : `Assigned ${regNo} / ${driverName}`;
+
+  const nextHistory = appendStatusHistory(
+    trip.statusHistory,
+    nextStatus,
+    actorUid,
+    currentUser.name || actorUid,
+    remark || summary
+  );
+
+  const cleanTaxi: TripTaxiDeployment | null = isTaxi
+    ? {
+        isExternalTaxi: true,
+        supplierName: (taxiDetails!.supplierName ?? '').trim(),
+        cabRegNo: regNo,
+        driverName,
+        driverPhone: driverPhone ?? '',
+        fixedAmount:
+          typeof taxiDetails!.fixedAmount === 'number' && Number.isFinite(taxiDetails!.fixedAmount)
+            ? taxiDetails!.fixedAmount
+            : null,
+        notes: (taxiDetails!.notes ?? '').trim(),
+      }
+    : null;
+
+  try {
+    await updateDoc(doc(db, 'trips', trip.id), {
+      vendorId: resolvedVendorId ?? null,
+      subVendorId: resolvedSubVendorId ?? null,
+      vehicleId: isTaxi ? null : vehicle!.id,
+      vehicleRegNo: regNo,
+      driverId: isTaxi ? null : driver!.id,
+      driverName,
+      driverPhone,
+      taxiDetails: cleanTaxi,
+      status: nextStatus,
+      dispatchStatus: nextDispatchStatus,
+      driverAppStatus: markDispatched ? 'ON_DUTY' : trip.driverAppStatus ?? 'OFFLINE',
+      driverAcceptedAt: null,
+      driverRejectedAt: null,
+      driverRejectedReason: null,
+      driverAcceptDeadlineAt: !isTaxi && driver ? new Date(Date.now() + 30 * 60_000).toISOString() : null,
+      statusHistory: nextHistory,
+      ...buildUpdateAuditFields(actorUid),
+    });
+
+    await writeAuditLog({
+      userId: actorUid,
+      action: markDispatched ? 'TRIP_DISPATCHED' : 'TRIP_VEHICLE_DRIVER_ASSIGNED',
+      entity: 'trips',
+      entityId: trip.id,
+      before: {
+        status: trip.status,
+        vehicleRegNo: trip.vehicleRegNo,
+        driverName: trip.driverName,
+      },
+      after: {
+        status: nextStatus,
+        vehicleRegNo: regNo,
+        driverName,
+        isExternalTaxi: isTaxi,
+      },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `trips/${trip.id}`);
+  }
+}
+
+export async function assignVendorOrUpdateStatus(params: {
+  currentUser: UserRecord;
+  trip: TripRecord;
+  vendorId?: string | null;
+  subVendorId?: string | null;
+  nextStatus: TripStatus;
+  remark?: string;
+}): Promise<void> {
+  const { currentUser, trip, vendorId, subVendorId, nextStatus, remark } = params;
+  const actorUid = currentUser.uid ?? currentUser.email;
+  const nextHistory = appendStatusHistory(
+    trip.statusHistory,
+    nextStatus,
+    actorUid,
+    currentUser.name || actorUid,
+    remark || `Status changed to ${nextStatus}`
+  );
+
+  const nextDispatch: TripDispatchStatus =
+    nextStatus === 'Completed'
+      ? 'COMPLETED'
+      : nextStatus === 'In Progress'
+      ? 'ACTIVE'
+      : nextStatus === 'Dispatched' || nextStatus === 'Vehicle & Driver Assigned'
+      ? 'PUSHED_TO_DRIVER'
+      : vendorId ?? trip.vendorId
+      ? 'PENDING_ALLOCATION'
+      : 'PENDING_VENDOR';
+
+  try {
+    await updateDoc(doc(db, 'trips', trip.id), {
+      ...(vendorId !== undefined ? { vendorId } : {}),
+      ...(subVendorId !== undefined ? { subVendorId } : {}),
+      status: nextStatus,
+      dispatchStatus: nextDispatch,
+      noShow: nextStatus === 'No-show' ? true : trip.noShow ?? false,
+      cancelled: nextStatus === 'Cancelled' ? true : trip.cancelled ?? false,
+      ...(remark ? { remarks: remark.slice(0, 480) } : {}),
+      statusHistory: nextHistory,
+      ...buildUpdateAuditFields(actorUid),
+    });
+
+    if (vendorId && vendorId !== trip.vendorId) {
+      await notifyScopedOrgUsers({
+        currentUser,
+        orgIds: [vendorId],
+        type: 'TRIP_VENDOR_ASSIGNED',
+        message: `Trip ${trip.routeCode ?? trip.routeId} (${trip.date}) assigned to you for cab allocation.`,
+      });
+    }
+
+    await writeAuditLog({
+      userId: actorUid,
+      action: 'TRIP_STATUS_UPDATED',
+      entity: 'trips',
+      entityId: trip.id,
+      before: { status: trip.status, vendorId: trip.vendorId },
+      after: { status: nextStatus, vendorId: vendorId ?? trip.vendorId, remark: remark ?? null },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `trips/${trip.id}`);
+  }
+}
+
+export async function reallocateTripAssets(params: {
+  currentUser: UserRecord;
+  trip: TripRecord;
+  vendorId: string | null;
+  subVendorId: string | null;
+  vehicle: VehicleRecord | null;
+  driver: DriverRecord | null;
+  taxiDetails?: TripTaxiDeployment | null;
+  reason: string;
+}): Promise<void> {
+  const { currentUser, trip, vendorId, subVendorId, vehicle, driver, taxiDetails, reason } =
+    params;
+  const trimmedReason = reason.trim();
+  if (trimmedReason.length < 4) {
+    throw new Error('Please provide a re-allocation reason (min 4 characters).');
+  }
+
+  const actorUid = currentUser.uid ?? currentUser.email;
+  const isTaxi = Boolean(taxiDetails?.isExternalTaxi);
+  if (!isTaxi && vehicle && (!vehicle.allocatable || vehicle.complianceStatus !== 'Compliant')) {
+    throw new Error(`Vehicle ${vehicle.regNo} is non-compliant and cannot be allocated.`);
+  }
+  if (!isTaxi && driver && (!driver.allocatable || driver.complianceStatus !== 'Compliant')) {
+    throw new Error(`Driver ${driver.name} is non-compliant and cannot be allocated.`);
+  }
+
+  let nextStatus: TripStatus = 'Planned';
+  let nextDispatch: TripDispatchStatus = 'PENDING_VENDOR';
+  if (isTaxi || (vehicle && driver)) {
+    nextStatus =
+      trip.status === 'In Progress'
+        ? 'In Progress'
+        : trip.status === 'Dispatched'
+        ? 'Dispatched'
+        : 'Vehicle & Driver Assigned';
+    nextDispatch = trip.status === 'In Progress' ? 'ACTIVE' : 'PUSHED_TO_DRIVER';
+  } else if (subVendorId) {
+    nextStatus = 'Sub-vendor Assigned';
+    nextDispatch = 'PENDING_ALLOCATION';
+  } else if (vendorId) {
+    nextStatus = 'Vendor Assigned';
+    nextDispatch = 'PENDING_ALLOCATION';
+  }
+
+  const regNo = isTaxi ? (taxiDetails!.cabRegNo ?? '').trim().toUpperCase() : vehicle?.regNo ?? null;
+  const dName = isTaxi ? (taxiDetails!.driverName ?? '').trim() : driver?.name ?? null;
+  const dPhone = isTaxi ? (taxiDetails!.driverPhone ?? '').trim() || null : driver?.phone ?? null;
+
+  const cleanTaxi: TripTaxiDeployment | null = isTaxi
+    ? {
+        isExternalTaxi: true,
+        supplierName: (taxiDetails!.supplierName ?? '').trim(),
+        cabRegNo: regNo ?? '',
+        driverName: dName ?? '',
+        driverPhone: dPhone ?? '',
+        fixedAmount:
+          typeof taxiDetails!.fixedAmount === 'number' ? taxiDetails!.fixedAmount : null,
+        notes: (taxiDetails!.notes ?? '').trim(),
+      }
+    : null;
+
+  const nextHistory = appendStatusHistory(
+    trip.statusHistory,
+    nextStatus,
+    actorUid,
+    currentUser.name || actorUid,
+    `Re-allocated (${trimmedReason}): ${regNo || 'No Cab'} / ${dName || 'No Driver'}`
+  );
+
+  try {
+    await updateDoc(doc(db, 'trips', trip.id), {
+      vendorId: vendorId ?? null,
+      subVendorId: subVendorId ?? null,
+      vehicleId: isTaxi ? null : vehicle?.id ?? null,
+      vehicleRegNo: regNo,
+      driverId: isTaxi ? null : driver?.id ?? null,
+      driverName: dName,
+      driverPhone: dPhone,
+      taxiDetails: cleanTaxi,
+      status: nextStatus,
+      dispatchStatus: nextDispatch,
+      driverAcceptedAt: null,
+      driverRejectedAt: null,
+      driverRejectedReason: null,
+      driverAcceptDeadlineAt: !isTaxi && driver ? new Date(Date.now() + 30 * 60_000).toISOString() : null,
+      statusHistory: nextHistory,
+      remarks: `Re-allocated: ${trimmedReason}`.slice(0, 480),
+      ...buildUpdateAuditFields(actorUid),
+    });
+
+    const alertId = makeDocId('alt', `${trip.id}_realloc`);
+    const msg = `Trip ${trip.routeCode ?? trip.routeId} (${trip.date}) re-allocated: ${trimmedReason}. Cab: ${regNo ?? 'Unassigned'}, Driver: ${dName ?? 'Unassigned'}.`;
+    await setDoc(doc(db, 'alerts', alertId), {
+      id: alertId,
+      clientId: trip.clientId,
+      vendorId: vendorId ?? trip.vendorId ?? null,
+      subVendorId: subVendorId ?? trip.subVendorId ?? null,
+      tripId: trip.id,
+      rosterId: trip.rosterId,
+      category: 'TRIP_REALLOCATED',
+      severity: 'MEDIUM',
+      message: msg.slice(0, 390),
+      status: 'Open',
+      resolvedBy: null,
+      resolvedAt: null,
+      ...buildCreateAuditFields(actorUid),
+    });
+
+    const notifyOrgs = [
+      trip.clientId,
+      trip.vendorId ?? '',
+      trip.subVendorId ?? '',
+      vendorId ?? '',
+      subVendorId ?? '',
+    ].filter(Boolean);
+    await notifyScopedOrgUsers({
+      currentUser,
+      orgIds: notifyOrgs,
+      type: 'TRIP_REALLOCATED',
+      message: msg,
+    });
+
+    await writeAuditLog({
+      userId: actorUid,
+      action: 'TRIP_REALLOCATED',
+      entity: 'trips',
+      entityId: trip.id,
+      before: {
+        vendorId: trip.vendorId,
+        subVendorId: trip.subVendorId,
+        vehicleRegNo: trip.vehicleRegNo,
+        driverName: trip.driverName,
+      },
+      after: {
+        vendorId,
+        subVendorId,
+        vehicleRegNo: regNo,
+        driverName: dName,
+        reason: trimmedReason,
+      },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `trips/${trip.id}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// EMPLOYEE BOARDING & DELAYS
+// ---------------------------------------------------------------------------
+export async function updateTripEmployeeBoarding(params: {
+  currentUser: UserRecord;
+  trip: TripRecord;
+  stops: RosterStop[];
+  markAllNoShow?: boolean;
+  remark?: string;
+}): Promise<void> {
+  const { currentUser, trip, stops, markAllNoShow, remark } = params;
+  const actorUid = currentUser.uid ?? currentUser.email;
+
+  const normalizedStops: RosterStop[] = stops.map((s) => {
+    const delayMin =
+      s.actualTime && s.plannedTime ? computeDelayMinutes(s.plannedTime, s.actualTime) : s.delayMin ?? null;
+    return {
+      ...s,
+      boardingStatus: s.boardingStatus ?? 'Pending',
+      actualTime: s.actualTime ?? null,
+      delayMin,
+      otp: s.otp ?? null,
+      otpVerified: Boolean(s.otpVerified),
+      boardingRemark: s.boardingRemark ?? null,
+    };
+  });
+
+  const anyDelayed = normalizedStops.some((s) => typeof s.delayMin === 'number' && s.delayMin > 10);
+  const allNoShow =
+    Boolean(markAllNoShow) ||
+    (normalizedStops.length > 0 && normalizedStops.every((s) => s.boardingStatus === 'No-show'));
+
+  const nextStatus: TripStatus = allNoShow ? 'No-show' : trip.status;
+  const nextHistory = allNoShow
+    ? appendStatusHistory(
+        trip.statusHistory,
+        'No-show',
+        actorUid,
+        currentUser.name || actorUid,
+        remark || 'All stops marked No-show'
+      )
+    : trip.statusHistory ?? [];
+
+  try {
+    await updateDoc(doc(db, 'trips', trip.id), {
+      stops: normalizedStops,
+      onTime: !anyDelayed,
+      noShow: allNoShow,
+      status: nextStatus,
+      statusHistory: nextHistory,
+      ...(remark !== undefined ? { remarks: remark ? remark.slice(0, 480) : null } : {}),
+      ...buildUpdateAuditFields(actorUid),
+    });
+
+    await writeAuditLog({
+      userId: actorUid,
+      action: 'TRIP_BOARDING_UPDATED',
+      entity: 'trips',
+      entityId: trip.id,
+      after: {
+        boardedCount: normalizedStops.filter((s) => s.boardingStatus === 'Boarded').length,
+        noShowCount: normalizedStops.filter((s) => s.boardingStatus === 'No-show').length,
+        cancelledCount: normalizedStops.filter((s) => s.boardingStatus === 'Cancelled').length,
+        onTime: !anyDelayed,
+      },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `trips/${trip.id}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// TRIP CLOSURE, RATE LOCK SNAPSHOT & BULK EXCEL CLOSURE
+// ---------------------------------------------------------------------------
+export function buildTripRateSnapshot(params: {
+  trip: TripRecord;
+  actualKm: number;
+  waitingMinutes: number;
+  tollAmount: number;
+  parkingAmount: number;
+  penaltyAmount: number;
+  rateCards: RateCardRecord[];
+  shift?: ShiftRecord | null;
+  guardRules?: Partial<GuardRulesConfig>;
+  lockedBy: string;
+}): TripRateSnapshot {
+  const {
+    trip,
+    actualKm,
+    waitingMinutes,
+    tollAmount,
+    parkingAmount,
+    penaltyAmount,
+    rateCards,
+    shift,
+    guardRules,
+    lockedBy,
+  } = params;
+
+  const zoneId = trip.originalZoneIds?.[0] ?? trip.stops[0]?.zoneId ?? '';
+  const shiftArg = shift ?? (trip.nightShift ? 'NIGHT' : 'DAY');
+
+  const clientRate = zoneId
+    ? getRate(
+        { type: 'CLIENT', partyId: trip.clientId, clientId: trip.clientId },
+        zoneId,
+        trip.vehicleTypeId,
+        trip.direction,
+        shiftArg,
+        trip.date,
+        {
+          rateCards,
+          siteId: trip.siteId,
+          distanceKm: actualKm,
+          escortRequired: false,
+          waitingMinutes,
+          actualToll: tollAmount,
+        }
+      )
+    : null;
+
+  const vendorRate =
+    zoneId && trip.vendorId
+      ? getRate(
+          { type: 'VENDOR', partyId: trip.vendorId, clientId: trip.clientId },
+          zoneId,
+          trip.vehicleTypeId,
+          trip.direction,
+          shiftArg,
+          trip.date,
+          {
+            rateCards,
+            siteId: trip.siteId,
+            distanceKm: actualKm,
+            escortRequired: false,
+            waitingMinutes,
+            actualToll: tollAmount,
+          }
+        )
+      : null;
+
+  const subVendorRate =
+    zoneId && trip.subVendorId
+      ? getRate(
+          { type: 'SUB_VENDOR', partyId: trip.subVendorId, clientId: trip.clientId },
+          zoneId,
+          trip.vehicleTypeId,
+          trip.direction,
+          shiftArg,
+          trip.date,
+          {
+            rateCards,
+            siteId: trip.siteId,
+            distanceKm: actualKm,
+            escortRequired: false,
+            waitingMinutes,
+            actualToll: tollAmount,
+          }
+        )
+      : null;
+
+  const guardBilling = zoneId
+    ? computeTripGuardAmounts({
+        tripDate: trip.date,
+        clientId: trip.clientId,
+        siteId: trip.siteId,
+        zoneId,
+        vehicleTypeId: trip.vehicleTypeId,
+        tripType: trip.direction,
+        shift: shiftArg,
+        nightShift: trip.nightShift,
+        vendorId: trip.vendorId,
+        subVendorId: trip.subVendorId,
+        guard: trip.guard ?? null,
+        escortNeeded: trip.escortNeeded,
+        escortVerified: trip.escortVerified,
+        rateCards,
+        guardRules,
+        assumeBoardedForEstimate: false,
+      })
+    : {
+        eligibleForBilling: false,
+        reason: 'No zone',
+        clientGuardAmount: 0,
+        vendorGuardAmount: 0,
+        subVendorGuardAmount: 0,
+      };
+
+  const cBase = Number(clientRate?.baseRate ?? 0);
+  const cGuard = Number(guardBilling.clientGuardAmount ?? 0);
+  const cNight = Number(clientRate?.nightCharge ?? 0);
+  const cWait = Number(clientRate?.waitingCharge ?? 0);
+  const cToll = clientRate?.found ? Number(clientRate.tollCharge ?? 0) : Number(tollAmount || 0);
+  const cPark = Number(parkingAmount || 0);
+  const cPen = Number(penaltyAmount || 0);
+  const cTotal = Number(
+    Math.max(0, cBase + cGuard + cNight + cWait + cToll + cPark - cPen).toFixed(2)
+  );
+
+  const vBase = trip.taxiDetails?.isExternalTaxi && typeof trip.taxiDetails.fixedAmount === 'number'
+    ? Number(trip.taxiDetails.fixedAmount)
+    : Number(vendorRate?.baseRate ?? 0);
+  const vGuard = Number(guardBilling.vendorGuardAmount ?? 0);
+  const vNight = Number(vendorRate?.nightCharge ?? 0);
+  const vWait = Number(vendorRate?.waitingCharge ?? 0);
+  const vToll = vendorRate?.found ? Number(vendorRate.tollCharge ?? 0) : Number(tollAmount || 0);
+  const vPark = Number(parkingAmount || 0);
+  const vPen = Number(penaltyAmount || 0);
+  const vTotal = Number(
+    Math.max(0, vBase + vGuard + vNight + vWait + vToll + vPark - vPen).toFixed(2)
+  );
+
+  const sBase = Number(subVendorRate?.baseRate ?? 0);
+  const sGuard = Number(guardBilling.subVendorGuardAmount ?? 0);
+  const sNight = Number(subVendorRate?.nightCharge ?? 0);
+  const sWait = Number(subVendorRate?.waitingCharge ?? 0);
+  const sToll = subVendorRate?.found ? Number(subVendorRate.tollCharge ?? 0) : Number(tollAmount || 0);
+  const sPark = Number(parkingAmount || 0);
+  const sPen = Number(penaltyAmount || 0);
+  const sTotal = Number(
+    Math.max(0, sBase + sGuard + sNight + sWait + sToll + sPark - sPen).toFixed(2)
+  );
+
+  return {
+    lockedAt: new Date().toISOString(),
+    lockedBy,
+    zoneId,
+    clientRateCardId: clientRate?.rateCardId ?? null,
+    vendorRateCardId: vendorRate?.rateCardId ?? null,
+    subVendorRateCardId: subVendorRate?.rateCardId ?? null,
+    clientBaseRate: cBase,
+    clientGuardAmount: cGuard,
+    clientNightAmount: cNight,
+    clientWaitingAmount: cWait,
+    clientTollAmount: cToll,
+    clientParkingAmount: cPark,
+    clientPenaltyAmount: cPen,
+    clientTotalBillable: cTotal,
+    vendorBaseRate: vBase,
+    vendorGuardAmount: vGuard,
+    vendorNightAmount: vNight,
+    vendorWaitingAmount: vWait,
+    vendorTollAmount: vToll,
+    vendorParkingAmount: vPark,
+    vendorPenaltyAmount: vPen,
+    vendorTotalPayable: vTotal,
+    subVendorBaseRate: sBase,
+    subVendorGuardAmount: sGuard,
+    subVendorNightAmount: sNight,
+    subVendorWaitingAmount: sWait,
+    subVendorTollAmount: sToll,
+    subVendorParkingAmount: sPark,
+    subVendorPenaltyAmount: sPen,
+    subVendorTotalPayable: sTotal,
+  };
+}
+
+export interface TripClosureInput {
+  actualKm: number;
+  actualDurationMin: number;
+  tollAmount: number;
+  parkingAmount: number;
+  waitingMinutes: number;
+  penaltyAmount: number;
+  penaltyReason?: string;
+  closureNotes?: string;
+  gpsApprovalReason?: string;
+}
+
+export async function submitTripClosure(params: {
+  currentUser: UserRecord;
+  trip: TripRecord;
+  closureInput: TripClosureInput;
+  rateCards: RateCardRecord[];
+  shift?: ShiftRecord | null;
+  guardRules?: Partial<GuardRulesConfig>;
+  requireApproval: boolean;
+}): Promise<{ autoApproved: boolean }> {
+  const { currentUser, trip, closureInput, rateCards, shift, guardRules, requireApproval } =
+    params;
+  if (trip.rateLocked) {
+    throw new Error('This trip closure is already approved and its rates are locked.');
+  }
+  const actorUid = currentUser.uid ?? currentUser.email;
+  const nowIso = new Date().toISOString();
+
+  const cleanKm = Math.max(0, Math.min(5000, Number(closureInput.actualKm) || 0));
+  const cleanMin = Math.max(0, Math.min(2880, Number(closureInput.actualDurationMin) || 0));
+  const cleanToll = Math.max(0, Number(closureInput.tollAmount) || 0);
+  const cleanParking = Math.max(0, Number(closureInput.parkingAmount) || 0);
+  const cleanWait = Math.max(0, Math.min(1440, Number(closureInput.waitingMinutes) || 0));
+  const cleanPenalty = Math.max(0, Number(closureInput.penaltyAmount) || 0);
+
+  const callerCanAutoLock =
+    !requireApproval &&
+    (Boolean(currentUser.permissions?.trips?.approve) ||
+      ((currentUser.orgType === 'platform' || currentUser.orgType === 'client') &&
+        Boolean(currentUser.permissions?.trips?.edit)));
+
+  const nextStatus: TripStatus =
+    trip.status === 'Cancelled' || trip.status === 'No-show' ? trip.status : 'Completed';
+  const nextHistory =
+    normalizePhase9TripStatus(trip.status) === 'Completed'
+      ? trip.statusHistory ?? []
+      : appendStatusHistory(
+          trip.statusHistory,
+          nextStatus,
+          actorUid,
+          currentUser.name || actorUid,
+          `Trip closure submitted (${cleanKm} km)`
+        );
+
+  const closureStatus: TripClosureStatus = callerCanAutoLock
+    ? 'Approved'
+    : 'Pending Approval';
+
+  const closure: TripClosureDetails = {
+    actualKm: cleanKm,
+    actualDurationMin: cleanMin,
+    tollAmount: cleanToll,
+    parkingAmount: cleanParking,
+    waitingMinutes: cleanWait,
+    penaltyAmount: cleanPenalty,
+    penaltyReason: (closureInput.penaltyReason ?? '').trim() || null,
+    closureNotes: (closureInput.closureNotes ?? '').trim() || null,
+    submittedBy: currentUser.name || actorUid,
+    submittedAt: nowIso,
+    closureStatus,
+    approvedBy: callerCanAutoLock ? currentUser.name || actorUid : null,
+    approvedAt: callerCanAutoLock ? nowIso : null,
+    rejectionReason: null,
+  };
+
+  try {
+    if (callerCanAutoLock) {
+      const snapshot = buildTripRateSnapshot({
+        trip,
+        actualKm: cleanKm,
+        waitingMinutes: cleanWait,
+        tollAmount: cleanToll,
+        parkingAmount: cleanParking,
+        penaltyAmount: cleanPenalty,
+        rateCards,
+        shift,
+        guardRules,
+        lockedBy: currentUser.name || actorUid,
+      });
+
+      await updateDoc(doc(db, 'trips', trip.id), {
+        actualKm: cleanKm,
+        actualDurationMin: cleanMin,
+        closure,
+        ...(closureInput.gpsApprovalReason?.trim()
+          ? { gpsApprovalReason: closureInput.gpsApprovalReason.trim().slice(0, 280) }
+          : {}),
+        status: nextStatus,
+        dispatchStatus: 'COMPLETED',
+        driverAppStatus: 'COMPLETED',
+        completedAt: trip.completedAt ?? nowIso,
+        billingStatus: 'Billable',
+        rateLocked: true,
+        rateLockedAt: nowIso,
+        rateLockedBy: currentUser.name || actorUid,
+        rateSnapshot: snapshot,
+        statusHistory: nextHistory,
+        ...buildUpdateAuditFields(actorUid),
+      });
+
+      await writeAuditLog({
+        userId: actorUid,
+        action: 'TRIP_CLOSURE_AUTO_APPROVED_LOCKED',
+        entity: 'trips',
+        entityId: trip.id,
+        after: {
+          actualKm: cleanKm,
+          clientTotalBillable: snapshot.clientTotalBillable,
+          vendorTotalPayable: snapshot.vendorTotalPayable,
+          rateLocked: true,
+        },
+      });
+      return { autoApproved: true };
+    }
+
+    await updateDoc(doc(db, 'trips', trip.id), {
+      actualKm: cleanKm,
+      actualDurationMin: cleanMin,
+      closure,
+      ...(closureInput.gpsApprovalReason?.trim()
+        ? { gpsApprovalReason: closureInput.gpsApprovalReason.trim().slice(0, 280) }
+        : {}),
+      status: nextStatus,
+      dispatchStatus: 'COMPLETED',
+      driverAppStatus: 'COMPLETED',
+      completedAt: trip.completedAt ?? nowIso,
+      billingStatus: trip.disputed ? 'Disputed' : 'Pending',
+      statusHistory: nextHistory,
+      ...buildUpdateAuditFields(actorUid),
+    });
+
+    await writeAuditLog({
+      userId: actorUid,
+      action: 'TRIP_CLOSURE_SUBMITTED',
+      entity: 'trips',
+      entityId: trip.id,
+      after: {
+        actualKm: cleanKm,
+        tollAmount: cleanToll,
+        parkingAmount: cleanParking,
+        waitingMinutes: cleanWait,
+        penaltyAmount: cleanPenalty,
+        closureStatus: 'Pending Approval',
+      },
+    });
+    return { autoApproved: false };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `trips/${trip.id}`);
+  }
+}
+
+export async function approveTripClosureAndLockRate(params: {
+  currentUser: UserRecord;
+  trip: TripRecord;
+  rateCards: RateCardRecord[];
+  shift?: ShiftRecord | null;
+  guardRules?: Partial<GuardRulesConfig>;
+  gpsApprovalReason?: string;
+}): Promise<TripRateSnapshot> {
+  const { currentUser, trip, rateCards, shift, guardRules, gpsApprovalReason } = params;
+  if (trip.rateLocked && trip.rateSnapshot) {
+    return trip.rateSnapshot;
+  }
+  const cleanGpsReason = (gpsApprovalReason ?? trip.gpsApprovalReason ?? '').trim();
+  if (trip.gpsStatus === 'GPS_NOT_AVAILABLE' && cleanGpsReason.length < 4) {
+    throw new Error(
+      'GPS Not Available on this trip. Please enter a manual approval reason before locking for billing.'
+    );
+  }
+  const actorUid = currentUser.uid ?? currentUser.email;
+  const nowIso = new Date().toISOString();
+
+  const c = trip.closure ?? {
+    actualKm: Number(trip.actualKm ?? trip.totalKm ?? 0),
+    actualDurationMin: Number(trip.actualDurationMin ?? trip.totalDurationMin ?? 0),
+    tollAmount: 0,
+    parkingAmount: 0,
+    waitingMinutes: 0,
+    penaltyAmount: 0,
+    penaltyReason: null,
+    closureNotes: null,
+    submittedBy: currentUser.name || actorUid,
+    submittedAt: nowIso,
+    closureStatus: 'Approved' as TripClosureStatus,
+  };
+
+  const snapshot = buildTripRateSnapshot({
+    trip,
+    actualKm: c.actualKm,
+    waitingMinutes: c.waitingMinutes,
+    tollAmount: c.tollAmount,
+    parkingAmount: c.parkingAmount,
+    penaltyAmount: c.penaltyAmount,
+    rateCards,
+    shift,
+    guardRules,
+    lockedBy: currentUser.name || actorUid,
+  });
+
+  const nextClosure: TripClosureDetails = {
+    ...c,
+    closureStatus: 'Approved',
+    approvedBy: currentUser.name || actorUid,
+    approvedAt: nowIso,
+    rejectionReason: null,
+  };
+
+  const nextStatus: TripStatus =
+    trip.status === 'Cancelled' || trip.status === 'No-show' ? trip.status : 'Completed';
+  const nextHistory =
+    normalizePhase9TripStatus(trip.status) === 'Completed'
+      ? trip.statusHistory ?? []
+      : appendStatusHistory(
+          trip.statusHistory,
+          nextStatus,
+          actorUid,
+          currentUser.name || actorUid,
+          'Closure approved & rates locked'
+        );
+
+  try {
+    await updateDoc(doc(db, 'trips', trip.id), {
+      actualKm: c.actualKm,
+      actualDurationMin: c.actualDurationMin,
+      closure: nextClosure,
+      ...(cleanGpsReason ? { gpsApprovalReason: cleanGpsReason.slice(0, 280) } : {}),
+      status: nextStatus,
+      dispatchStatus: 'COMPLETED',
+      driverAppStatus: 'COMPLETED',
+      completedAt: trip.completedAt ?? nowIso,
+      billingStatus: 'Billable',
+      rateLocked: true,
+      rateLockedAt: nowIso,
+      rateLockedBy: currentUser.name || actorUid,
+      rateSnapshot: snapshot,
+      statusHistory: nextHistory,
+      ...buildUpdateAuditFields(actorUid),
+    });
+
+    await writeAuditLog({
+      userId: actorUid,
+      action: 'TRIP_CLOSURE_APPROVED_RATE_LOCKED',
+      entity: 'trips',
+      entityId: trip.id,
+      after: {
+        billingStatus: 'Billable',
+        rateLocked: true,
+        clientTotalBillable: snapshot.clientTotalBillable,
+        vendorTotalPayable: snapshot.vendorTotalPayable,
+        subVendorTotalPayable: snapshot.subVendorTotalPayable,
+      },
+    });
+
+    return snapshot;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `trips/${trip.id}`);
+  }
+}
+
+export async function rejectTripClosure(params: {
+  currentUser: UserRecord;
+  trip: TripRecord;
+  reason: string;
+}): Promise<void> {
+  const { currentUser, trip, reason } = params;
+  if (trip.rateLocked) {
+    throw new Error('Locked trips cannot be rejected.');
+  }
+  if (!trip.closure) {
+    throw new Error('No closure submission exists on this trip.');
+  }
+  const trimmed = reason.trim();
+  if (trimmed.length < 3) {
+    throw new Error('Please provide a rejection reason.');
+  }
+  const actorUid = currentUser.uid ?? currentUser.email;
+
+  try {
+    await updateDoc(doc(db, 'trips', trip.id), {
+      closure: {
+        ...trip.closure,
+        closureStatus: 'Rejected',
+        rejectionReason: trimmed,
+      },
+      billingStatus: 'Pending',
+      ...buildUpdateAuditFields(actorUid),
+    });
+
+    await writeAuditLog({
+      userId: actorUid,
+      action: 'TRIP_CLOSURE_REJECTED',
+      entity: 'trips',
+      entityId: trip.id,
+      after: { reason: trimmed },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `trips/${trip.id}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// DISPUTE FLAGGING & CROSS-PARTY COMMENTS
+// ---------------------------------------------------------------------------
+export async function flagOrUpdateDispute(params: {
+  currentUser: UserRecord;
+  trip: TripRecord;
+  disputeStatus: TripDisputeStatus;
+  comment: string;
+}): Promise<void> {
+  const { currentUser, trip, disputeStatus, comment } = params;
+  const trimmed = comment.trim();
+  if (trimmed.length < 2) {
+    throw new Error('Please enter a dispute comment (min 2 characters).');
+  }
+  const actorUid = currentUser.uid ?? currentUser.email;
+  const entry: TripDisputeComment = {
+    id: makeDocId('dsp', actorUid),
+    authorUid: actorUid,
+    authorName: currentUser.name || currentUser.email,
+    orgType: currentUser.orgType,
+    message: trimmed.slice(0, 400),
+    createdAt: new Date().toISOString(),
+  };
+
+  const nextComments = [...(trip.disputeComments ?? []), entry].slice(-50);
+  const nextDisputed = disputeStatus !== 'Resolved' && disputeStatus !== 'None';
+
+  try {
+    // Only touch dispute fields + updatedAt/updatedBy so any in-scope party can post comments per firestore.rules
+    await updateDoc(doc(db, 'trips', trip.id), {
+      disputed: nextDisputed,
+      disputeStatus,
+      disputeComments: nextComments,
+      ...buildUpdateAuditFields(actorUid),
+    });
+
+    await writeAuditLog({
+      userId: actorUid,
+      action: 'TRIP_DISPUTE_UPDATED',
+      entity: 'trips',
+      entityId: trip.id,
+      after: {
+        disputed: nextDisputed,
+        disputeStatus,
+        comment: trimmed.slice(0, 120),
+      },
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `trips/${trip.id}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MANUAL AD-HOC TRIP ENTRY & EXCEL IMPORT / CLOSURE UPLOAD
+// ---------------------------------------------------------------------------
+export interface ManualTripInput {
+  date: string;
+  clientId: string;
+  siteId: string;
+  shiftId: string;
+  direction: RosterDirection;
+  vehicleTypeId: string;
+  vehicleTypeName?: string;
+  routeCode?: string;
+  vendorId?: string | null;
+  subVendorId?: string | null;
+  vehicle?: VehicleRecord | null;
+  driver?: DriverRecord | null;
+  taxiDetails?: TripTaxiDeployment | null;
+  employees: EmployeeRecord[];
+  zonesById: Map<string, ZoneRecord>;
+  plannedKm: number;
+  plannedDurationMin: number;
+  guardRequired: boolean;
+  otpEnabled?: boolean;
+  remarks?: string;
+}
+
+export async function createManualTrip(params: {
+  currentUser: UserRecord;
+  input: ManualTripInput;
+}): Promise<TripRecord> {
+  const { currentUser, input } = params;
+  const actorUid = currentUser.uid ?? currentUser.email;
+  const nowIso = new Date().toISOString();
+
+  if (!input.clientId || !input.siteId || !input.shiftId || !input.vehicleTypeId) {
+    throw new Error('Client, Site, Shift, and Vehicle Type are required.');
+  }
+
+  const tripId = makeDocId('trp', `${input.date}_${input.routeCode || 'manual'}`);
+  const routeCode = (input.routeCode ?? '').trim() || `ADHOC-${tripId.slice(-5).toUpperCase()}`;
+
+  const isTaxi = Boolean(input.taxiDetails?.isExternalTaxi);
+  const hasCabDriver =
+    isTaxi
+      ? Boolean(input.taxiDetails?.cabRegNo && input.taxiDetails?.driverName)
+      : Boolean(input.vehicle && input.driver);
+
+  let status: TripStatus = 'Planned';
+  let dispatchStatus: TripDispatchStatus = 'PENDING_VENDOR';
+  if (hasCabDriver) {
+    status = 'Vehicle & Driver Assigned';
+    dispatchStatus = 'PUSHED_TO_DRIVER';
+  } else if (input.subVendorId) {
+    status = 'Sub-vendor Assigned';
+    dispatchStatus = 'PENDING_ALLOCATION';
+  } else if (input.vendorId) {
+    status = 'Vendor Assigned';
+    dispatchStatus = 'PENDING_ALLOCATION';
+  }
+
+  const stops: RosterStop[] = input.employees.map((emp, idx) => ({
+    sequence: idx + 1,
+    employeeDocId: emp.id,
+    employeeId: emp.employeeId,
+    employeeName: emp.name,
+    gender: emp.gender,
+    phone: emp.phone,
+    address: emp.pickupPoint || emp.homeAddress || '',
+    zoneId: emp.zoneId,
+    zoneName: input.zonesById.get(emp.zoneId)?.name ?? emp.zoneId,
+    lat: emp.lat ?? null,
+    lng: emp.lng ?? null,
+    plannedTime: '',
+    distanceFromPrevKm: 0,
+    travelMinFromPrev: 0,
+    detourKm: 0,
+    detourMin: 0,
+    directKmToSite: 0,
+    directMinToSite: 0,
+    escortRequired: Boolean(input.guardRequired || emp.escortRequired),
+    specialNeeds: Boolean(emp.specialNeeds),
+    boardingStatus: 'Pending',
+    actualTime: null,
+    delayMin: null,
+    otp: input.otpEnabled ? makeTripOtp() : null,
+    otpVerified: false,
+    boardingRemark: null,
+  }));
+
+  const originalZoneIds = Array.from(new Set(stops.map((s) => s.zoneId).filter(Boolean)));
+  const guardObj: RouteGuardInfo | null = input.guardRequired
+    ? sanitizeRouteGuardInfo({
+        required: true,
+        autoRequiredReason: 'Manual trip guard flagged',
+        assignmentMode: 'NONE',
+        guardId: null,
+        guardName: null,
+        guardPhone: null,
+        suppliedBy: null,
+        supplierId: null,
+        pickupPoint: stops[0]?.address ?? '',
+        pickupTime: '',
+        status: 'Required',
+        boarded: false,
+        chargeable: true,
+      })
+    : null;
+
+  const payload = {
+    id: tripId,
+    rosterId: `manual_${input.date.replace(/[^0-9]/g, '')}`,
+    routeId: tripId,
+    routeCode,
+    source: 'MANUAL' as const,
+    clientId: input.clientId,
+    siteId: input.siteId,
+    shiftId: input.shiftId,
+    date: input.date,
+    direction: input.direction,
+    shiftTime: '',
+    nightShift: false,
+    vehicleTypeId: input.vehicleTypeId,
+    vehicleTypeName: input.vehicleTypeName || input.vehicleTypeId,
+    vendorId: input.vendorId ?? null,
+    subVendorId: input.subVendorId ?? null,
+    vehicleId: isTaxi ? null : input.vehicle?.id ?? null,
+    vehicleRegNo: isTaxi
+      ? (input.taxiDetails!.cabRegNo ?? '').trim().toUpperCase() || null
+      : input.vehicle?.regNo ?? null,
+    driverId: isTaxi ? null : input.driver?.id ?? null,
+    driverName: isTaxi
+      ? (input.taxiDetails!.driverName ?? '').trim() || null
+      : input.driver?.name ?? null,
+    driverPhone: isTaxi
+      ? (input.taxiDetails!.driverPhone ?? '').trim() || null
+      : input.driver?.phone ?? null,
+    escortNeeded: Boolean(input.guardRequired),
+    escortVerified: false,
+    guardId: null,
+    guard: guardObj,
+    taxiDetails: isTaxi ? input.taxiDetails ?? null : null,
+    isClubbed: false,
+    clubGroupId: null,
+    originalZoneIds,
+    stops,
+    employeeIds: stops.map((s) => s.employeeDocId),
+    totalKm: Math.max(0, Number(input.plannedKm) || 0),
+    totalDurationMin: Math.max(0, Number(input.plannedDurationMin) || 0),
+    actualKm: null,
+    actualDurationMin: null,
+    seatsUsed: stops.length,
+    status,
+    dispatchStatus,
+    statusHistory: [
+      {
+        status,
+        timestamp: nowIso,
+        userId: actorUid,
+        userName: currentUser.name || actorUid,
+        remark: 'Manual ad-hoc trip created',
+      },
+    ],
+    remarks: (input.remarks ?? '').trim() || null,
+    otpEnabled: Boolean(input.otpEnabled),
+    closure: null,
+    billingStatus: 'Pending' as const,
+    rateLocked: false,
+    rateLockedAt: null,
+    rateLockedBy: null,
+    rateSnapshot: null,
+    disputed: false,
+    disputeStatus: 'None' as const,
+    disputeComments: [],
+    driverAppStatus: 'OFFLINE' as const,
+    liveLocation: null,
+    driverEvents: [],
+    onTime: true,
+    noShow: false,
+    cancelled: false,
+    controlledEditReason: null,
+    ...buildCreateAuditFields(actorUid),
+  };
+
+  try {
+    await setDoc(doc(db, 'trips', tripId), payload);
+    await writeAuditLog({
+      userId: actorUid,
+      action: 'MANUAL_TRIP_CREATED',
+      entity: 'trips',
+      entityId: tripId,
+      after: {
+        routeCode,
+        date: input.date,
+        clientId: input.clientId,
+        employeeCount: stops.length,
+        status,
+      },
+    });
+    return {
+      ...payload,
+      createdAt: null,
+      updatedAt: null,
+    } as TripRecord;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `trips/${tripId}`);
+  }
+}
+
+export interface ParsedTripImportRow {
+  rowIndex: number;
+  date: string;
+  routeCode: string;
+  clientId: string;
+  clientName: string;
+  siteId: string;
+  siteName: string;
+  shiftId: string;
+  shiftName: string;
+  direction: RosterDirection;
+  vehicleTypeId: string;
+  vehicleTypeName: string;
+  vendorId: string | null;
+  employees: EmployeeRecord[];
+  plannedKm: number;
+  plannedDurationMin: number;
+  guardRequired: boolean;
+  remarks: string;
+  errors: string[];
+}
+
+export function downloadTripImportTemplate(): void {
+  const sample = [
+    {
+      Date: new Date().toISOString().slice(0, 10),
+      'Route Code': 'ADHOC-01',
+      'Client Code': 'ACME',
+      'Site Name': 'HQ Campus',
+      Shift: 'Morning 09:00',
+      Direction: 'PICKUP',
+      'Vehicle Type': 'Sedan',
+      'Vendor Code': '',
+      'Employee IDs (comma separated)': 'EMP001,EMP002',
+      'Planned Km': 18,
+      'Planned Duration Min': 45,
+      'Guard Required': 'No',
+      Remarks: 'Ad-hoc client request',
+    },
+  ];
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(sample);
+  XLSX.utils.book_append_sheet(wb, ws, 'Trips Upload');
+  XLSX.writeFile(wb, 'trips_upload_template.xlsx');
+}
+
+export async function parseTripImportExcel(params: {
+  file: File;
+  clients: ClientRecord[];
+  sites: SiteRecord[];
+  shifts: ShiftRecord[];
+  vehicleTypes: VehicleTypeRecord[];
+  vendors: VendorRecord[];
+  employees: EmployeeRecord[];
+}): Promise<ParsedTripImportRow[]> {
+  const { file, clients, sites, shifts, vehicleTypes, vendors, employees } = params;
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, { type: 'array' });
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
+
+  const clientByCodeOrName = new Map<string, ClientRecord>();
+  clients.forEach((c) => {
+    clientByCodeOrName.set(c.code.trim().toLowerCase(), c);
+    clientByCodeOrName.set(c.name.trim().toLowerCase(), c);
+  });
+  const vtByName = new Map(vehicleTypes.map((v) => [v.name.trim().toLowerCase(), v]));
+  const vendorByCodeOrName = new Map<string, VendorRecord>();
+  vendors.forEach((v) => {
+    vendorByCodeOrName.set(v.code.trim().toLowerCase(), v);
+    vendorByCodeOrName.set((v.tradeName || v.legalName).trim().toLowerCase(), v);
+  });
+
+  return rawRows.map((row, idx) => {
+    const errors: string[] = [];
+    const dateRaw = String(row['Date'] ?? row['date'] ?? '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateRaw)) {
+      errors.push('Date must be YYYY-MM-DD');
+    }
+
+    const clientKey = String(row['Client Code'] ?? row['Client'] ?? row['client'] ?? '')
+      .trim()
+      .toLowerCase();
+    const client = clientByCodeOrName.get(clientKey);
+    if (!client) {
+      errors.push(`Unknown client "${clientKey || 'empty'}"`);
+    }
+
+    const siteKey = String(row['Site Name'] ?? row['Site'] ?? '').trim().toLowerCase();
+    const site = sites.find(
+      (s) =>
+        (!client || s.clientId === client.id) &&
+        (s.name.trim().toLowerCase() === siteKey || s.id.trim().toLowerCase() === siteKey)
+    );
+    if (!site) {
+      errors.push(`Unknown site "${siteKey || 'empty'}"`);
+    }
+
+    const shiftKey = String(row['Shift'] ?? row['shift'] ?? '').trim().toLowerCase();
+    const shift = shifts.find(
+      (sh) => (!client || sh.clientId === client.id) && sh.name.trim().toLowerCase() === shiftKey
+    );
+    if (!shift) {
+      errors.push(`Unknown shift "${shiftKey || 'empty'}"`);
+    }
+
+    const dirRaw = String(row['Direction'] ?? 'PICKUP').trim().toUpperCase();
+    const direction: RosterDirection = dirRaw === 'DROP' ? 'DROP' : 'PICKUP';
+
+    const vtKey = String(row['Vehicle Type'] ?? '').trim().toLowerCase();
+    const vt = vtByName.get(vtKey);
+    if (!vt) {
+      errors.push(`Unknown vehicle type "${vtKey || 'empty'}"`);
+    }
+
+    const vKey = String(row['Vendor Code'] ?? row['Vendor'] ?? '').trim().toLowerCase();
+    const vendor = vKey ? vendorByCodeOrName.get(vKey) ?? null : null;
+    if (vKey && !vendor) {
+      errors.push(`Unknown vendor "${vKey}"`);
+    }
+
+    const empRaw = String(row['Employee IDs (comma separated)'] ?? row['Employee IDs'] ?? '');
+    const empTokens = empRaw
+      .split(/[,;\s]+/)
+      .map((s) => s.trim().toUpperCase())
+      .filter(Boolean);
+    const matchedEmps: EmployeeRecord[] = [];
+    for (const tok of empTokens) {
+      const found = employees.find(
+        (e) => (!client || e.clientId === client.id) && e.employeeId.trim().toUpperCase() === tok
+      );
+      if (!found) {
+        errors.push(`Unknown employee ID ${tok}`);
+      } else {
+        matchedEmps.push(found);
+      }
+    }
+
+    const guardRaw = String(row['Guard Required'] ?? '').trim().toLowerCase();
+    const guardRequired = ['yes', 'y', 'true', '1'].includes(guardRaw);
+
+    return {
+      rowIndex: idx + 2,
+      date: dateRaw,
+      routeCode: String(row['Route Code'] ?? '').trim() || `XLS-${idx + 1}`,
+      clientId: client?.id ?? '',
+      clientName: client?.name ?? clientKey,
+      siteId: site?.id ?? '',
+      siteName: site?.name ?? siteKey,
+      shiftId: shift?.id ?? '',
+      shiftName: shift?.name ?? shiftKey,
+      direction,
+      vehicleTypeId: vt?.id ?? '',
+      vehicleTypeName: vt?.name ?? vtKey,
+      vendorId: vendor?.id ?? null,
+      employees: matchedEmps,
+      plannedKm: Math.max(0, Number(row['Planned Km']) || 0),
+      plannedDurationMin: Math.max(0, Number(row['Planned Duration Min']) || 0),
+      guardRequired,
+      remarks: String(row['Remarks'] ?? '').trim(),
+      errors,
+    };
+  });
+}
+
+export async function bulkImportTripsFromParsedRows(params: {
+  currentUser: UserRecord;
+  rows: ParsedTripImportRow[];
+  zonesById: Map<string, ZoneRecord>;
+  configsMap: Map<string, RosterConfigRecord>;
+}): Promise<{ createdCount: number }> {
+  const { currentUser, rows, zonesById, configsMap } = params;
+  const validRows = rows.filter((r) => r.errors.length === 0);
+  if (validRows.length === 0) {
+    throw new Error('No valid rows to import.');
+  }
+  let createdCount = 0;
+  for (const row of validRows) {
+    const cfg = configsMap.get(row.clientId);
+    await createManualTrip({
+      currentUser,
+      input: {
+        date: row.date,
+        clientId: row.clientId,
+        siteId: row.siteId,
+        shiftId: row.shiftId,
+        direction: row.direction,
+        vehicleTypeId: row.vehicleTypeId,
+        vehicleTypeName: row.vehicleTypeName,
+        routeCode: row.routeCode,
+        vendorId: row.vendorId,
+        employees: row.employees,
+        zonesById,
+        plannedKm: row.plannedKm,
+        plannedDurationMin: row.plannedDurationMin,
+        guardRequired: row.guardRequired,
+        otpEnabled: Boolean(cfg?.enableTripOtp),
+        remarks: row.remarks,
+      },
+    });
+    createdCount++;
+  }
+  return { createdCount };
+}
+
+export function downloadTripClosureTemplate(trips: TripRecord[]): void {
+  const unlocked = trips.filter((t) => !t.rateLocked).slice(0, 50);
+  const rows =
+    unlocked.length > 0
+      ? unlocked.map((t) => ({
+          'Trip ID': t.id,
+          'Route Code': t.routeCode ?? t.routeId,
+          Date: t.date,
+          'Actual Km': t.actualKm ?? t.totalKm ?? 0,
+          'Actual Duration Min': t.actualDurationMin ?? t.totalDurationMin ?? 0,
+          'Toll Amount': t.closure?.tollAmount ?? 0,
+          'Parking Amount': t.closure?.parkingAmount ?? 0,
+          'Waiting Minutes': t.closure?.waitingMinutes ?? 0,
+          'Penalty Amount': t.closure?.penaltyAmount ?? 0,
+          'Penalty Reason': t.closure?.penaltyReason ?? '',
+          Notes: t.closure?.closureNotes ?? '',
+        }))
+      : [
+          {
+            'Trip ID': 'trp_example',
+            'Route Code': 'R-01',
+            Date: new Date().toISOString().slice(0, 10),
+            'Actual Km': 22.5,
+            'Actual Duration Min': 55,
+            'Toll Amount': 80,
+            'Parking Amount': 0,
+            'Waiting Minutes': 10,
+            'Penalty Amount': 0,
+            'Penalty Reason': '',
+            Notes: 'Completed smoothly',
+          },
+        ];
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(rows);
+  XLSX.utils.book_append_sheet(wb, ws, 'Trip Closures');
+  XLSX.writeFile(wb, 'trip_closure_upload_template.xlsx');
+}
+
+export async function bulkUploadTripClosuresFromExcel(params: {
+  currentUser: UserRecord;
+  file: File;
+  trips: TripRecord[];
+  rateCards: RateCardRecord[];
+  shiftsById: Map<string, ShiftRecord>;
+  configsMap: Map<string, RosterConfigRecord>;
+}): Promise<{ updated: number; autoApproved: number; skippedLocked: number; notFound: number }> {
+  const { currentUser, file, trips, rateCards, shiftsById, configsMap } = params;
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, { type: 'array' });
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
+
+  const tripById = new Map(trips.map((t) => [t.id, t]));
+  const tripByRouteDate = new Map(
+    trips.map((t) => [`${(t.routeCode ?? t.routeId).toUpperCase()}|${t.date}`, t])
+  );
+
+  let updated = 0;
+  let autoApproved = 0;
+  let skippedLocked = 0;
+  let notFound = 0;
+
+  for (const row of rawRows) {
+    const idVal = String(row['Trip ID'] ?? row['tripId'] ?? '').trim();
+    const rcVal = String(row['Route Code'] ?? row['routeCode'] ?? '').trim().toUpperCase();
+    const dtVal = String(row['Date'] ?? row['date'] ?? '').trim().slice(0, 10);
+
+    const trip = tripById.get(idVal) ?? tripByRouteDate.get(`${rcVal}|${dtVal}`);
+    if (!trip) {
+      notFound++;
+      continue;
+    }
+    if (trip.rateLocked) {
+      skippedLocked++;
+      continue;
+    }
+
+    const cfg = configsMap.get(trip.clientId);
+    const guardRules = { ...DEFAULT_GUARD_RULES, ...(cfg?.guardRules ?? {}) };
+    const requireApproval = cfg ? cfg.requireTripClosureApproval !== false : true;
+    const shift = shiftsById.get(trip.shiftId) ?? null;
+
+    const res = await submitTripClosure({
+      currentUser,
+      trip,
+      closureInput: {
+        actualKm: Math.max(0, Number(row['Actual Km']) || 0),
+        actualDurationMin: Math.max(0, Number(row['Actual Duration Min']) || 0),
+        tollAmount: Math.max(0, Number(row['Toll Amount']) || 0),
+        parkingAmount: Math.max(0, Number(row['Parking Amount']) || 0),
+        waitingMinutes: Math.max(0, Number(row['Waiting Minutes']) || 0),
+        penaltyAmount: Math.max(0, Number(row['Penalty Amount']) || 0),
+        penaltyReason: String(row['Penalty Reason'] ?? '').trim(),
+        closureNotes: String(row['Notes'] ?? '').trim(),
+      },
+      rateCards,
+      shift,
+      guardRules,
+      requireApproval,
+    });
+
+    updated++;
+    if (res.autoApproved) autoApproved++;
+  }
+
+  return { updated, autoApproved, skippedLocked, notFound };
 }

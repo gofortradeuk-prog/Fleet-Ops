@@ -66,6 +66,57 @@ service cloud.firestore {
         && callerDoc().isDeleted == false;
     }
 
+    function isDriverIdentityUser() {
+      return isSignedIn() && (
+        (request.auth.token.email != null && request.auth.token.email_verified == true)
+        || (request.auth.token.phone_number != null && request.auth.token.phone_number.size() >= 8)
+      );
+    }
+
+    function matchesCallerDriverDoc(data) {
+      return isDriverIdentityUser() && (
+        (request.auth.token.email != null
+          && request.auth.token.email_verified == true
+          && 'email' in data
+          && data.email is string
+          && data.email.lower() == request.auth.token.email.lower())
+        || (request.auth.token.phone_number != null
+            && 'phone' in data
+            && data.phone is string
+            && (
+              data.phone == request.auth.token.phone_number
+              || ('+91' + data.phone) == request.auth.token.phone_number
+              || data.phone.replace('[^0-9]', '') == request.auth.token.phone_number.replace('[^0-9]', '')
+              || ('91' + data.phone.replace('[^0-9]', '')) == request.auth.token.phone_number.replace('[^0-9]', '')
+            ))
+      );
+    }
+
+    function driverSessionPath(uidKey) {
+      return /databases/$(database)/documents/driverSessions/$(uidKey);
+    }
+
+    function hasVerifiedDriverSession() {
+      return isDriverIdentityUser()
+        && exists(driverSessionPath(request.auth.uid))
+        && exists(/databases/$(database)/documents/drivers/$(get(driverSessionPath(request.auth.uid)).data.driverId));
+    }
+
+    function activeDriverId() {
+      return get(driverSessionPath(request.auth.uid)).data.driverId;
+    }
+
+    function activeDriverRecord() {
+      return get(/databases/$(database)/documents/drivers/$(activeDriverId())).data;
+    }
+
+    function isCompliantActiveDriver() {
+      return hasVerifiedDriverSession()
+        && activeDriverRecord().isDeleted == false
+        && activeDriverRecord().status == 'Active'
+        && activeDriverRecord().complianceStatus == 'Compliant';
+    }
+
     // -------------------------------------------------------------------------
     // Role & Organisation Scoping Helpers
     // -------------------------------------------------------------------------
@@ -305,8 +356,10 @@ service cloud.firestore {
                   || hasModulePermission('compliance', 'edit')
                   || hasModulePermission('roster', 'create')
                   || hasModulePermission('roster', 'edit')
-                  || hasModulePermission('roster', 'approve'))
-              && (existing().orgType in ['vendor', 'subvendor']
+                  || hasModulePermission('roster', 'approve')
+                  || hasModulePermission('trips', 'edit')
+                  || hasModulePermission('trips', 'approve'))
+              && (existing().orgType in ['client', 'vendor', 'subvendor']
                   || existing().role in ['COMPLIANCE_MANAGER', 'ADMIN', 'SUPER_ADMIN']))
         );
 
@@ -394,9 +447,11 @@ service cloud.firestore {
     // /settings/{settingId}
     // -------------------------------------------------------------------------
     match /settings/{settingId} {
-      allow get: if isVerifiedUser()
-        && isValidId(settingId)
-        && (settingId == 'bootstrap' || hasModulePermission('settings', 'view'));
+      allow get: if isValidId(settingId)
+        && (
+          settingId == 'driverApp'
+          || (isVerifiedUser() && (settingId == 'bootstrap' || hasModulePermission('settings', 'view')))
+        );
 
       allow list: if isCallerActive() && hasModulePermission('settings', 'view');
 
@@ -436,13 +491,42 @@ service cloud.firestore {
             && incoming().isActive == true
             && incoming().isDeleted == false
           )
-          || (settingId != 'bootstrap' && hasModulePermission('settings', 'edit'))
+          || (
+            settingId == 'driverApp'
+            && isCallerActive()
+            && (hasModulePermission('settings', 'edit') || hasModulePermission('roster', 'edit'))
+            && incoming().keys().hasOnly([
+              'enableDriverPhoneOtp',
+              'isActive',
+              'isDeleted',
+              'createdBy',
+              'updatedBy',
+              'createdAt',
+              'updatedAt'
+            ])
+            && incoming().enableDriverPhoneOtp is bool
+          )
+          || (settingId != 'bootstrap' && settingId != 'driverApp' && hasModulePermission('settings', 'edit'))
         );
 
       allow update: if isCallerActive()
         && isValidId(settingId)
         && settingId != 'bootstrap'
-        && hasModulePermission('settings', 'edit')
+        && (
+          hasModulePermission('settings', 'edit')
+          || (settingId == 'driverApp'
+              && hasModulePermission('roster', 'edit')
+              && incoming().keys().hasOnly([
+                'enableDriverPhoneOtp',
+                'isActive',
+                'isDeleted',
+                'createdBy',
+                'updatedBy',
+                'createdAt',
+                'updatedAt'
+              ])
+              && incoming().enableDriverPhoneOtp is bool)
+        )
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
         && incoming().updatedAt == request.time
@@ -506,22 +590,26 @@ service cloud.firestore {
     }
 
     match /clients/{clientId} {
-      allow get: if isCallerActive()
-        && isValidId(clientId)
+      allow get: if isValidId(clientId)
         && (
-          isPlatformAdmin()
-          || (callerDoc().orgType == 'platform' && (hasModulePermission('clients', 'view') || hasModulePermission('sitesZones', 'view') || hasModulePermission('users', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view')))
-          || (callerDoc().orgType == 'client' && callerDoc().orgId == clientId)
-          || isVendorAssignedToClient(clientId)
+          isCompliantActiveDriver()
+          || (isCallerActive()
+              && (
+                isPlatformAdmin()
+                || (callerDoc().orgType == 'platform' && (hasModulePermission('clients', 'view') || hasModulePermission('sitesZones', 'view') || hasModulePermission('users', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view')))
+                || (callerDoc().orgType == 'client' && callerDoc().orgId == clientId)
+                || isVendorAssignedToClient(clientId)
+              ))
         );
 
-      allow list: if isCallerActive()
-        && (
-          isPlatformAdmin()
-          || (callerDoc().orgType == 'platform' && (hasModulePermission('clients', 'view') || hasModulePermission('sitesZones', 'view') || hasModulePermission('users', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view')))
-          || (callerDoc().orgType == 'client' && existing().id == callerDoc().orgId)
-          || isVendorAssignedToClient(existing().id)
-        );
+      allow list: if isCompliantActiveDriver()
+        || (isCallerActive()
+            && (
+              isPlatformAdmin()
+              || (callerDoc().orgType == 'platform' && (hasModulePermission('clients', 'view') || hasModulePermission('sitesZones', 'view') || hasModulePermission('users', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view')))
+              || (callerDoc().orgType == 'client' && existing().id == callerDoc().orgId)
+              || isVendorAssignedToClient(existing().id)
+            ));
 
       allow create: if isCallerActive()
         && isValidId(clientId)
@@ -606,11 +694,15 @@ service cloud.firestore {
 
     match /sites/{siteId} {
       allow get: if isValidId(siteId)
-        && isClientMasterReadable(existing().clientId)
-        && (hasModulePermission('sitesZones', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+        && (
+          isCompliantActiveDriver()
+          || (isClientMasterReadable(existing().clientId)
+              && (hasModulePermission('sitesZones', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')))
+        );
 
-      allow list: if isClientMasterReadable(existing().clientId)
-        && (hasModulePermission('sitesZones', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+      allow list: if isCompliantActiveDriver()
+        || (isClientMasterReadable(existing().clientId)
+            && (hasModulePermission('sitesZones', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')));
 
       allow create: if isCallerActive()
         && isValidId(siteId)
@@ -790,11 +882,15 @@ service cloud.firestore {
 
     match /shifts/{shiftId} {
       allow get: if isValidId(shiftId)
-        && isClientMasterReadable(existing().clientId)
-        && (hasModulePermission('sitesZones', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+        && (
+          isCompliantActiveDriver()
+          || (isClientMasterReadable(existing().clientId)
+              && (hasModulePermission('sitesZones', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')))
+        );
 
-      allow list: if isClientMasterReadable(existing().clientId)
-        && (hasModulePermission('sitesZones', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+      allow list: if isCompliantActiveDriver()
+        || (isClientMasterReadable(existing().clientId)
+            && (hasModulePermission('sitesZones', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')));
 
       allow create: if isCallerActive()
         && isValidId(shiftId)
@@ -874,25 +970,31 @@ service cloud.firestore {
     }
 
     match /vehicleTypes/{vehicleTypeId} {
-      allow get: if isCallerActive()
-        && isValidId(vehicleTypeId)
+      allow get: if isValidId(vehicleTypeId)
         && existing().isDeleted == false
         && (
-          hasModulePermission('sitesZones', 'view')
-          || hasModulePermission('vehicles', 'view')
-          || hasModulePermission('rateCards', 'view')
-          || hasModulePermission('roster', 'view')
-          || hasModulePermission('trips', 'view')
+          isCompliantActiveDriver()
+          || (isCallerActive()
+              && (
+                hasModulePermission('sitesZones', 'view')
+                || hasModulePermission('vehicles', 'view')
+                || hasModulePermission('rateCards', 'view')
+                || hasModulePermission('roster', 'view')
+                || hasModulePermission('trips', 'view')
+              ))
         );
 
-      allow list: if isCallerActive()
-        && existing().isDeleted == false
+      allow list: if existing().isDeleted == false
         && (
-          hasModulePermission('sitesZones', 'view')
-          || hasModulePermission('vehicles', 'view')
-          || hasModulePermission('rateCards', 'view')
-          || hasModulePermission('roster', 'view')
-          || hasModulePermission('trips', 'view')
+          isCompliantActiveDriver()
+          || (isCallerActive()
+              && (
+                hasModulePermission('sitesZones', 'view')
+                || hasModulePermission('vehicles', 'view')
+                || hasModulePermission('rateCards', 'view')
+                || hasModulePermission('roster', 'view')
+                || hasModulePermission('trips', 'view')
+              ))
         );
 
       allow create: if isCallerActive()
@@ -1166,66 +1268,83 @@ service cloud.firestore {
     }
 
     match /documents/{docId} {
-      allow get: if isCallerActive()
-        && isValidId(docId)
-        && isDocumentInCallerScope(existing());
+      allow get: if isValidId(docId) && (
+        (isCallerActive() && isDocumentInCallerScope(existing()))
+        || (hasVerifiedDriverSession()
+            && existing().entityType == 'driver'
+            && existing().entityId == activeDriverId())
+      );
 
-      allow list: if isCallerActive()
-        && isDocumentInCallerScope(existing());
+      allow list: if (isCallerActive() && isDocumentInCallerScope(existing()))
+        || (hasVerifiedDriverSession()
+            && existing().entityType == 'driver'
+            && existing().entityId == activeDriverId());
 
-      allow create: if isCallerActive()
-        && isValidId(docId)
+      allow create: if isValidId(docId)
         && isValidDocumentRecord(incoming(), docId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid
         && (
-          (callerDoc().orgType == 'platform'
-              && incoming().status in ['Uploaded', 'Pending']
-              && (hasModulePermission('vendors', 'create')
-                  || hasModulePermission('vendors', 'edit')
-                  || hasModulePermission('subVendors', 'create')
-                  || hasModulePermission('subVendors', 'edit')
-                  || hasModulePermission('vehicles', 'create')
-                  || hasModulePermission('vehicles', 'edit')
-                  || hasModulePermission('drivers', 'create')
-                  || hasModulePermission('drivers', 'edit')
-                  || hasModulePermission('guards', 'create')
-                  || hasModulePermission('guards', 'edit')
-                  || hasModulePermission('compliance', 'create')
-                  || hasModulePermission('compliance', 'edit')))
-          || (callerDoc().orgType == 'vendor'
-              && incoming().status in ['Uploaded', 'Pending']
-              && (!('reviewedBy' in incoming()) || incoming().reviewedBy == null)
-              && (incoming().ownerVendorId == callerDoc().orgId || incoming().parentVendorId == callerDoc().orgId)
-              && (hasModulePermission('subVendors', 'create')
-                  || hasModulePermission('subVendors', 'edit')
-                  || hasModulePermission('vehicles', 'create')
-                  || hasModulePermission('vehicles', 'edit')
-                  || hasModulePermission('drivers', 'create')
-                  || hasModulePermission('drivers', 'edit')
-                  || hasModulePermission('guards', 'create')
-                  || hasModulePermission('guards', 'edit')
-                  || hasModulePermission('compliance', 'create')
-                  || hasModulePermission('compliance', 'edit')))
-          || (callerDoc().orgType == 'subvendor'
-              && incoming().status in ['Uploaded', 'Pending']
-              && (!('reviewedBy' in incoming()) || incoming().reviewedBy == null)
-              && incoming().ownerVendorId == callerDoc().orgId
-              && (hasModulePermission('compliance', 'create')
-                  || hasModulePermission('compliance', 'edit')
-                  || hasModulePermission('vehicles', 'create')
-                  || hasModulePermission('vehicles', 'edit')
-                  || hasModulePermission('drivers', 'create')
-                  || hasModulePermission('drivers', 'edit')
-                  || hasModulePermission('guards', 'create')
-                  || hasModulePermission('guards', 'edit')))
-          || (callerDoc().orgType == 'client'
-              && incoming().entityType == 'guard'
-              && incoming().status in ['Uploaded', 'Pending']
-              && incoming().ownerVendorId == callerDoc().orgId
-              && (hasModulePermission('guards', 'create') || hasModulePermission('guards', 'edit')))
+          (
+            hasVerifiedDriverSession()
+            && incoming().entityType == 'driver'
+            && incoming().entityId == activeDriverId()
+            && incoming().ownerVendorId == activeDriverRecord().ownerVendorId
+            && incoming().status == 'Uploaded'
+            && (!('reviewedBy' in incoming()) || incoming().reviewedBy == null)
+          )
+          || (
+            isCallerActive()
+            && (
+              (callerDoc().orgType == 'platform'
+                  && incoming().status in ['Uploaded', 'Pending']
+                  && (hasModulePermission('vendors', 'create')
+                      || hasModulePermission('vendors', 'edit')
+                      || hasModulePermission('subVendors', 'create')
+                      || hasModulePermission('subVendors', 'edit')
+                      || hasModulePermission('vehicles', 'create')
+                      || hasModulePermission('vehicles', 'edit')
+                      || hasModulePermission('drivers', 'create')
+                      || hasModulePermission('drivers', 'edit')
+                      || hasModulePermission('guards', 'create')
+                      || hasModulePermission('guards', 'edit')
+                      || hasModulePermission('compliance', 'create')
+                      || hasModulePermission('compliance', 'edit')))
+              || (callerDoc().orgType == 'vendor'
+                  && incoming().status in ['Uploaded', 'Pending']
+                  && (!('reviewedBy' in incoming()) || incoming().reviewedBy == null)
+                  && (incoming().ownerVendorId == callerDoc().orgId || incoming().parentVendorId == callerDoc().orgId)
+                  && (hasModulePermission('subVendors', 'create')
+                      || hasModulePermission('subVendors', 'edit')
+                      || hasModulePermission('vehicles', 'create')
+                      || hasModulePermission('vehicles', 'edit')
+                      || hasModulePermission('drivers', 'create')
+                      || hasModulePermission('drivers', 'edit')
+                      || hasModulePermission('guards', 'create')
+                      || hasModulePermission('guards', 'edit')
+                      || hasModulePermission('compliance', 'create')
+                      || hasModulePermission('compliance', 'edit')))
+              || (callerDoc().orgType == 'subvendor'
+                  && incoming().status in ['Uploaded', 'Pending']
+                  && (!('reviewedBy' in incoming()) || incoming().reviewedBy == null)
+                  && incoming().ownerVendorId == callerDoc().orgId
+                  && (hasModulePermission('compliance', 'create')
+                      || hasModulePermission('compliance', 'edit')
+                      || hasModulePermission('vehicles', 'create')
+                      || hasModulePermission('vehicles', 'edit')
+                      || hasModulePermission('drivers', 'create')
+                      || hasModulePermission('drivers', 'edit')
+                      || hasModulePermission('guards', 'create')
+                      || hasModulePermission('guards', 'edit')))
+              || (callerDoc().orgType == 'client'
+                  && incoming().entityType == 'guard'
+                  && incoming().status in ['Uploaded', 'Pending']
+                  && incoming().ownerVendorId == callerDoc().orgId
+                  && (hasModulePermission('guards', 'create') || hasModulePermission('guards', 'edit')))
+            )
+          )
         );
 
       allow update: if isCallerActive()
@@ -1625,15 +1744,28 @@ service cloud.firestore {
         && data.isDeleted is bool;
     }
 
-    match /vehicles/{vehicleId} {
-      allow get: if isCallerActive()
-        && isValidId(vehicleId)
-        && isVendorAssetInScope(existing())
-        && (hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+    function isVehicleAccessibleToDriver(veh) {
+      return isCompliantActiveDriver() && (
+        veh.id == activeDriverRecord().defaultVehicleId
+        || veh.ownerVendorId == activeDriverRecord().ownerVendorId
+        || ('parentVendorId' in activeDriverRecord()
+            && activeDriverRecord().parentVendorId != null
+            && veh.ownerVendorId == activeDriverRecord().parentVendorId)
+      );
+    }
 
-      allow list: if isCallerActive()
-        && isVendorAssetInScope(existing())
-        && (hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+    match /vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId) && (
+        isVehicleAccessibleToDriver(existing())
+        || (isCallerActive()
+            && isVendorAssetInScope(existing())
+            && (hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')))
+      );
+
+      allow list: if isVehicleAccessibleToDriver(existing())
+        || (isCallerActive()
+            && isVendorAssetInScope(existing())
+            && (hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')));
 
       allow create: if isCallerActive()
         && isValidId(vehicleId)
@@ -1646,22 +1778,37 @@ service cloud.firestore {
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid;
 
-      allow update: if isCallerActive()
-        && isValidId(vehicleId)
+      allow update: if isValidId(vehicleId)
         && isValidVehicle(incoming(), vehicleId)
-        && (
-          hasModulePermission('vehicles', 'edit')
-          || (hasModulePermission('vehicles', 'delete') && isStatusToggleOnly())
-          || hasModulePermission('compliance', 'approve')
-          || hasModulePermission('compliance', 'edit')
-        )
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid
-        && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId)
-        && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId);
+        && (
+          (
+            isVehicleAccessibleToDriver(existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentDutyDriverId',
+              'currentDutyDate',
+              'currentDutyCheckInAt',
+              'lastPhoneLocation',
+              'updatedAt',
+              'updatedBy'
+            ])
+          )
+          || (
+            isCallerActive()
+            && (
+              hasModulePermission('vehicles', 'edit')
+              || (hasModulePermission('vehicles', 'delete') && isStatusToggleOnly())
+              || hasModulePermission('compliance', 'approve')
+              || hasModulePermission('compliance', 'edit')
+            )
+            && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId)
+            && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId)
+          )
+        );
 
       allow delete: if false;
     }
@@ -1710,6 +1857,7 @@ service cloud.firestore {
           'currentDutyDate',
           'complianceStatus',
           'allocatable',
+          'trackingConsentAt',
           'performance',
           'notes',
           'isActive',
@@ -1744,6 +1892,7 @@ service cloud.firestore {
         && (!('currentDutyDate' in data) || data.currentDutyDate == null || (data.currentDutyDate is string && data.currentDutyDate.size() <= 32))
         && data.complianceStatus in ['Compliant', 'Pending Compliance', 'Expired Docs', 'Non-Compliant']
         && data.allocatable is bool
+        && (!('trackingConsentAt' in data) || data.trackingConsentAt == null || (data.trackingConsentAt is string && data.trackingConsentAt.size() <= 64))
         && (!('performance' in data) || (data.performance is map && data.performance.size() <= 8))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
         && data.isActive is bool
@@ -1751,14 +1900,17 @@ service cloud.firestore {
     }
 
     match /drivers/{driverId} {
-      allow get: if isCallerActive()
-        && isValidId(driverId)
-        && isVendorAssetInScope(existing())
-        && (hasModulePermission('drivers', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+      allow get: if isValidId(driverId) && (
+        matchesCallerDriverDoc(existing())
+        || (isCallerActive()
+            && isVendorAssetInScope(existing())
+            && (hasModulePermission('drivers', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')))
+      );
 
-      allow list: if isCallerActive()
-        && isVendorAssetInScope(existing())
-        && (hasModulePermission('drivers', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+      allow list: if matchesCallerDriverDoc(existing())
+        || (isCallerActive()
+            && isVendorAssetInScope(existing())
+            && (hasModulePermission('drivers', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')));
 
       allow create: if isCallerActive()
         && isValidId(driverId)
@@ -1771,23 +1923,38 @@ service cloud.firestore {
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid;
 
-      allow update: if isCallerActive()
-        && isValidId(driverId)
+      allow update: if isValidId(driverId)
         && isValidDriver(incoming(), driverId)
-        && (
-          hasModulePermission('drivers', 'edit')
-          || (hasModulePermission('drivers', 'delete') && isStatusToggleOnly())
-          || hasModulePermission('vehicles', 'edit')
-          || hasModulePermission('compliance', 'approve')
-          || hasModulePermission('compliance', 'edit')
-        )
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid
-        && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId)
-        && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId);
+        && (
+          (
+            isCompliantActiveDriver()
+            && driverId == activeDriverId()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'currentDutyVehicleId',
+              'currentDutyDate',
+              'trackingConsentAt',
+              'updatedAt',
+              'updatedBy'
+            ])
+          )
+          || (
+            isCallerActive()
+            && (
+              hasModulePermission('drivers', 'edit')
+              || (hasModulePermission('drivers', 'delete') && isStatusToggleOnly())
+              || hasModulePermission('vehicles', 'edit')
+              || hasModulePermission('compliance', 'approve')
+              || hasModulePermission('compliance', 'edit')
+            )
+            && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId)
+            && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId)
+          )
+        );
 
       allow delete: if false;
     }
@@ -1851,29 +2018,35 @@ service cloud.firestore {
     }
 
     match /driverVehicleMappings/{mappingId} {
-      allow get: if isCallerActive()
-        && isValidId(mappingId)
-        && isVendorAssetInScope(existing())
-        && (hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('trips', 'view'));
+      allow get: if isValidId(mappingId) && (
+        (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+        || (isCallerActive()
+            && isVendorAssetInScope(existing())
+            && (hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('trips', 'view')))
+      );
 
-      allow list: if isCallerActive()
-        && isVendorAssetInScope(existing())
-        && (hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('trips', 'view'));
+      allow list: if (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+        || (isCallerActive()
+            && isVendorAssetInScope(existing())
+            && (hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('trips', 'view')));
 
-      allow create: if isCallerActive()
-        && isValidId(mappingId)
+      allow create: if isValidId(mappingId)
         && isValidDriverVehicleMapping(incoming(), mappingId)
-        && (hasModulePermission('vehicles', 'create') || hasModulePermission('vehicles', 'edit') || hasModulePermission('drivers', 'create') || hasModulePermission('drivers', 'edit'))
-        && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (isCompliantActiveDriver()
+            && incoming().driverId == activeDriverId()
+            && incoming().mappingType == 'DAILY_DUTY_CHECKIN')
+          || (isCallerActive()
+              && (hasModulePermission('vehicles', 'create') || hasModulePermission('vehicles', 'edit') || hasModulePermission('drivers', 'create') || hasModulePermission('drivers', 'edit'))
+              && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId))
+        );
 
-      allow update: if isCallerActive()
-        && isValidId(mappingId)
+      allow update: if isValidId(mappingId)
         && isValidDriverVehicleMapping(incoming(), mappingId)
-        && (hasModulePermission('vehicles', 'edit') || hasModulePermission('drivers', 'edit'))
         && incoming().id == existing().id
         && incoming().vehicleId == existing().vehicleId
         && incoming().driverId == existing().driverId
@@ -1881,7 +2054,14 @@ service cloud.firestore {
         && incoming().createdBy == existing().createdBy
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid
-        && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId);
+        && (
+          (isCompliantActiveDriver()
+            && existing().driverId == activeDriverId()
+            && existing().mappingType == 'DAILY_DUTY_CHECKIN')
+          || (isCallerActive()
+              && (hasModulePermission('vehicles', 'edit') || hasModulePermission('drivers', 'edit'))
+              && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId))
+        );
 
       allow delete: if false;
     }
@@ -2091,9 +2271,10 @@ service cloud.firestore {
     }
 
     match /guards/{guardId} {
-      allow get: if isCallerActive()
-        && isValidId(guardId)
-        && isGuardReadable(existing());
+      allow get: if isValidId(guardId) && (
+        isCompliantActiveDriver()
+        || (isCallerActive() && isGuardReadable(existing()))
+      );
 
       allow list: if isCallerActive()
         && isGuardReadable(existing());
@@ -2288,6 +2469,23 @@ service cloud.firestore {
           'adjacentZoneMaxKm',
           'useGoogleDistanceMatrix',
           'allowVehicleUpsizing',
+          'requireTripClosureApproval',
+          'enableTripOtp',
+          'driverAcceptTimeoutMin',
+          'enableDriverPhoneOtp',
+          'emergencyContactPhones',
+          'trackingLeadMinBeforeStart',
+          'gpsUpdateIntervalSec',
+          'gpsUpdateDistanceM',
+          'geofenceRadiusM',
+          'trackRetentionDays',
+          'lateStartAlertMin',
+          'noSignalAlertMin',
+          'routeDeviationMaxM',
+          'overspeedLimitKmph',
+          'longStopAlertMin',
+          'etaBufferAlertMin',
+          'kmVarianceThresholdPct',
           'guardRules',
           'vendorAllocations',
           'isActive',
@@ -2316,6 +2514,23 @@ service cloud.firestore {
         && (!('adjacentZoneMaxKm' in data) || (data.adjacentZoneMaxKm is number && data.adjacentZoneMaxKm >= 1 && data.adjacentZoneMaxKm <= 100))
         && (!('useGoogleDistanceMatrix' in data) || data.useGoogleDistanceMatrix is bool)
         && (!('allowVehicleUpsizing' in data) || data.allowVehicleUpsizing is bool)
+        && (!('requireTripClosureApproval' in data) || data.requireTripClosureApproval is bool)
+        && (!('enableTripOtp' in data) || data.enableTripOtp is bool)
+        && (!('driverAcceptTimeoutMin' in data) || (data.driverAcceptTimeoutMin is number && data.driverAcceptTimeoutMin >= 5 && data.driverAcceptTimeoutMin <= 240))
+        && (!('enableDriverPhoneOtp' in data) || data.enableDriverPhoneOtp is bool)
+        && (!('emergencyContactPhones' in data) || (data.emergencyContactPhones is list && data.emergencyContactPhones.size() <= 10))
+        && (!('trackingLeadMinBeforeStart' in data) || (data.trackingLeadMinBeforeStart is number && data.trackingLeadMinBeforeStart >= 0 && data.trackingLeadMinBeforeStart <= 60))
+        && (!('gpsUpdateIntervalSec' in data) || (data.gpsUpdateIntervalSec is number && data.gpsUpdateIntervalSec >= 5 && data.gpsUpdateIntervalSec <= 60))
+        && (!('gpsUpdateDistanceM' in data) || (data.gpsUpdateDistanceM is number && data.gpsUpdateDistanceM >= 10 && data.gpsUpdateDistanceM <= 500))
+        && (!('geofenceRadiusM' in data) || (data.geofenceRadiusM is number && data.geofenceRadiusM >= 25 && data.geofenceRadiusM <= 1000))
+        && (!('trackRetentionDays' in data) || (data.trackRetentionDays is number && data.trackRetentionDays >= 7 && data.trackRetentionDays <= 730))
+        && (!('lateStartAlertMin' in data) || (data.lateStartAlertMin is number && data.lateStartAlertMin >= 1 && data.lateStartAlertMin <= 120))
+        && (!('noSignalAlertMin' in data) || (data.noSignalAlertMin is number && data.noSignalAlertMin >= 1 && data.noSignalAlertMin <= 60))
+        && (!('routeDeviationMaxM' in data) || (data.routeDeviationMaxM is number && data.routeDeviationMaxM >= 100 && data.routeDeviationMaxM <= 10000))
+        && (!('overspeedLimitKmph' in data) || (data.overspeedLimitKmph is number && data.overspeedLimitKmph >= 30 && data.overspeedLimitKmph <= 160))
+        && (!('longStopAlertMin' in data) || (data.longStopAlertMin is number && data.longStopAlertMin >= 2 && data.longStopAlertMin <= 120))
+        && (!('etaBufferAlertMin' in data) || (data.etaBufferAlertMin is number && data.etaBufferAlertMin >= 1 && data.etaBufferAlertMin <= 60))
+        && (!('kmVarianceThresholdPct' in data) || (data.kmVarianceThresholdPct is number && data.kmVarianceThresholdPct >= 1 && data.kmVarianceThresholdPct <= 100))
         && (!('guardRules' in data) || (data.guardRules is map && data.guardRules.size() <= 15))
         && data.vendorAllocations is list && data.vendorAllocations.size() <= 100
         && data.isActive is bool
@@ -2323,12 +2538,14 @@ service cloud.firestore {
     }
 
     match /rosterConfigs/{clientId} {
-      allow get: if isValidId(clientId)
-        && isClientMasterReadable(clientId)
-        && (hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view'));
+      allow get: if isValidId(clientId) && (
+        isCompliantActiveDriver()
+        || (isClientMasterReadable(clientId)
+            && (hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view') || hasModulePermission('trips', 'view')))
+      );
 
       allow list: if isClientMasterReadable(existing().clientId)
-        && (hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view'));
+        && (hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view') || hasModulePermission('trips', 'view'));
 
       allow create: if isCallerActive()
         && isValidId(clientId)
@@ -2529,6 +2746,7 @@ service cloud.firestore {
           'rosterId',
           'routeId',
           'routeCode',
+          'source',
           'clientId',
           'siteId',
           'shiftId',
@@ -2549,10 +2767,12 @@ service cloud.firestore {
           'escortVerified',
           'guardId',
           'guard',
+          'taxiDetails',
           'startedAt',
           'startedBy',
           'completedAt',
           'actualStartTime',
+          'actualEndTime',
           'isClubbed',
           'clubGroupId',
           'originalZoneIds',
@@ -2560,13 +2780,48 @@ service cloud.firestore {
           'employeeIds',
           'totalKm',
           'totalDurationMin',
+          'actualKm',
+          'actualDurationMin',
           'seatsUsed',
           'status',
           'dispatchStatus',
+          'statusHistory',
+          'remarks',
+          'otpEnabled',
+          'closure',
+          'billingStatus',
+          'rateLocked',
+          'rateLockedAt',
+          'rateLockedBy',
+          'rateSnapshot',
+          'disputed',
+          'disputeStatus',
+          'disputeComments',
+          'driverAppStatus',
+          'liveLocation',
+          'driverEvents',
+          'driverAcceptedAt',
+          'driverRejectedAt',
+          'driverRejectedReason',
+          'driverAcceptDeadlineAt',
+          'startOdometer',
+          'endOdometer',
+          'startOdometerPhotoUrl',
+          'endOdometerPhotoUrl',
+          'tollReceiptPhotoUrl',
+          'driverChecklist',
           'onTime',
           'noShow',
           'cancelled',
           'controlledEditReason',
+          'gpsKm',
+          'gpsStatus',
+          'kmVariancePct',
+          'kmVarianceFlagged',
+          'gpsApprovalRequired',
+          'gpsApprovalReason',
+          'geofenceSuggestions',
+          'activeShareToken',
           'isActive',
           'isDeleted',
           'createdBy',
@@ -2578,6 +2833,7 @@ service cloud.firestore {
         && isValidId(data.rosterId)
         && data.routeId is string && data.routeId.size() >= 1 && data.routeId.size() <= 128
         && (!('routeCode' in data) || (data.routeCode is string && data.routeCode.size() <= 48))
+        && (!('source' in data) || data.source in ['ROSTER', 'MANUAL', 'EXCEL'])
         && isValidId(data.clientId)
         && isValidId(data.siteId)
         && isValidId(data.shiftId)
@@ -2598,10 +2854,12 @@ service cloud.firestore {
         && (!('escortVerified' in data) || data.escortVerified is bool)
         && (!('guardId' in data) || data.guardId == null || isValidId(data.guardId))
         && (!('guard' in data) || data.guard == null || (data.guard is map && data.guard.size() <= 24))
+        && (!('taxiDetails' in data) || data.taxiDetails == null || (data.taxiDetails is map && data.taxiDetails.size() <= 10))
         && (!('startedAt' in data) || data.startedAt == null || (data.startedAt is string && data.startedAt.size() <= 64))
         && (!('startedBy' in data) || data.startedBy == null || (data.startedBy is string && data.startedBy.size() <= 128))
         && (!('completedAt' in data) || data.completedAt == null || (data.completedAt is string && data.completedAt.size() <= 64))
         && (!('actualStartTime' in data) || data.actualStartTime == null || (data.actualStartTime is string && data.actualStartTime.size() <= 16))
+        && (!('actualEndTime' in data) || data.actualEndTime == null || (data.actualEndTime is string && data.actualEndTime.size() <= 16))
         && (!('isClubbed' in data) || data.isClubbed is bool)
         && (!('clubGroupId' in data) || data.clubGroupId == null || (data.clubGroupId is string && data.clubGroupId.size() <= 128))
         && (!('originalZoneIds' in data) || (data.originalZoneIds is list && data.originalZoneIds.size() <= 40))
@@ -2609,13 +2867,61 @@ service cloud.firestore {
         && data.employeeIds is list && data.employeeIds.size() <= 80
         && (!('totalKm' in data) || (data.totalKm is number && data.totalKm >= 0))
         && (!('totalDurationMin' in data) || (data.totalDurationMin is number && data.totalDurationMin >= 0))
+        && (!('actualKm' in data) || data.actualKm == null || (data.actualKm is number && data.actualKm >= 0 && data.actualKm <= 5000))
+        && (!('actualDurationMin' in data) || data.actualDurationMin == null || (data.actualDurationMin is number && data.actualDurationMin >= 0 && data.actualDurationMin <= 2880))
         && (!('seatsUsed' in data) || (data.seatsUsed is number && data.seatsUsed >= 0))
-        && data.status in ['Scheduled', 'Vendor Pending', 'Driver Assigned', 'In Progress', 'Completed', 'Cancelled']
+        && data.status in [
+          'Planned',
+          'Vendor Assigned',
+          'Sub-vendor Assigned',
+          'Vehicle & Driver Assigned',
+          'Dispatched',
+          'In Progress',
+          'Completed',
+          'Cancelled',
+          'No-show',
+          'Scheduled',
+          'Vendor Pending',
+          'Driver Assigned'
+        ]
         && (!('dispatchStatus' in data) || data.dispatchStatus in ['PENDING_VENDOR', 'PENDING_ALLOCATION', 'PUSHED_TO_DRIVER', 'ACTIVE', 'COMPLETED'])
+        && (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 50))
+        && (!('remarks' in data) || data.remarks == null || (data.remarks is string && data.remarks.size() <= 500))
+        && (!('otpEnabled' in data) || data.otpEnabled is bool)
+        && (!('closure' in data) || data.closure == null || (data.closure is map && data.closure.size() <= 16))
+        && (!('billingStatus' in data) || data.billingStatus in ['Pending', 'Billable', 'Billed', 'Disputed'])
+        && (!('rateLocked' in data) || data.rateLocked is bool)
+        && (!('rateLockedAt' in data) || data.rateLockedAt == null || (data.rateLockedAt is string && data.rateLockedAt.size() <= 64))
+        && (!('rateLockedBy' in data) || data.rateLockedBy == null || (data.rateLockedBy is string && data.rateLockedBy.size() <= 128))
+        && (!('rateSnapshot' in data) || data.rateSnapshot == null || (data.rateSnapshot is map && data.rateSnapshot.size() <= 36))
+        && (!('disputed' in data) || data.disputed is bool)
+        && (!('disputeStatus' in data) || data.disputeStatus in ['None', 'Open', 'Under Review', 'Resolved'])
+        && (!('disputeComments' in data) || (data.disputeComments is list && data.disputeComments.size() <= 50))
+        && (!('driverAppStatus' in data) || data.driverAppStatus in ['OFFLINE', 'ON_DUTY', 'EN_ROUTE', 'AT_STOP', 'IN_PROGRESS', 'COMPLETED'])
+        && (!('liveLocation' in data) || data.liveLocation == null || (data.liveLocation is map && data.liveLocation.size() <= 8))
+        && (!('driverEvents' in data) || (data.driverEvents is list && data.driverEvents.size() <= 60))
+        && (!('driverAcceptedAt' in data) || data.driverAcceptedAt == null || (data.driverAcceptedAt is string && data.driverAcceptedAt.size() <= 64))
+        && (!('driverRejectedAt' in data) || data.driverRejectedAt == null || (data.driverRejectedAt is string && data.driverRejectedAt.size() <= 64))
+        && (!('driverRejectedReason' in data) || data.driverRejectedReason == null || (data.driverRejectedReason is string && data.driverRejectedReason.size() <= 300))
+        && (!('driverAcceptDeadlineAt' in data) || data.driverAcceptDeadlineAt == null || (data.driverAcceptDeadlineAt is string && data.driverAcceptDeadlineAt.size() <= 64))
+        && (!('startOdometer' in data) || data.startOdometer == null || (data.startOdometer is number && data.startOdometer >= 0 && data.startOdometer <= 2000000))
+        && (!('endOdometer' in data) || data.endOdometer == null || (data.endOdometer is number && data.endOdometer >= 0 && data.endOdometer <= 2000000))
+        && (!('startOdometerPhotoUrl' in data) || data.startOdometerPhotoUrl == null || (data.startOdometerPhotoUrl is string && data.startOdometerPhotoUrl.size() <= 1024))
+        && (!('endOdometerPhotoUrl' in data) || data.endOdometerPhotoUrl == null || (data.endOdometerPhotoUrl is string && data.endOdometerPhotoUrl.size() <= 1024))
+        && (!('tollReceiptPhotoUrl' in data) || data.tollReceiptPhotoUrl == null || (data.tollReceiptPhotoUrl is string && data.tollReceiptPhotoUrl.size() <= 1024))
+        && (!('driverChecklist' in data) || data.driverChecklist == null || (data.driverChecklist is map && data.driverChecklist.size() <= 8))
         && (!('onTime' in data) || data.onTime is bool)
         && (!('noShow' in data) || data.noShow is bool)
         && (!('cancelled' in data) || data.cancelled is bool)
         && (!('controlledEditReason' in data) || data.controlledEditReason == null || (data.controlledEditReason is string && data.controlledEditReason.size() <= 300))
+        && (!('gpsKm' in data) || data.gpsKm == null || (data.gpsKm is number && data.gpsKm >= 0 && data.gpsKm <= 5000))
+        && (!('gpsStatus' in data) || data.gpsStatus in ['PENDING', 'AVAILABLE', 'PARTIAL', 'GPS_NOT_AVAILABLE'])
+        && (!('kmVariancePct' in data) || data.kmVariancePct == null || (data.kmVariancePct is number && data.kmVariancePct >= 0 && data.kmVariancePct <= 1000))
+        && (!('kmVarianceFlagged' in data) || data.kmVarianceFlagged is bool)
+        && (!('gpsApprovalRequired' in data) || data.gpsApprovalRequired is bool)
+        && (!('gpsApprovalReason' in data) || data.gpsApprovalReason == null || (data.gpsApprovalReason is string && data.gpsApprovalReason.size() <= 300))
+        && (!('geofenceSuggestions' in data) || (data.geofenceSuggestions is list && data.geofenceSuggestions.size() <= 80))
+        && (!('activeShareToken' in data) || data.activeShareToken == null || isValidId(data.activeShareToken))
         && data.isActive is bool
         && data.isDeleted is bool;
     }
@@ -2627,13 +2933,20 @@ service cloud.firestore {
         || (callerDoc().orgType == 'subvendor' && 'subVendorId' in data && data.subVendorId == callerDoc().orgId);
     }
 
-    match /trips/{tripId} {
-      allow get: if isCallerActive()
-        && isValidId(tripId)
-        && isTripInCallerScope(existing());
+    function canAutoApproveTripClosure(clientId) {
+      return !exists(/databases/$(database)/documents/rosterConfigs/$(clientId))
+        || !('requireTripClosureApproval' in get(/databases/$(database)/documents/rosterConfigs/$(clientId)).data)
+        || get(/databases/$(database)/documents/rosterConfigs/$(clientId)).data.requireTripClosureApproval == false;
+    }
 
-      allow list: if isCallerActive()
-        && isTripInCallerScope(existing());
+    match /trips/{tripId} {
+      allow get: if isValidId(tripId) && (
+        (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+        || (isCallerActive() && isTripInCallerScope(existing()))
+      );
+
+      allow list: if (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+        || (isCallerActive() && isTripInCallerScope(existing()));
 
       allow create: if isCallerActive()
         && isValidId(tripId)
@@ -2645,8 +2958,7 @@ service cloud.firestore {
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid;
 
-      allow update: if isCallerActive()
-        && isValidId(tripId)
+      allow update: if isValidId(tripId)
         && isValidTrip(incoming(), tripId)
         && incoming().id == existing().id
         && incoming().rosterId == existing().rosterId
@@ -2662,19 +2974,136 @@ service cloud.firestore {
         && incoming().updatedBy == request.auth.uid
         && (
           (
-            (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId))
-            && (hasModulePermission('roster', 'approve') || hasModulePermission('roster', 'edit') || hasModulePermission('trips', 'edit') || hasModulePermission('trips', 'approve'))
+            isCompliantActiveDriver()
+            && existing().driverId == activeDriverId()
+            && (!('rateLocked' in existing()) || existing().rateLocked == false)
+            && (
+              incoming().driverId == activeDriverId()
+              || (incoming().driverId == null && incoming().status == 'Vendor Assigned' && incoming().driverRejectedAt != null)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'dispatchStatus',
+              'driverAppStatus',
+              'liveLocation',
+              'driverEvents',
+              'stops',
+              'actualStartTime',
+              'actualEndTime',
+              'startedAt',
+              'startedBy',
+              'completedAt',
+              'actualKm',
+              'actualDurationMin',
+              'closure',
+              'guard',
+              'escortNeeded',
+              'escortVerified',
+              'noShow',
+              'driverAcceptedAt',
+              'driverRejectedAt',
+              'driverRejectedReason',
+              'driverId',
+              'driverName',
+              'driverPhone',
+              'vehicleId',
+              'vehicleRegNo',
+              'startOdometer',
+              'endOdometer',
+              'startOdometerPhotoUrl',
+              'endOdometerPhotoUrl',
+              'tollReceiptPhotoUrl',
+              'driverChecklist',
+              'statusHistory',
+              'remarks',
+              'gpsKm',
+              'gpsStatus',
+              'kmVariancePct',
+              'kmVarianceFlagged',
+              'gpsApprovalRequired',
+              'geofenceSuggestions',
+              'updatedAt',
+              'updatedBy'
+            ])
           )
           || (
-            (
-              (callerDoc().orgType == 'vendor' && existing().vendorId == callerDoc().orgId)
-              || (callerDoc().orgType == 'subvendor' && existing().subVendorId == callerDoc().orgId)
+            isCallerActive()
+            && (
+              !('rateLocked' in existing())
+              || existing().rateLocked == false
+              || !incoming().diff(existing()).affectedKeys().hasAny(['rateLocked', 'rateLockedAt', 'rateLockedBy', 'rateSnapshot'])
             )
-            && (hasModulePermission('trips', 'edit') || hasModulePermission('roster', 'edit') || hasModulePermission('roster', 'approve'))
+            && (
+              !('rateLocked' in incoming())
+              || incoming().rateLocked == false
+              || ('rateLocked' in existing() && existing().rateLocked == true)
+              || hasModulePermission('trips', 'approve')
+              || (callerDoc().orgType in ['platform', 'client'] && hasModulePermission('trips', 'edit') && canAutoApproveTripClosure(existing().clientId))
+            )
+            && (
+              (
+                isTripInCallerScope(existing())
+                && (hasModulePermission('trips', 'view') || hasModulePermission('trips', 'edit') || hasModulePermission('trips', 'approve'))
+                && incoming().diff(existing()).affectedKeys().hasOnly(['disputed', 'disputeStatus', 'disputeComments', 'updatedAt', 'updatedBy'])
+              )
+              || (
+                (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId))
+                && (hasModulePermission('roster', 'approve') || hasModulePermission('roster', 'edit') || hasModulePermission('trips', 'edit') || hasModulePermission('trips', 'approve'))
+              )
+              || (
+                callerDoc().orgType == 'vendor'
+                && existing().vendorId == callerDoc().orgId
+                && incoming().vendorId == existing().vendorId
+                && (
+                  incoming().subVendorId == null
+                  || (
+                    exists(vendorDocPath(incoming().subVendorId))
+                    && get(vendorDocPath(incoming().subVendorId)).data.parentVendorId == callerDoc().orgId
+                  )
+                )
+                && (hasModulePermission('trips', 'edit') || hasModulePermission('roster', 'edit') || hasModulePermission('roster', 'approve'))
+              )
+              || (
+                callerDoc().orgType == 'subvendor'
+                && existing().subVendorId == callerDoc().orgId
+                && incoming().vendorId == existing().vendorId
+                && incoming().subVendorId == existing().subVendorId
+                && (hasModulePermission('trips', 'edit') || hasModulePermission('roster', 'edit') || hasModulePermission('roster', 'approve'))
+              )
+            )
           )
         );
 
       allow delete: if false;
+
+      match /events/{eventId} {
+        allow get, list: if isValidId(tripId) && isValidId(eventId) && (
+          (isCompliantActiveDriver()
+            && exists(/databases/$(database)/documents/trips/$(tripId))
+            && get(/databases/$(database)/documents/trips/$(tripId)).data.driverId == activeDriverId())
+          || (isCallerActive()
+            && exists(/databases/$(database)/documents/trips/$(tripId))
+            && isTripInCallerScope(get(/databases/$(database)/documents/trips/$(tripId)).data))
+        );
+
+        allow create: if isValidId(tripId)
+          && isValidId(eventId)
+          && exists(/databases/$(database)/documents/trips/$(tripId))
+          && incoming().id == eventId
+          && incoming().tripId == tripId
+          && incoming().createdAt == request.time
+          && incoming().actorUid == request.auth.uid
+          && (
+            (isCompliantActiveDriver()
+              && get(/databases/$(database)/documents/trips/$(tripId)).data.driverId == activeDriverId()
+              && incoming().driverId == activeDriverId())
+            || (isCallerActive()
+              && isTripInCallerScope(get(/databases/$(database)/documents/trips/$(tripId)).data)
+              && (hasModulePermission('trips', 'edit') || hasModulePermission('trips', 'approve')))
+          );
+
+        allow update, delete: if false;
+      }
     }
 
     function isAlertInCallerScope(data) {
@@ -2741,18 +3170,21 @@ service cloud.firestore {
       allow list: if isCallerActive()
         && isAlertInCallerScope(existing());
 
-      allow create: if isCallerActive()
-        && isValidId(alertId)
+      allow create: if isValidId(alertId)
         && isValidAlert(incoming(), alertId)
-        && (hasModulePermission('trips', 'create')
-            || hasModulePermission('trips', 'edit')
-            || hasModulePermission('trips', 'approve')
-            || hasModulePermission('roster', 'edit')
-            || hasModulePermission('roster', 'approve'))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && incoming().updatedBy == request.auth.uid
+        && (
+          isCompliantActiveDriver()
+          || (isCallerActive()
+              && (hasModulePermission('trips', 'create')
+                  || hasModulePermission('trips', 'edit')
+                  || hasModulePermission('trips', 'approve')
+                  || hasModulePermission('roster', 'edit')
+                  || hasModulePermission('roster', 'approve')))
+        );
 
       allow update: if isCallerActive()
         && isValidId(alertId)
@@ -2843,6 +3275,95 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
+    // /driverSessions/{uid}
+    // -------------------------------------------------------------------------
+    match /driverSessions/{uid} {
+      allow get: if isSignedIn() && uid == request.auth.uid;
+
+      allow create, update: if isDriverIdentityUser()
+        && uid == request.auth.uid
+        && isValidId(uid)
+        && incoming().uid == request.auth.uid
+        && isValidId(incoming().driverId)
+        && exists(/databases/$(database)/documents/drivers/$(incoming().driverId))
+        && matchesCallerDriverDoc(get(/databases/$(database)/documents/drivers/$(incoming().driverId)).data)
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /deviceTokens/{tokenId}
+    // -------------------------------------------------------------------------
+    match /deviceTokens/{tokenId} {
+      allow get, list: if isValidId(tokenId) && (
+        (hasVerifiedDriverSession() && existing().driverId == activeDriverId())
+        || (isCallerActive() && isPlatformAdmin())
+      );
+
+      allow create: if isValidId(tokenId)
+        && incoming().id == tokenId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && hasVerifiedDriverSession()
+        && incoming().driverId == activeDriverId()
+        && incoming().authUid == request.auth.uid;
+
+      allow update: if isValidId(tokenId)
+        && incoming().id == existing().id
+        && incoming().driverId == existing().driverId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && hasVerifiedDriverSession()
+        && existing().driverId == activeDriverId();
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /driverDutyLogs/{logId}
+    // -------------------------------------------------------------------------
+    match /driverDutyLogs/{logId} {
+      allow get, list: if isValidId(logId) && (
+        (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+        || (isCallerActive() && isVendorAssetInScope(existing()))
+      );
+
+      allow create: if isValidId(logId)
+        && incoming().id == logId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (isCompliantActiveDriver() && incoming().driverId == activeDriverId())
+          || (isCallerActive()
+              && (hasModulePermission('drivers', 'edit') || hasModulePermission('trips', 'edit'))
+              && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId))
+        );
+
+      allow update: if isValidId(logId)
+        && incoming().id == existing().id
+        && incoming().driverId == existing().driverId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+          || (isCallerActive()
+              && (hasModulePermission('drivers', 'edit') || hasModulePermission('trips', 'edit'))
+              && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId))
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
     // /auditLogs/{logId}
     // -------------------------------------------------------------------------
     match /auditLogs/{logId} {
@@ -2853,7 +3374,7 @@ service cloud.firestore {
       allow list: if isCallerActive()
         && (isPlatformAdmin() || hasModulePermission('settings', 'view') || existing().userId == request.auth.uid);
 
-      allow create: if isVerifiedUser()
+      allow create: if (isVerifiedUser() || hasVerifiedDriverSession())
         && isValidId(logId)
         && incoming().keys().hasAll([
           'userId',
@@ -2894,6 +3415,348 @@ service cloud.firestore {
         && incoming().updatedBy == request.auth.uid;
 
       allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /liveLocations/{vehicleId}
+    // -------------------------------------------------------------------------
+    function isLiveLocationInCallerScope(data) {
+      return callerDoc().orgType == 'platform'
+        || (callerDoc().orgType == 'vendor'
+            && (('ownerVendorId' in data && data.ownerVendorId == callerDoc().orgId)
+                || ('parentVendorId' in data && data.parentVendorId == callerDoc().orgId)))
+        || (callerDoc().orgType == 'subvendor'
+            && 'ownerVendorId' in data
+            && data.ownerVendorId == callerDoc().orgId)
+        || (callerDoc().orgType == 'client'
+            && 'clientId' in data
+            && data.clientId == callerDoc().orgId
+            && 'activeTrip' in data
+            && data.activeTrip == true);
+    }
+
+    function isValidLiveLocation(data, vehicleId) {
+      return data.keys().hasAll([
+          'id',
+          'vehicleId',
+          'vehicleRegNo',
+          'tripId',
+          'driverId',
+          'driverName',
+          'clientId',
+          'ownerVendorId',
+          'lat',
+          'lng',
+          'speedKmph',
+          'heading',
+          'accuracyM',
+          'timestamp',
+          'updatedAtEpochMs',
+          'status',
+          'activeTrip',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'vehicleId',
+          'vehicleRegNo',
+          'tripId',
+          'routeCode',
+          'driverId',
+          'driverName',
+          'clientId',
+          'siteId',
+          'shiftId',
+          'ownerVendorId',
+          'parentVendorId',
+          'lat',
+          'lng',
+          'speedKmph',
+          'heading',
+          'accuracyM',
+          'batteryPct',
+          'timestamp',
+          'updatedAtEpochMs',
+          'status',
+          'activeTrip',
+          'nextStopLabel',
+          'etaMin',
+          'delayMin',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.id == vehicleId
+        && data.vehicleId == vehicleId
+        && isValidId(data.vehicleId)
+        && isValidId(data.tripId)
+        && isValidId(data.driverId)
+        && isValidId(data.clientId)
+        && isValidId(data.ownerVendorId)
+        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.speedKmph is number && data.speedKmph >= 0 && data.speedKmph <= 300
+        && data.heading is number && data.heading >= 0 && data.heading <= 360
+        && data.accuracyM is number && data.accuracyM >= 0 && data.accuracyM <= 10000
+        && (!('batteryPct' in data) || data.batteryPct == null || (data.batteryPct is number && data.batteryPct >= 0 && data.batteryPct <= 100))
+        && data.status in ['On time', 'Delayed', 'Not started', 'SOS', 'No signal']
+        && data.activeTrip is bool
+        && data.updatedAtEpochMs is number;
+    }
+
+    match /liveLocations/{vehicleId} {
+      allow get: if isValidId(vehicleId) && (
+        (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+        || (isCallerActive()
+            && hasModulePermission('trips', 'view')
+            && isLiveLocationInCallerScope(existing()))
+      );
+
+      allow list: if (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+        || (isCallerActive()
+            && hasModulePermission('trips', 'view')
+            && (
+              callerDoc().orgType == 'platform'
+              || (callerDoc().orgType == 'vendor'
+                  && (existing().ownerVendorId == callerDoc().orgId || existing().parentVendorId == callerDoc().orgId))
+              || (callerDoc().orgType == 'subvendor'
+                  && existing().ownerVendorId == callerDoc().orgId)
+            ));
+
+      allow create, update: if isValidId(vehicleId)
+        && isValidLiveLocation(incoming(), vehicleId)
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (isCompliantActiveDriver() && incoming().driverId == activeDriverId())
+          || (isCallerActive()
+              && (hasModulePermission('trips', 'edit') || hasModulePermission('trips', 'approve') || isPlatformAdmin()))
+        );
+
+      allow delete: if isCallerActive() && isPlatformAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /trackPoints/{chunkId}
+    // -------------------------------------------------------------------------
+    function isTrackChunkInCallerScope(data) {
+      return callerDoc().orgType == 'platform'
+        || (callerDoc().orgType == 'client' && 'clientId' in data && data.clientId == callerDoc().orgId)
+        || (callerDoc().orgType == 'vendor'
+            && (('ownerVendorId' in data && data.ownerVendorId == callerDoc().orgId)
+                || ('parentVendorId' in data && data.parentVendorId == callerDoc().orgId)))
+        || (callerDoc().orgType == 'subvendor'
+            && 'ownerVendorId' in data
+            && data.ownerVendorId == callerDoc().orgId);
+    }
+
+    function isValidTrackPointChunk(data, chunkId) {
+      return data.keys().hasAll([
+          'id',
+          'tripId',
+          'vehicleId',
+          'driverId',
+          'clientId',
+          'ownerVendorId',
+          'seq',
+          'startTime',
+          'endTime',
+          'pointCount',
+          'expiresAtMs',
+          'points',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'tripId',
+          'vehicleId',
+          'driverId',
+          'clientId',
+          'ownerVendorId',
+          'parentVendorId',
+          'seq',
+          'startTime',
+          'endTime',
+          'pointCount',
+          'expiresAtMs',
+          'points',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == chunkId
+        && isValidId(data.tripId)
+        && isValidId(data.vehicleId)
+        && isValidId(data.driverId)
+        && isValidId(data.clientId)
+        && isValidId(data.ownerVendorId)
+        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && data.seq is number && data.seq >= 0 && data.seq <= 10000
+        && data.pointCount is number && data.pointCount >= 1 && data.pointCount <= 25
+        && data.expiresAtMs is number
+        && data.points is list && data.points.size() >= 1 && data.points.size() <= 25
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /trackPoints/{chunkId} {
+      allow get, list: if isValidId(chunkId) && (
+        (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+        || (isCallerActive()
+            && hasModulePermission('trips', 'view')
+            && isTrackChunkInCallerScope(existing()))
+      );
+
+      allow create: if isValidId(chunkId)
+        && isValidTrackPointChunk(incoming(), chunkId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (isCompliantActiveDriver() && incoming().driverId == activeDriverId())
+          || (isCallerActive()
+              && (hasModulePermission('trips', 'edit') || hasModulePermission('trips', 'approve') || isPlatformAdmin()))
+        );
+
+      allow update: if isValidId(chunkId)
+        && isValidTrackPointChunk(incoming(), chunkId)
+        && incoming().id == existing().id
+        && incoming().tripId == existing().tripId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+          || (isCallerActive()
+              && (hasModulePermission('trips', 'edit') || hasModulePermission('trips', 'approve') || isPlatformAdmin()))
+        );
+
+      allow delete: if isCallerActive()
+        && (isPlatformAdmin() || hasModulePermission('settings', 'edit'));
+    }
+
+    // -------------------------------------------------------------------------
+    // /trackingLinks/{token}
+    // Zero PII: public get by unguessable token ONLY (allow list = false)
+    // -------------------------------------------------------------------------
+    function isValidTrackingLink(data, token) {
+      return data.keys().hasAll([
+          'id',
+          'token',
+          'tripId',
+          'clientId',
+          'siteName',
+          'direction',
+          'vehicleRegNo',
+          'driverFirstName',
+          'status',
+          'expiresAt',
+          'expiresAtMs',
+          'active',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'token',
+          'tripId',
+          'routeCode',
+          'clientId',
+          'siteName',
+          'direction',
+          'driverId',
+          'vehicleRegNo',
+          'driverFirstName',
+          'status',
+          'lat',
+          'lng',
+          'speedKmph',
+          'heading',
+          'nextStopArea',
+          'etaMin',
+          'expiresAt',
+          'expiresAtMs',
+          'active',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == token
+        && data.token == token
+        && isValidId(data.tripId)
+        && isValidId(data.clientId)
+        && data.direction in ['PICKUP', 'DROP']
+        && data.siteName is string && data.siteName.size() <= 160
+        && data.vehicleRegNo is string && data.vehicleRegNo.size() <= 32
+        && data.driverFirstName is string && data.driverFirstName.size() <= 60
+        && data.status is string && data.status.size() <= 40
+        && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && (!('nextStopArea' in data) || data.nextStopArea == null || (data.nextStopArea is string && data.nextStopArea.size() <= 120))
+        && data.expiresAtMs is number
+        && data.active is bool
+        && !('phone' in data)
+        && !('driverPhone' in data)
+        && !('passengerPhones' in data)
+        && !('employees' in data);
+    }
+
+    match /trackingLinks/{token} {
+      allow get: if isValidId(token) && existing().active == true;
+      allow list: if false;
+
+      allow create: if isCallerActive()
+        && isValidId(token)
+        && token.size() >= 16
+        && isValidTrackingLink(incoming(), token)
+        && hasModulePermission('trips', 'view')
+        && (callerDoc().orgType == 'platform'
+            || (callerDoc().orgType == 'client' && incoming().clientId == callerDoc().orgId)
+            || callerDoc().orgType in ['vendor', 'subvendor'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isValidId(token)
+        && isValidTrackingLink(incoming(), token)
+        && incoming().id == existing().id
+        && incoming().token == existing().token
+        && incoming().tripId == existing().tripId
+        && incoming().clientId == existing().clientId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (isCompliantActiveDriver()
+            && 'driverId' in existing()
+            && existing().driverId == activeDriverId()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lat', 'lng', 'speedKmph', 'heading', 'status', 'nextStopArea', 'etaMin', 'updatedAt', 'updatedBy'
+            ]))
+          || (isCallerActive() && hasModulePermission('trips', 'view'))
+        );
+
+      allow delete: if false;
     }
   }
 }

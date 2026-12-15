@@ -10,6 +10,7 @@ import { ToastProvider } from './context/ToastContext';
 import { LoginPage } from './pages/auth/LoginPage';
 import { CompliancePage } from './pages/compliance/CompliancePage';
 import { DashboardPage } from './pages/dashboard/DashboardPage';
+import { DriverAppPage } from './pages/driver/DriverAppPage';
 import { EmployeesPage } from './pages/employees/EmployeesPage';
 import { ForbiddenPage } from './pages/errors/ForbiddenPage';
 import { NotFoundPage } from './pages/errors/NotFoundPage';
@@ -23,6 +24,8 @@ import { RateCardsPage } from './pages/rateCards/RateCardsPage';
 import { ReportsPage } from './pages/reports/ReportsPage';
 import { RosterPage } from './pages/roster/RosterPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
+import { LiveTrackingPage } from './pages/tracking/LiveTrackingPage';
+import { PublicTrackCabPage } from './pages/tracking/PublicTrackCabPage';
 import { TripsPage } from './pages/trips/TripsPage';
 import { UsersPage } from './pages/users/UsersPage';
 import { VendorsPage } from './pages/vendors/VendorsPage';
@@ -78,6 +81,8 @@ export default function App() {
       )}
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/driver" element={<DriverAppPage />} />
+        <Route path="/track/:token" element={<PublicTrackCabPage />} />
         <Route path="/403" element={<ForbiddenPage />} />
 
         <Route
@@ -188,6 +193,14 @@ export default function App() {
             element={
               <ProtectedRoute module="trips" action="view">
                 <TripsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/tracking"
+            element={
+              <ProtectedRoute module="trips" action="view">
+                <LiveTrackingPage />
               </ProtectedRoute>
             }
           />
