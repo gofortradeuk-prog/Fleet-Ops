@@ -58,7 +58,7 @@ export const ComplianceReviewQueue: React.FC<ComplianceReviewQueueProps> = ({
 
   const [statusFilter, setStatusFilter] = useState<StatusQueueFilter>('QUEUE');
   const [entityTypeFilter, setEntityTypeFilter] = useState<
-    'ALL' | 'vehicle' | 'driver' | 'vendor' | 'subvendor'
+    'ALL' | 'vehicle' | 'driver' | 'guard' | 'vendor' | 'subvendor'
   >('ALL');
   const [search, setSearch] = useState('');
   const [selectedDocId, setSelectedDocId] = useState<string | null>(preselectedDocId ?? null);
@@ -84,6 +84,10 @@ export const ComplianceReviewQueue: React.FC<ComplianceReviewQueueProps> = ({
     () => new Map(data.drivers.map((d) => [d.id, d])),
     [data.drivers]
   );
+  const guardById = useMemo(
+    () => new Map((data.guards || []).map((g) => [g.id, g])),
+    [data.guards]
+  );
 
   // Latest version per entity + docType for the main review queue
   const latestDocs = useMemo(() => {
@@ -103,6 +107,7 @@ export const ComplianceReviewQueue: React.FC<ComplianceReviewQueueProps> = ({
     if (d.entityLabel) return d.entityLabel;
     if (d.entityType === 'vehicle') return vehicleById.get(d.entityId)?.regNo || d.entityId;
     if (d.entityType === 'driver') return driverById.get(d.entityId)?.name || d.entityId;
+    if (d.entityType === 'guard') return guardById.get(d.entityId)?.name || d.entityId;
     return vendorById.get(d.entityId)?.legalName || d.entityId;
   };
 
@@ -181,6 +186,10 @@ export const ComplianceReviewQueue: React.FC<ComplianceReviewQueueProps> = ({
           driver:
             selectedDoc.entityType === 'driver'
               ? driverById.get(selectedDoc.entityId)
+              : undefined,
+          guard:
+            selectedDoc.entityType === 'guard'
+              ? guardById.get(selectedDoc.entityId)
               : undefined,
           vendor: vendorById.get(selectedDoc.ownerVendorId),
         }
@@ -294,7 +303,7 @@ export const ComplianceReviewQueue: React.FC<ComplianceReviewQueueProps> = ({
               value={entityTypeFilter}
               onChange={(e) =>
                 setEntityTypeFilter(
-                  e.target.value as 'ALL' | 'vehicle' | 'driver' | 'vendor' | 'subvendor'
+                  e.target.value as 'ALL' | 'vehicle' | 'driver' | 'guard' | 'vendor' | 'subvendor'
                 )
               }
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
@@ -302,6 +311,7 @@ export const ComplianceReviewQueue: React.FC<ComplianceReviewQueueProps> = ({
               <option value="ALL">All Entities</option>
               <option value="vehicle">Vehicles</option>
               <option value="driver">Drivers</option>
+              <option value="guard">Guards</option>
               <option value="vendor">Vendors</option>
               <option value="subvendor">Sub-vendors</option>
             </select>

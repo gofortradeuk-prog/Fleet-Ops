@@ -542,6 +542,20 @@ export async function listScopedAvailability(
         .filter((item) => !item.isDeleted);
     }
 
+    if (currentUser.orgType === 'client') {
+      const snap = await getDocs(
+        query(
+          collection(db, 'fleetAvailability'),
+          where('assetType', '==', 'guard'),
+          where('ownerVendorId', '==', currentUser.orgId),
+          limit(200)
+        )
+      );
+      return snap.docs
+        .map((d) => d.data() as FleetAvailabilityRecord)
+        .filter((item) => !item.isDeleted);
+    }
+
     return [];
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'fleetAvailability');
@@ -1397,7 +1411,7 @@ export async function saveDriver(
 export async function createAvailabilityBlock(
   actorUid: string,
   input: {
-    assetType: 'vehicle' | 'driver';
+    assetType: 'vehicle' | 'driver' | 'guard';
     assetId: string;
     assetLabel: string;
     ownerVendorId: string;

@@ -205,7 +205,7 @@ export const MarginPreviewPanel: React.FC<MarginPreviewPanelProps> = ({
               onChange={(e) => setEscortRequired(e.target.checked)}
               className="h-4 w-4 rounded border-slate-300 text-blue-600"
             />
-            Include Escort Charge
+            Include Guard Route Charge
           </label>
         </div>
 

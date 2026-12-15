@@ -31,7 +31,7 @@ export type ComplianceDocWorkflowStatus =
 
 export interface VendorDocumentRecord extends AuditFields {
   id: string;
-  entityType: 'vendor' | 'subvendor' | 'vehicle' | 'driver';
+  entityType: 'vendor' | 'subvendor' | 'vehicle' | 'driver' | 'guard';
   entityId: string;
   entityLabel?: string;
   ownerVendorId: string;

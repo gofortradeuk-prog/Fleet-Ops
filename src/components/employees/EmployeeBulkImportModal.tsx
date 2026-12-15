@@ -89,7 +89,7 @@ const TEMPLATE_FIELDS: FieldDef[] = [
   { key: 'pickupPoint', label: 'Pickup Point', aliases: ['pickup point', 'landmark', 'pickup landmark'] },
   { key: 'preferredDropPoint', label: 'Preferred Drop Point', aliases: ['preferred drop point', 'drop point'] },
   { key: 'specialNeeds', label: 'Special Needs', aliases: ['special needs', 'special need'] },
-  { key: 'escortRequired', label: 'Escort Required', aliases: ['escort required', 'escort'] },
+  { key: 'escortRequired', label: 'Guard Required', aliases: ['guard required', 'guard', 'escort required', 'escort'] },
   { key: 'status', label: 'Status', aliases: ['status', 'active'] },
 ];
 
@@ -192,7 +192,7 @@ export const EmployeeBulkImportModal: React.FC<EmployeeBulkImportModalProps> = (
           'Pickup Point': 'HSR BDA Complex Gate',
           'Preferred Drop Point': 'HSR BDA Complex Gate',
           'Special Needs': 'No',
-          'Escort Required': 'No',
+          'Guard Required': 'No',
           Status: 'Active',
         },
       ],
@@ -616,7 +616,7 @@ export const EmployeeBulkImportModal: React.FC<EmployeeBulkImportModalProps> = (
                     </p>
                     <p className="mt-0.5 text-xs text-slate-500">
                       Includes all 19 columns (Employee ID, Gender, Site, Default Shift, Address,
-                      Pincode, Coordinates, Escort & Status). Existing Employee IDs update automatically.
+                      Pincode, Coordinates, Guard Required &amp; Status). Existing Employee IDs update automatically.
                     </p>
                   </div>
                 </div>
@@ -831,7 +831,7 @@ export const EmployeeBulkImportModal: React.FC<EmployeeBulkImportModalProps> = (
                             <p>{r.siteName || '—'}</p>
                             <p className="text-[11px] text-slate-500">
                               {r.shiftName || '—'}
-                              {r.escortRequired ? ' · Escort' : ''}
+                              {r.escortRequired ? ' · Guard' : ''}
                             </p>
                           </td>
                           <td className="px-3 py-2">

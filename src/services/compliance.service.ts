@@ -24,8 +24,10 @@ import {
   listScopedDrivers,
   listScopedVehicles,
 } from './fleet.service';
+import { listScopedGuards } from './guards.service';
 import type { ClientRecord, UserRecord, VendorRecord } from '../types/auth';
 import type { DriverRecord, FleetComplianceStatus, VehicleRecord } from '../types/fleet';
+import type { GuardRecord } from '../types/guard';
 import type { ComplianceDocWorkflowStatus, VendorDocumentRecord } from '../types/vendor';
 import {
   STANDARD_COMPLIANCE_DOC_TYPES,
@@ -88,6 +90,11 @@ const DOC_ALIAS_MAP: Record<string, string> = {
   pan: 'pan',
   pan_card: 'pan',
   cancelled_cheque: 'cancelled_cheque',
+  id_proof: 'id_proof',
+  security_licence: 'security_licence',
+  security_license: 'security_licence',
+  photo: 'photo',
+  training_certificate: 'training_certificate',
 };
 
 export function normalizeDocTypeKey(name: string): string {
@@ -333,6 +340,7 @@ export interface ComplianceWorkspaceData {
   documents: VendorDocumentRecord[];
   vehicles: VehicleRecord[];
   drivers: DriverRecord[];
+  guards: GuardRecord[];
   vendors: VendorRecord[];
   clients: ClientRecord[];
 }
@@ -340,11 +348,12 @@ export interface ComplianceWorkspaceData {
 export async function loadComplianceWorkspace(
   currentUser: UserRecord
 ): Promise<ComplianceWorkspaceData> {
-  const [docTypes, documents, vehicles, drivers, vendors] = await Promise.all([
+  const [docTypes, documents, vehicles, drivers, guards, vendors] = await Promise.all([
     listComplianceDocTypes(),
     listScopedDocuments(currentUser),
     listScopedVehicles(currentUser),
     listScopedDrivers(currentUser),
+    listScopedGuards(currentUser),
     listScopedVendors(currentUser),
   ]);
   const { clients } = await listScopedClientsSitesZones(currentUser, vendors);
@@ -354,6 +363,7 @@ export async function loadComplianceWorkspace(
     documents,
     vehicles,
     drivers,
+    guards,
     vendors,
     clients,
   };
@@ -424,6 +434,7 @@ export interface CreateComplianceDocumentInput {
   docTypes: ComplianceDocTypeRecord[];
   vehicle?: VehicleRecord;
   driver?: DriverRecord;
+  guard?: GuardRecord;
   vendor?: VendorRecord;
 }
 
@@ -484,7 +495,7 @@ export async function createComplianceDocumentRecord(
       input.entityId,
       nextDocs,
       input.docTypes,
-      { vehicle: input.vehicle, driver: input.driver, vendor: input.vendor }
+      { vehicle: input.vehicle, driver: input.driver, guard: input.guard, vendor: input.vendor }
     );
 
     await writeAuditLog({
@@ -752,6 +763,25 @@ export function buildAllEntityComplianceReports(
     );
   }
 
+  for (const grd of data.guards || []) {
+    reports.push(
+      evaluateEntityComplianceReport({
+        entityType: 'guard',
+        entityId: grd.id,
+        entityLabel: grd.name,
+        subLabel: `${grd.suppliedBy} • ${grd.phone}`,
+        ownerVendorId: grd.supplierId,
+        ownerVendorName: grd.supplierName || vendorById.get(grd.supplierId)?.legalName || grd.supplierId,
+        parentVendorId: grd.parentVendorId,
+        applicableClientIds: grd.assignedClientIds || [],
+        assetActiveStatus: grd.status === 'Active',
+        documents: data.documents,
+        effectiveDocTypes,
+        todayIso,
+      })
+    );
+  }
+
   // Build vendor breakdown rows
   const vendorBreakdowns: VendorComplianceBreakdown[] = data.vendors.map((v) => {
     const scopedReports = reports.filter((r) => r.ownerVendorId === v.id);
@@ -821,6 +851,7 @@ export async function syncAssetComplianceAfterDocChange(
   assets?: {
     vehicle?: VehicleRecord;
     driver?: DriverRecord;
+    guard?: GuardRecord;
     vendor?: VendorRecord;
   }
 ): Promise<void> {
@@ -878,6 +909,30 @@ export async function syncAssetComplianceAfterDocChange(
       drv.backgroundCheckStatus !== 'Failed';
     if (drv.complianceStatus !== nextStatus || drv.allocatable !== nextAllocatable) {
       await updateDoc(doc(db, 'drivers', drv.id), {
+        complianceStatus: nextStatus,
+        allocatable: nextAllocatable,
+        ...buildUpdateAuditFields(actorUid),
+      });
+    }
+  } else if (entityType === 'guard' && assets?.guard) {
+    const grd = assets.guard;
+    const report = evaluateEntityComplianceReport({
+      entityType: 'guard',
+      entityId: grd.id,
+      entityLabel: grd.name,
+      ownerVendorId: grd.supplierId,
+      ownerVendorName: grd.supplierName || assets.vendor?.legalName || grd.supplierId,
+      parentVendorId: grd.parentVendorId,
+      applicableClientIds: grd.assignedClientIds || [],
+      assetActiveStatus: grd.status === 'Active',
+      documents: allDocuments,
+      effectiveDocTypes,
+      todayIso,
+    });
+    const nextStatus = mapReportToFleetComplianceStatus(report);
+    const nextAllocatable = grd.status === 'Active' && nextStatus === 'Compliant';
+    if (grd.complianceStatus !== nextStatus || grd.allocatable !== nextAllocatable) {
+      await updateDoc(doc(db, 'guards', grd.id), {
         complianceStatus: nextStatus,
         allocatable: nextAllocatable,
         ...buildUpdateAuditFields(actorUid),
@@ -960,6 +1015,7 @@ export async function transitionComplianceDocumentStatus(
     docTypes?: ComplianceDocTypeRecord[];
     vehicle?: VehicleRecord;
     driver?: DriverRecord;
+    guard?: GuardRecord;
     vendor?: VendorRecord;
   }
 ): Promise<{ notifiedUsersCount: number }> {
@@ -999,6 +1055,7 @@ export async function transitionComplianceDocumentStatus(
       {
         vehicle: options?.vehicle,
         driver: options?.driver,
+        guard: options?.guard,
         vendor: options?.vendor,
       }
     );
@@ -1168,6 +1225,33 @@ export async function runDailyComplianceCheck(
           drv.backgroundCheckStatus !== 'Failed';
         if (drv.complianceStatus !== nextStatus || drv.allocatable !== nextAllocatable) {
           syncBatch.update(doc(db, 'drivers', drv.id), {
+            complianceStatus: nextStatus,
+            allocatable: nextAllocatable,
+            ...buildUpdateAuditFields(actorUid),
+          });
+          syncOps++;
+          entitiesUpdatedCount++;
+        }
+      }
+
+      for (const grd of data.guards || []) {
+        const report = evaluateEntityComplianceReport({
+          entityType: 'guard',
+          entityId: grd.id,
+          entityLabel: grd.name,
+          ownerVendorId: grd.supplierId,
+          ownerVendorName: grd.supplierName || vendorById.get(grd.supplierId)?.legalName || grd.supplierId,
+          parentVendorId: grd.parentVendorId,
+          applicableClientIds: grd.assignedClientIds || [],
+          assetActiveStatus: grd.status === 'Active',
+          documents: data.documents,
+          effectiveDocTypes,
+          todayIso,
+        });
+        const nextStatus = mapReportToFleetComplianceStatus(report);
+        const nextAllocatable = grd.status === 'Active' && nextStatus === 'Compliant';
+        if (grd.complianceStatus !== nextStatus || grd.allocatable !== nextAllocatable) {
+          syncBatch.update(doc(db, 'guards', grd.id), {
             complianceStatus: nextStatus,
             allocatable: nextAllocatable,
             ...buildUpdateAuditFields(actorUid),

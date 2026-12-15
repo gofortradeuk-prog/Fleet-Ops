@@ -25,6 +25,7 @@ const zoneSchema = z.object({
   minKm: z.coerce.number().min(0).max(500).default(0),
   maxKm: z.coerce.number().min(0).max(500).default(15),
   pricingModel: z.enum(['SITE_TO_ZONE', 'ZONE_TO_ZONE']).default('SITE_TO_ZONE'),
+  guardMandatory: z.boolean().default(false),
   status: z.enum(['active', 'inactive']),
 });
 
@@ -70,6 +71,7 @@ export const ZoneFormModal: React.FC<ZoneFormModalProps> = ({
       minKm: 0,
       maxKm: 12,
       pricingModel: 'SITE_TO_ZONE',
+      guardMandatory: false,
       status: 'active',
     },
   });
@@ -88,6 +90,7 @@ export const ZoneFormModal: React.FC<ZoneFormModalProps> = ({
         minKm: editingZone.distanceBand?.minKm ?? 0,
         maxKm: editingZone.distanceBand?.maxKm ?? 15,
         pricingModel: editingZone.pricingModel || 'SITE_TO_ZONE',
+        guardMandatory: Boolean(editingZone.guardMandatory),
         status: editingZone.status,
       });
     } else {
@@ -102,6 +105,7 @@ export const ZoneFormModal: React.FC<ZoneFormModalProps> = ({
         minKm: 0,
         maxKm: 12,
         pricingModel: 'SITE_TO_ZONE',
+        guardMandatory: false,
         status: 'active',
       });
     }
@@ -129,6 +133,7 @@ export const ZoneFormModal: React.FC<ZoneFormModalProps> = ({
         areas,
         distanceBand: { minKm: values.minKm, maxKm: values.maxKm },
         pricingModel: values.pricingModel,
+        guardMandatory: Boolean(values.guardMandatory),
         status: values.status,
       };
       if (mode === 'create') {
@@ -300,6 +305,24 @@ export const ZoneFormModal: React.FC<ZoneFormModalProps> = ({
                 placeholder="Optional zone coverage notes…"
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  {...register('guardMandatory')}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span>
+                  <strong className="block text-xs font-semibold text-slate-900">
+                    Mandatory Guard Zone
+                  </strong>
+                  <span className="text-[11px] text-slate-500">
+                    Automatically marks all routes serving this zone as Guard Required.
+                  </span>
+                </span>
+              </label>
             </div>
           </div>
 

@@ -312,13 +312,13 @@ export const SiteFormModal: React.FC<SiteFormModalProps> = ({
             )}
           </div>
 
-          {/* Security & Escort Rules */}
+          {/* Security & Guard Rules */}
           <div className="rounded-lg border border-slate-200 p-3.5 space-y-3">
-            <p className="text-xs font-semibold text-slate-800">Security & Escort Rules</p>
+            <p className="text-xs font-semibold text-slate-800">Security &amp; Guard Rules</p>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs text-slate-700">
               <label className="inline-flex items-center gap-2">
                 <input type="checkbox" {...register('escortMandatoryNight')} />
-                Mandatory security escort on night trips
+                Mandatory security guard on night trips
               </label>
               <label className="inline-flex items-center gap-2">
                 <input type="checkbox" {...register('femaleLastDropGuard')} />

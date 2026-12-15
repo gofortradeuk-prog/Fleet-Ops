@@ -89,6 +89,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
   const [extraPerKm, setExtraPerKm] = useState(18);
   const [clubbingMode, setClubbingMode] = useState<ClubbingRuleMode>('HIGHEST_ZONE_ONCE');
   const [flatClubbedRate, setFlatClubbedRate] = useState(0);
+  const [guardBillingBasis, setGuardBillingBasis] = useState<'PER_ROUTE' | 'PER_GUARD'>('PER_ROUTE');
   const [slabs, setSlabs] = useState<RateSlabLine[]>([]);
   const [penalties, setPenalties] = useState<RatePenaltyRule[]>([]);
 
@@ -138,6 +139,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
       setExtraPerKm(editingCard.extraPerKm ?? 18);
       setClubbingMode(editingCard.clubbingRule?.mode || 'HIGHEST_ZONE_ONCE');
       setFlatClubbedRate(editingCard.clubbingRule?.flatClubbedRate ?? 0);
+      setGuardBillingBasis(editingCard.guardBillingBasis || 'PER_ROUTE');
       setSlabs(editingCard.slabs || []);
       setPenalties(editingCard.penalties || []);
     } else {
@@ -172,6 +174,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
       setExtraPerKm(18);
       setClubbingMode('HIGHEST_ZONE_ONCE');
       setFlatClubbedRate(0);
+      setGuardBillingBasis('PER_ROUTE');
       setSlabs(
         zones[0] && vehicleTypes[0]
           ? [
@@ -347,7 +350,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
         'Trip Type',
         'Shift Type',
         'Fixed Rate',
-        'Escort Charge',
+        'Guard Route Charge',
         'Night Charge',
         'Free Waiting Min',
         'Waiting / 15m',
@@ -363,7 +366,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
           'Trip Type': 'BOTH',
           'Shift Type': 'ALL',
           'Fixed Rate': 950,
-          'Escort Charge': 250,
+          'Guard Route Charge': 250,
           'Night Charge': 150,
           'Free Waiting Min': 15,
           'Waiting / 15m': 50,
@@ -387,7 +390,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
         'Trip Type': s.tripType,
         'Shift Type': s.shiftType,
         'Fixed Rate': s.rate,
-        'Escort Charge': s.escort,
+        'Guard Route Charge': s.escort,
         'Night Charge': s.night,
         'Free Waiting Min': s.waitingFreeMin,
         'Waiting / 15m': s.waiting,
@@ -513,6 +516,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
             mode: clubbingMode,
             flatClubbedRate,
           },
+          guardBillingBasis,
           slabs,
           penalties,
         },
@@ -822,13 +826,13 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
               <p className="text-[11px] text-slate-500">
                 {pricingMode === 'ZONE_FIXED'
                   ? 'Trips are priced directly from Zone / Site-Zone + Vehicle Type + Trip Type.'
-                  : 'Base trip rate is resolved from distance brackets below (+ extra/km), while Zone slabs supply escort/night/waiting surcharges.'}
+                  : 'Base trip rate is resolved from distance brackets below (+ extra/km), while Zone slabs supply guard/night/waiting surcharges.'}
               </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 p-4 space-y-2.5">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-                Clubbed-Trip Pricing Rule
+                Clubbed-Trip &amp; Guard Billing Rule
               </h3>
               <select
                 disabled={isReadOnly}
@@ -862,6 +866,23 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                   />
                 </div>
               )}
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <label className="text-xs text-slate-600 whitespace-nowrap">
+                  Guard Charge Basis:
+                </label>
+                <select
+                  disabled={isReadOnly}
+                  value={guardBillingBasis}
+                  onChange={(e) =>
+                    setGuardBillingBasis(e.target.value as 'PER_ROUTE' | 'PER_GUARD')
+                  }
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium disabled:bg-slate-100"
+                >
+                  <option value="PER_ROUTE">Per Guard Route (once per route)</option>
+                  <option value="PER_GUARD">Per Guard Assigned (max 1 per clubbed route)</option>
+                </select>
+              </div>
             </div>
           </div>
 
@@ -1019,7 +1040,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                   Zone-Wise Rate Slabs ({slabs.length})
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Fixed per-trip rates, escort, night surcharge, waiting after free minutes, toll,
+                  Fixed per-trip rates, guard route charge, night surcharge, waiting after free minutes, toll,
                   and minimum trips guarantee.
                 </p>
               </div>
@@ -1105,7 +1126,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                     <th className="px-2 py-2.5 min-w-[92px]">Trip</th>
                     <th className="px-2 py-2.5 min-w-[84px]">Shift</th>
                     <th className="px-2 py-2.5 min-w-[84px]">Rate (₹)</th>
-                    <th className="px-2 py-2.5 min-w-[74px]">Escort</th>
+                    <th className="px-2 py-2.5 min-w-[82px]">Guard (₹/rte)</th>
                     <th className="px-2 py-2.5 min-w-[74px]">Night</th>
                     <th className="px-2 py-2.5 min-w-[70px]">Free Min</th>
                     <th className="px-2 py-2.5 min-w-[78px]">Wait/15m</th>

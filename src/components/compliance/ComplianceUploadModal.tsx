@@ -99,6 +99,16 @@ export const ComplianceUploadModal: React.FC<ComplianceUploadModalProps> = ({
         clientIds: vendorById.get(d.ownerVendorId)?.clientIds || [],
       }));
     }
+    if (entityType === 'guard') {
+      return (data.guards || []).map((g) => ({
+        id: g.id,
+        label: g.name,
+        subLabel: `${g.suppliedBy} • ${g.phone}`,
+        ownerVendorId: g.supplierId,
+        parentVendorId: g.parentVendorId,
+        clientIds: g.assignedClientIds || [],
+      }));
+    }
     return data.vendors
       .filter((v) => v.level === entityType)
       .map((v) => ({
@@ -109,7 +119,7 @@ export const ComplianceUploadModal: React.FC<ComplianceUploadModalProps> = ({
         parentVendorId: v.parentVendorId,
         clientIds: v.clientIds || [],
       }));
-  }, [data.drivers, data.vehicles, data.vendors, entityType, vendorById]);
+  }, [data.drivers, data.guards, data.vehicles, data.vendors, entityType, vendorById]);
 
   useEffect(() => {
     if (!open) return;
@@ -214,6 +224,10 @@ export const ComplianceUploadModal: React.FC<ComplianceUploadModalProps> = ({
           entityType === 'driver'
             ? data.drivers.find((d) => d.id === selectedEntity.id)
             : undefined,
+        guard:
+          entityType === 'guard'
+            ? (data.guards || []).find((g) => g.id === selectedEntity.id)
+            : undefined,
         vendor: vendorById.get(selectedEntity.ownerVendorId),
       });
 
@@ -265,6 +279,7 @@ export const ComplianceUploadModal: React.FC<ComplianceUploadModalProps> = ({
               >
                 <option value="vehicle">Vehicle</option>
                 <option value="driver">Driver</option>
+                <option value="guard">Guard</option>
                 <option value="vendor">Vendor</option>
                 <option value="subvendor">Sub-vendor</option>
               </select>

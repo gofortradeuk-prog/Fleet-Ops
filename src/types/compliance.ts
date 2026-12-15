@@ -1,8 +1,8 @@
 import type { AuditFields } from './auth';
 import type { VendorDocumentRecord } from './vendor';
 
-export type ComplianceDocEntityCategory = 'vehicle' | 'driver' | 'vendor';
-export type ComplianceAssetEntityType = 'vehicle' | 'driver' | 'vendor' | 'subvendor';
+export type ComplianceDocEntityCategory = 'vehicle' | 'driver' | 'vendor' | 'guard';
+export type ComplianceAssetEntityType = 'vehicle' | 'driver' | 'vendor' | 'subvendor' | 'guard';
 
 export type ComplianceStatusLabel = 'Compliant' | 'Expiring Soon' | 'Non-Compliant';
 
@@ -265,6 +265,62 @@ export const STANDARD_COMPLIANCE_DOC_TYPES: ComplianceDocTypeSeed[] = [
     code: 'VND_INSURANCE',
     name: 'Insurance',
     mandatory: true,
+    hasExpiry: true,
+    reminderDays: [30, 15, 7],
+  },
+
+  // Guard Documents
+  {
+    id: 'cdt_grd_id_proof',
+    entityType: 'guard',
+    code: 'GRD_ID_PROOF',
+    name: 'ID Proof',
+    mandatory: true,
+    hasExpiry: true,
+    reminderDays: [30, 15, 7],
+  },
+  {
+    id: 'cdt_grd_police',
+    entityType: 'guard',
+    code: 'GRD_POLICE',
+    name: 'Police Verification',
+    mandatory: true,
+    hasExpiry: true,
+    reminderDays: [30, 15, 7],
+  },
+  {
+    id: 'cdt_grd_sec_licence',
+    entityType: 'guard',
+    code: 'GRD_SECURITY_LICENCE',
+    name: 'Security Licence',
+    mandatory: true,
+    hasExpiry: true,
+    reminderDays: [30, 15, 7],
+  },
+  {
+    id: 'cdt_grd_photo',
+    entityType: 'guard',
+    code: 'GRD_PHOTO',
+    name: 'Photo',
+    mandatory: false,
+    hasExpiry: false,
+    reminderDays: [30, 15, 7],
+  },
+  {
+    id: 'cdt_grd_medical',
+    entityType: 'guard',
+    code: 'GRD_MEDICAL',
+    name: 'Medical Fitness',
+    mandatory: false,
+    hasExpiry: true,
+    reminderDays: [30, 15, 7],
+  },
+  {
+    id: 'cdt_grd_training',
+    entityType: 'guard',
+    code: 'GRD_TRAINING',
+    name: 'Training Certificate',
+    mandatory: false,
     hasExpiry: true,
     reminderDays: [30, 15, 7],
   },

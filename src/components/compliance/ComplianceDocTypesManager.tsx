@@ -238,7 +238,7 @@ export const ComplianceDocTypesManager: React.FC<ComplianceDocTypesManagerProps>
 
       {/* Category Switcher */}
       <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
-        {(['vehicle', 'driver', 'vendor'] as ComplianceDocEntityCategory[]).map((cat) => (
+        {(['vehicle', 'driver', 'guard', 'vendor'] as ComplianceDocEntityCategory[]).map((cat) => (
           <button
             key={cat}
             type="button"
@@ -372,6 +372,7 @@ export const ComplianceDocTypesManager: React.FC<ComplianceDocTypesManagerProps>
                   >
                     <option value="vehicle">Vehicle</option>
                     <option value="driver">Driver</option>
+                    <option value="guard">Guard</option>
                     <option value="vendor">Vendor / Sub-vendor</option>
                   </select>
                 </div>

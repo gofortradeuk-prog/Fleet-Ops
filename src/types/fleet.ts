@@ -151,7 +151,7 @@ export interface DriverVehicleMappingRecord extends AuditFields {
 
 export interface FleetAvailabilityRecord extends AuditFields {
   id: string;
-  assetType: 'vehicle' | 'driver';
+  assetType: 'vehicle' | 'driver' | 'guard';
   assetId: string;
   assetLabel: string;
   ownerVendorId: string;

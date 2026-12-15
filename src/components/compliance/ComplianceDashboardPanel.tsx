@@ -42,7 +42,7 @@ interface ComplianceDashboardPanelProps {
   onRunDailyCheck: () => Promise<void>;
   onJumpToReviewQueue: () => void;
   onQuickUploadForEntity: (
-    entityType: 'vehicle' | 'driver' | 'vendor' | 'subvendor',
+    entityType: 'vehicle' | 'driver' | 'guard' | 'vendor' | 'subvendor',
     entityId: string,
     docType?: string
   ) => void;
@@ -69,7 +69,7 @@ export const ComplianceDashboardPanel: React.FC<ComplianceDashboardPanelProps> =
   const [bucketFilter, setBucketFilter] = useState<BucketFilter>('ALL_ALERTS');
   const [vendorSearch, setVendorSearch] = useState('');
   const [entityTypeFilter, setEntityTypeFilter] = useState<
-    'ALL' | 'vehicle' | 'driver' | 'vendor' | 'subvendor'
+    'ALL' | 'vehicle' | 'driver' | 'guard' | 'vendor' | 'subvendor'
   >('ALL');
   const [digestOpen, setDigestOpen] = useState(false);
 
@@ -411,7 +411,7 @@ export const ComplianceDashboardPanel: React.FC<ComplianceDashboardPanelProps> =
               value={entityTypeFilter}
               onChange={(e) =>
                 setEntityTypeFilter(
-                  e.target.value as 'ALL' | 'vehicle' | 'driver' | 'vendor' | 'subvendor'
+                  e.target.value as 'ALL' | 'vehicle' | 'driver' | 'guard' | 'vendor' | 'subvendor'
                 )
               }
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
@@ -419,6 +419,7 @@ export const ComplianceDashboardPanel: React.FC<ComplianceDashboardPanelProps> =
               <option value="ALL">All Entity Types</option>
               <option value="vehicle">Vehicles</option>
               <option value="driver">Drivers</option>
+              <option value="guard">Guards</option>
               <option value="vendor">Vendors</option>
               <option value="subvendor">Sub-vendors</option>
             </select>

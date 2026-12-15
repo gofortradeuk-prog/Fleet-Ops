@@ -39,6 +39,7 @@ export interface ZoneRecord extends AuditFields {
   areas: string[];
   distanceBand: DistanceBand;
   pricingModel: ZonePricingModel;
+  guardMandatory?: boolean;
   status: 'active' | 'inactive';
 }
 

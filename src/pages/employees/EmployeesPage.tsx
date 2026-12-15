@@ -379,7 +379,7 @@ export const EmployeesPage: React.FC = () => {
           'Pickup Point': emp.pickupPoint ?? '',
           'Preferred Drop Point': emp.preferredDropPoint ?? '',
           'Special Needs': emp.specialNeeds ? 'Yes' : 'No',
-          'Escort Required': emp.escortRequired ? 'Yes' : 'No',
+          'Guard Required': emp.escortRequired ? 'Yes' : 'No',
           Status: emp.status,
         };
       }),
@@ -397,7 +397,7 @@ export const EmployeesPage: React.FC = () => {
             Employees Master
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Manage employee shifts, home zones, geocoded pickup pins, and night-shift escort rules.
+            Manage employee shifts, home zones, geocoded pickup pins, and night-shift guard rules.
           </p>
         </div>
 
@@ -460,7 +460,7 @@ export const EmployeesPage: React.FC = () => {
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Escort Guard Needed</span>
+            <span>Guard Needed</span>
             <ShieldCheck className="h-4 w-4 text-amber-600" />
           </div>
           <p className="mt-2 text-2xl font-bold text-slate-900">{kpis.escort}</p>
@@ -789,7 +789,7 @@ export const EmployeesPage: React.FC = () => {
                           )}
                           {emp.escortRequired && (
                             <span className="rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                              Escort Req
+                              Guard Req
                             </span>
                           )}
                           {emp.specialNeeds && (
@@ -949,7 +949,7 @@ export const EmployeesPage: React.FC = () => {
                   ))}
                 </select>
                 <p className="mt-2 text-xs text-slate-500">
-                  Female employees moved to a night shift will automatically have Escort Guard
+                  Female employees moved to a night shift will automatically have Guard Required
                   enabled per site security rules.
                 </p>
               </div>

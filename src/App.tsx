@@ -15,10 +15,15 @@ import { ForbiddenPage } from './pages/errors/ForbiddenPage';
 import { NotFoundPage } from './pages/errors/NotFoundPage';
 import { DriversPage } from './pages/fleet/DriversPage';
 import { VehiclesPage } from './pages/fleet/VehiclesPage';
+import { GuardsPage } from './pages/guards/GuardsPage';
 import { ClientsPage } from './pages/masters/ClientsPage';
 import { SitesZonesPage } from './pages/masters/SitesZonesPage';
 import { PlaceholderModulePage } from './pages/PlaceholderModulePage';
 import { RateCardsPage } from './pages/rateCards/RateCardsPage';
+import { ReportsPage } from './pages/reports/ReportsPage';
+import { RosterPage } from './pages/roster/RosterPage';
+import { SettingsPage } from './pages/settings/SettingsPage';
+import { TripsPage } from './pages/trips/TripsPage';
 import { UsersPage } from './pages/users/UsersPage';
 import { VendorsPage } from './pages/vendors/VendorsPage';
 
@@ -44,8 +49,13 @@ export default function App() {
       item.module !== 'rateCards' &&
       item.module !== 'vehicles' &&
       item.module !== 'drivers' &&
+      item.module !== 'guards' &&
       item.module !== 'compliance' &&
-      item.module !== 'employees'
+      item.module !== 'employees' &&
+      item.module !== 'roster' &&
+      item.module !== 'trips' &&
+      item.module !== 'reports' &&
+      item.module !== 'settings'
   );
 
   const routerContent = (
@@ -142,6 +152,14 @@ export default function App() {
             }
           />
           <Route
+            path="/guards"
+            element={
+              <ProtectedRoute module="guards" action="view">
+                <GuardsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/compliance"
             element={
               <ProtectedRoute module="compliance" action="view">
@@ -154,6 +172,38 @@ export default function App() {
             element={
               <ProtectedRoute module="rateCards" action="view">
                 <RateCardsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/roster"
+            element={
+              <ProtectedRoute module="roster" action="view">
+                <RosterPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/trips"
+            element={
+              <ProtectedRoute module="trips" action="view">
+                <TripsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/reports"
+            element={
+              <ProtectedRoute module="reports" action="view">
+                <ReportsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <ProtectedRoute module="settings" action="view">
+                <SettingsPage />
               </ProtectedRoute>
             }
           />
@@ -192,7 +242,7 @@ export default function App() {
           {MAPS_API_KEY ? (
             <APIProvider
               apiKey={MAPS_API_KEY}
-              libraries={['marker', 'places']}
+              libraries={['marker', 'places', 'routes', 'maps']}
               language="en"
               region="IN"
             >

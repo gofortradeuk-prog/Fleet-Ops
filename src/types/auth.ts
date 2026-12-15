@@ -23,6 +23,7 @@ export type AppModule =
   | 'rateCards'
   | 'vehicles'
   | 'drivers'
+  | 'guards'
   | 'compliance'
   | 'employees'
   | 'roster'

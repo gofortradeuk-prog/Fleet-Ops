@@ -1,3 +1,4 @@
+import type { GuardRulesConfig, RouteGuardInfo } from '../types/guard';
 import type { ShiftRecord, ShiftTripType } from '../types/masters';
 import type {
   ClubbingRuleMode,
@@ -36,6 +37,7 @@ export interface ResolvedRateResult {
     flatClubbedRate: number;
   };
   baseRate: number;
+  guardCharge: number;
   escortCharge: number;
   nightCharge: number;
   waitingCharge: number;
@@ -43,6 +45,7 @@ export interface ResolvedRateResult {
   totalTripRate: number;
   minTripsGuarantee?: number;
   matchedSlab?: RateSlabLine;
+  guardBillingBasis?: 'PER_ROUTE' | 'PER_GUARD';
   penalties: RatePenaltyRule[];
 }
 
@@ -151,6 +154,7 @@ export function getRate(
       pricingMode: 'ZONE_FIXED',
       clubbingRule: { mode: 'HIGHEST_ZONE_ONCE', flatClubbedRate: 0 },
       baseRate: 0,
+      guardCharge: 0,
       escortCharge: 0,
       nightCharge: 0,
       waitingCharge: 0,
@@ -207,6 +211,7 @@ export function getRate(
         pricingMode,
         clubbingRule,
         baseRate: 0,
+        guardCharge: 0,
         escortCharge: 0,
         nightCharge: 0,
         waitingCharge: 0,
@@ -225,6 +230,7 @@ export function getRate(
       pricingMode,
       clubbingRule,
       baseRate: 0,
+      guardCharge: 0,
       escortCharge: 0,
       nightCharge: 0,
       waitingCharge: 0,
@@ -261,6 +267,7 @@ export function getRate(
     pricingMode,
     clubbingRule,
     baseRate,
+    guardCharge: escortCharge,
     escortCharge,
     nightCharge,
     waitingCharge,
@@ -268,7 +275,122 @@ export function getRate(
     totalTripRate,
     minTripsGuarantee: bestSlab?.minTripsGuarantee,
     matchedSlab: bestSlab,
+    guardBillingBasis: activeCard.guardBillingBasis ?? 'PER_ROUTE',
     penalties: activeCard.penalties ?? [],
+  };
+}
+
+export interface ComputeTripGuardAmountsParams {
+  tripDate: string;
+  clientId: string;
+  siteId?: string;
+  zoneId: string;
+  vehicleTypeId: string;
+  tripType: RateTripType | ShiftTripType;
+  shift?: ShiftRecord | RateShiftType | 'day' | 'night' | null;
+  nightShift?: boolean;
+  vendorId?: string | null;
+  subVendorId?: string | null;
+  guard?: RouteGuardInfo | null;
+  escortNeeded?: boolean;
+  escortVerified?: boolean;
+  rateCards: RateCardRecord[];
+  guardRules?: Partial<GuardRulesConfig>;
+  assumeBoardedForEstimate?: boolean;
+}
+
+export interface TripGuardBillingAmounts {
+  eligibleForBilling: boolean;
+  reason: string;
+  clientGuardAmount: number;
+  vendorGuardAmount: number;
+  subVendorGuardAmount: number;
+}
+
+/**
+ * Resolves Client / Vendor / Sub-vendor Guard Route Charges without double billing.
+ * Reads each party's independent active rate card on `tripDate` using `slab.escort`.
+ */
+export function computeTripGuardAmounts(
+  params: ComputeTripGuardAmountsParams
+): TripGuardBillingAmounts {
+  const {
+    tripDate,
+    clientId,
+    siteId,
+    zoneId,
+    vehicleTypeId,
+    tripType,
+    shift,
+    nightShift,
+    vendorId,
+    subVendorId,
+    guard,
+    escortNeeded,
+    escortVerified,
+    rateCards,
+    guardRules,
+    assumeBoardedForEstimate = false,
+  } = params;
+
+  const required = Boolean(guard ? guard.required : escortNeeded);
+  if (!required) {
+    return {
+      eligibleForBilling: false,
+      reason: 'Guard not required on route',
+      clientGuardAmount: 0,
+      vendorGuardAmount: 0,
+      subVendorGuardAmount: 0,
+    };
+  }
+
+  const chargeable = guard ? guard.chargeable !== false : true;
+  if (!chargeable) {
+    return {
+      eligibleForBilling: false,
+      reason: 'Guard marked non-chargeable',
+      clientGuardAmount: 0,
+      vendorGuardAmount: 0,
+      subVendorGuardAmount: 0,
+    };
+  }
+
+  const chargeOnlyIfBoarded = guardRules?.chargeOnlyIfBoarded ?? true;
+  const boarded = guard ? Boolean(guard.boarded) : Boolean(escortVerified);
+  if (!assumeBoardedForEstimate && chargeOnlyIfBoarded && !boarded) {
+    return {
+      eligibleForBilling: false,
+      reason: 'Chargeable only if guard boarded',
+      clientGuardAmount: 0,
+      vendorGuardAmount: 0,
+      subVendorGuardAmount: 0,
+    };
+  }
+
+  const shiftArg: ShiftRecord | RateShiftType | 'day' | 'night' =
+    shift ?? (nightShift ? 'NIGHT' : 'DAY');
+
+  const resolveForParty = (type: RateCardType, partyId?: string | null): number => {
+    if (!partyId || !zoneId || !vehicleTypeId) return 0;
+    const res = getRate(
+      { type, partyId, clientId },
+      zoneId,
+      vehicleTypeId,
+      tripType,
+      shiftArg,
+      tripDate,
+      { rateCards, siteId, escortRequired: true }
+    );
+    if (!res.found) return 0;
+    return Number(res.guardCharge) || 0;
+  };
+
+  return {
+    eligibleForBilling: true,
+    reason: assumeBoardedForEstimate ? 'Estimated guard route charge' : 'Eligible (Guard boarded)',
+    clientGuardAmount: resolveForParty('CLIENT', clientId),
+    vendorGuardAmount: resolveForParty('VENDOR', vendorId),
+    subVendorGuardAmount: resolveForParty('SUB_VENDOR', subVendorId),
   };
 }
 
@@ -472,19 +594,19 @@ export function runRateResolverTests(): RateResolverTestCaseResult[] {
       actual: t1.found ? `v${t1.version} · INR ${t1.totalTripRate}` : 'Not found',
     },
     {
-      name: 'Night + Pickup + Escort + 25m Wait + Toll breakdown',
+      name: 'Night + Pickup + Guard + 25m Wait + Toll breakdown',
       passed:
         t2.found &&
         t2.version === 2 &&
         t2.baseRate === 950 &&
-        t2.escortCharge === 300 &&
+        t2.guardCharge === 300 &&
         t2.nightCharge === 200 &&
         t2.waitingCharge === 60 &&
         t2.tollCharge === 80 &&
         t2.totalTripRate === 1590,
-      expected: 'v2 · Base 950 + Escort 300 + Night 200 + Wait 60 + Toll 80 = 1590',
+      expected: 'v2 · Base 950 + Guard 300 + Night 200 + Wait 60 + Toll 80 = 1590',
       actual: t2.found
-        ? `v${t2.version} · Base ${t2.baseRate} + Escort ${t2.escortCharge} + Night ${t2.nightCharge} + Wait ${t2.waitingCharge} + Toll ${t2.tollCharge} = ${t2.totalTripRate}`
+        ? `v${t2.version} · Base ${t2.baseRate} + Guard ${t2.guardCharge} + Night ${t2.nightCharge} + Wait ${t2.waitingCharge} + Toll ${t2.tollCharge} = ${t2.totalTripRate}`
         : 'Not found',
     },
     {

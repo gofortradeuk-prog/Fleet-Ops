@@ -248,6 +248,7 @@ export const SitesZonesPage: React.FC = () => {
           'Min Km': z.distanceBand?.minKm ?? 0,
           'Max Km': z.distanceBand?.maxKm ?? 0,
           'Pricing Model': z.pricingModel || 'SITE_TO_ZONE',
+          'Guard Mandatory': z.guardMandatory ? 'Yes' : 'No',
           Pincodes: (z.pincodes || []).join(', '),
           Areas: (z.areas || []).join(', '),
           Status: z.status,
@@ -579,7 +580,7 @@ export const SitesZonesPage: React.FC = () => {
                           {s.lat.toFixed(4)}, {s.lng.toFixed(4)}
                         </td>
                         <td className="px-3 py-3 text-xs text-slate-600">
-                          {s.rules?.escortMandatoryNight ? 'Night Escort · ' : ''}
+                          {s.rules?.escortMandatoryNight ? 'Night Guard · ' : ''}
                           {s.rules?.otpBoardingRequired ? 'OTP · ' : ''}
                           <span className="tabular-nums">
                             {s.rules?.geofenceRadiusMeters ?? 250}m
@@ -662,7 +663,12 @@ export const SitesZonesPage: React.FC = () => {
                           {z.distanceBand?.minKm ?? 0}–{z.distanceBand?.maxKm ?? 0} km
                         </td>
                         <td className="px-3 py-3 text-xs text-slate-600">
-                          {z.pricingModel === 'ZONE_TO_ZONE' ? 'Zone-to-Zone' : 'Site-to-Zone'}
+                          <div>{z.pricingModel === 'ZONE_TO_ZONE' ? 'Zone-to-Zone' : 'Site-to-Zone'}</div>
+                          {z.guardMandatory && (
+                            <span className="mt-1 inline-block rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              Guard Mandatory
+                            </span>
+                          )}
                         </td>
                         <td className="px-3 py-3 text-xs text-slate-600 max-w-[260px]">
                           <div className="font-mono truncate">
@@ -971,7 +977,7 @@ export const SitesZonesPage: React.FC = () => {
               'Latitude',
               'Longitude',
               'Zone Code',
-              'Escort Night',
+              'Guard Night',
               'Geofence Meters',
             ]}
             templateSampleRows={[
@@ -982,7 +988,7 @@ export const SitesZonesPage: React.FC = () => {
                 Latitude: 12.9855,
                 Longitude: 77.7366,
                 'Zone Code': zones[0]?.code || 'ZONE_B',
-                'Escort Night': 'true',
+                'Guard Night': 'true',
                 'Geofence Meters': 250,
               },
             ]}
@@ -1012,6 +1018,7 @@ export const SitesZonesPage: React.FC = () => {
               'Min Km',
               'Max Km',
               'Pricing Model',
+              'Guard Mandatory',
               'Pincodes',
               'Areas',
               'Description',
@@ -1025,6 +1032,7 @@ export const SitesZonesPage: React.FC = () => {
                 'Min Km': 10,
                 'Max Km': 20,
                 'Pricing Model': 'SITE_TO_ZONE',
+                'Guard Mandatory': 'false',
                 Pincodes: '560076, 560078',
                 Areas: 'JP Nagar, Bannerghatta Road',
                 Description: 'South Bengaluru residential belt',

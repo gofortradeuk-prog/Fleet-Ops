@@ -88,16 +88,30 @@ service firebase.storage {
       );
     }
 
+    function ownsGuardEntity(guardId) {
+      let path = /databases/ai-studio-60e41140-77ad-4f07-b297-5211a2bb224c/documents/guards/$(guardId);
+      return firestore.exists(path) && (
+        firestore.get(path).data.supplierId == callerData().orgId
+        || (
+          callerData().orgType == 'vendor'
+          && 'parentVendorId' in firestore.get(path).data
+          && firestore.get(path).data.parentVendorId == callerData().orgId
+        )
+      );
+    }
+
     function canAccessComplianceEntity(entityType, entityId) {
       return (callerData().orgType == 'platform'
           && (hasPerm('compliance', 'view')
               || hasPerm('vendors', 'view')
               || hasPerm('subVendors', 'view')
               || hasPerm('vehicles', 'view')
-              || hasPerm('drivers', 'view')))
+              || hasPerm('drivers', 'view')
+              || hasPerm('guards', 'view')))
         || (entityType in ['vendor', 'subvendor'] && ownsVendorEntity(entityId))
         || (entityType == 'vehicle' && ownsVehicleEntity(entityId))
-        || (entityType == 'driver' && ownsDriverEntity(entityId));
+        || (entityType == 'driver' && ownsDriverEntity(entityId))
+        || (entityType == 'guard' && ownsGuardEntity(entityId));
     }
 
     function canWriteComplianceEntity(entityType, entityId) {
@@ -111,7 +125,9 @@ service firebase.storage {
               || hasPerm('vehicles', 'create')
               || hasPerm('vehicles', 'edit')
               || hasPerm('drivers', 'create')
-              || hasPerm('drivers', 'edit')))
+              || hasPerm('drivers', 'edit')
+              || hasPerm('guards', 'create')
+              || hasPerm('guards', 'edit')))
         || (
           (hasPerm('compliance', 'create')
               || hasPerm('compliance', 'edit')
@@ -119,12 +135,15 @@ service firebase.storage {
               || hasPerm('vehicles', 'edit')
               || hasPerm('drivers', 'create')
               || hasPerm('drivers', 'edit')
+              || hasPerm('guards', 'create')
+              || hasPerm('guards', 'edit')
               || hasPerm('subVendors', 'create')
               || hasPerm('subVendors', 'edit'))
           && (
             (entityType in ['vendor', 'subvendor'] && ownsVendorEntity(entityId))
             || (entityType == 'vehicle' && ownsVehicleEntity(entityId))
             || (entityType == 'driver' && ownsDriverEntity(entityId))
+            || (entityType == 'guard' && ownsGuardEntity(entityId))
           )
         );
     }
@@ -132,11 +151,11 @@ service firebase.storage {
     // Phase 6 Compliance Engine upload path: /compliance/{entityType}/{entityId}/{docType}/...
     match /compliance/{entityType}/{entityId}/{docType}/{allPaths=**} {
       allow read: if isActiveCaller()
-        && entityType in ['vehicle', 'driver', 'vendor', 'subvendor']
+        && entityType in ['vehicle', 'driver', 'vendor', 'subvendor', 'guard']
         && canAccessComplianceEntity(entityType, entityId);
 
       allow write: if isActiveCaller()
-        && entityType in ['vehicle', 'driver', 'vendor', 'subvendor']
+        && entityType in ['vehicle', 'driver', 'vendor', 'subvendor', 'guard']
         && canWriteComplianceEntity(entityType, entityId)
         && isValidComplianceUpload();
     }
@@ -160,6 +179,13 @@ service firebase.storage {
       allow read: if isActiveCaller() && canAccessComplianceEntity('driver', driverId);
       allow write: if isActiveCaller()
         && canWriteComplianceEntity('driver', driverId)
+        && isValidComplianceUpload();
+    }
+
+    match /guards/{guardId}/{allPaths=**} {
+      allow read: if isActiveCaller() && canAccessComplianceEntity('guard', guardId);
+      allow write: if isActiveCaller()
+        && canWriteComplianceEntity('guard', guardId)
         && isValidComplianceUpload();
     }
 

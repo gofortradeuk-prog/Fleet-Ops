@@ -345,7 +345,8 @@ export async function bulkImportSites(
       zoneId: zone?.id ?? '',
       shiftIds: [],
       rules: {
-        escortMandatoryNight: String(row['Escort Night'] ?? 'true').toLowerCase() !== 'false',
+        escortMandatoryNight:
+          String(row['Guard Night'] ?? row['Escort Night'] ?? 'true').toLowerCase() !== 'false',
         femaleLastDropGuard: true,
         otpBoardingRequired: true,
         geofenceRadiusMeters: Number(row['Geofence Meters'] ?? 250) || 250,
@@ -393,6 +394,7 @@ export interface ZoneInput {
   areas: string[];
   distanceBand: { minKm: number; maxKm: number };
   pricingModel: ZonePricingModel;
+  guardMandatory?: boolean;
   status: 'active' | 'inactive';
 }
 
@@ -413,6 +415,7 @@ export async function createZone(actorUid: string, input: ZoneInput): Promise<Zo
       maxKm: Number(input.distanceBand.maxKm) || 0,
     },
     pricingModel: input.pricingModel,
+    guardMandatory: Boolean(input.guardMandatory),
     status: input.status,
     ...buildCreateAuditFields(actorUid),
     isActive: input.status === 'active',
@@ -440,6 +443,7 @@ export async function updateZone(actorUid: string, id: string, input: ZoneInput)
         maxKm: Number(input.distanceBand.maxKm) || 0,
       },
       pricingModel: input.pricingModel,
+      guardMandatory: Boolean(input.guardMandatory),
       status: input.status,
       isActive: input.status === 'active',
       ...buildUpdateAuditFields(actorUid),
@@ -497,6 +501,12 @@ export async function bulkImportZones(
       .filter(Boolean)
       .slice(0, 300);
 
+    const guardMandRaw = String(row['Guard Mandatory'] ?? row['guardMandatory'] ?? 'false')
+      .trim()
+      .toLowerCase();
+    const guardMandatory =
+      guardMandRaw === 'true' || guardMandRaw === 'yes' || guardMandRaw === '1';
+
     const id = makeDocId('zone', `${client.code}_${code}`);
     batch.set(doc(db, 'zones', id), {
       id,
@@ -515,6 +525,7 @@ export async function bulkImportZones(
         String(row['Pricing Model'] ?? 'SITE_TO_ZONE').toUpperCase() === 'ZONE_TO_ZONE'
           ? 'ZONE_TO_ZONE'
           : 'SITE_TO_ZONE',
+      guardMandatory,
       status: 'active',
       ...buildCreateAuditFields(actorUid),
     });
@@ -1081,7 +1092,7 @@ export async function seedSampleMasters(actorUid: string, existingClients: Clien
         femaleLastDropGuard: true,
         otpBoardingRequired: true,
         geofenceRadiusMeters: 250,
-        notes: 'Escort guard mandatory between 20:00 and 06:00.',
+        notes: 'Guard mandatory between 20:00 and 06:00.',
       },
       status: 'active',
       ...audit,

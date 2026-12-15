@@ -327,6 +327,7 @@ export const CompliancePage: React.FC = () => {
                     <option value="ALL">All Types ({reports.length})</option>
                     <option value="vehicle">Vehicles</option>
                     <option value="driver">Drivers</option>
+                    <option value="guard">Guards</option>
                     <option value="vendor">Vendors</option>
                     <option value="subvendor">Sub-vendors</option>
                   </select>

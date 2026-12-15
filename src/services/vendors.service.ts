@@ -410,6 +410,19 @@ export async function listScopedDocuments(
         .filter((item) => !item.isDeleted);
     }
 
+    if (currentUser.orgType === 'client') {
+      const q = query(
+        collection(db, 'documents'),
+        where('entityType', '==', 'guard'),
+        where('ownerVendorId', '==', currentUser.orgId),
+        limit(200)
+      );
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => d.data() as VendorDocumentRecord)
+        .filter((item) => !item.isDeleted);
+    }
+
     return [];
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'documents');

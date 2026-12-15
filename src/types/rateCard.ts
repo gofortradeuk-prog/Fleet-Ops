@@ -77,6 +77,7 @@ export interface RateCardRecord extends AuditFields {
   distanceSlabs?: DistanceSlabLine[];
   extraPerKm?: number;
   clubbingRule?: RateClubbingRule;
+  guardBillingBasis?: 'PER_ROUTE' | 'PER_GUARD';
   slabs: RateSlabLine[];
   penalties?: RatePenaltyRule[];
 }

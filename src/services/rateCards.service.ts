@@ -168,6 +168,7 @@ export interface RateCardInput {
   distanceSlabs: DistanceSlabLine[];
   extraPerKm: number;
   clubbingRule: RateClubbingRule;
+  guardBillingBasis?: 'PER_ROUTE' | 'PER_GUARD';
   slabs: RateSlabLine[];
   penalties: RatePenaltyRule[];
 }
@@ -279,6 +280,7 @@ export async function saveRateCard(
       mode: input.clubbingRule.mode,
       flatClubbedRate: Math.max(0, Number(input.clubbingRule.flatClubbedRate) || 0),
     },
+    guardBillingBasis: input.guardBillingBasis ?? 'PER_ROUTE',
     slabs: cleanSlabs,
     penalties: cleanPenalties,
   };
@@ -369,6 +371,7 @@ export async function createNewVersionDraft(
       distanceSlabs: (sourceCard.distanceSlabs ?? []).map((d) => ({ ...d })),
       extraPerKm: sourceCard.extraPerKm ?? 0,
       clubbingRule: sourceCard.clubbingRule ?? { mode: 'HIGHEST_ZONE_ONCE', flatClubbedRate: 0 },
+      guardBillingBasis: sourceCard.guardBillingBasis ?? 'PER_ROUTE',
       slabs: (sourceCard.slabs ?? []).map((s) => ({
         ...s,
         id: makeDocId('slb', s.zoneId),
@@ -403,6 +406,7 @@ export async function activateDraftRateCard(
       distanceSlabs: draftCard.distanceSlabs ?? [],
       extraPerKm: draftCard.extraPerKm ?? 0,
       clubbingRule: draftCard.clubbingRule ?? { mode: 'HIGHEST_ZONE_ONCE', flatClubbedRate: 0 },
+      guardBillingBasis: draftCard.guardBillingBasis ?? 'PER_ROUTE',
       slabs: draftCard.slabs ?? [],
       penalties: draftCard.penalties ?? [],
     },
@@ -534,7 +538,12 @@ export function parseAndValidateRateSlabExcel(
       tripType,
       shiftType,
       rate,
-      escort: Math.max(0, Number(row['Escort Charge'] ?? 0) || 0),
+      escort: Math.max(
+        0,
+        Number(
+          row['Guard Route Charge'] ?? row['Guard Charge'] ?? row['Escort Charge'] ?? 0
+        ) || 0
+      ),
       night: Math.max(0, Number(row['Night Charge'] ?? 0) || 0),
       waitingFreeMin: Math.max(0, Number(row['Free Waiting Min'] ?? 15) || 0),
       waiting: Math.max(0, Number(row['Waiting / 15m'] ?? 0) || 0),

@@ -266,7 +266,7 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
               {mode === 'create' ? 'Add Employee' : `Edit Employee · ${initialEmployee?.employeeId}`}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Capture employee shift, pickup landmark, coordinates, and automated zone / escort compliance.
+              Capture employee shift, pickup landmark, coordinates, and automated zone / guard compliance.
             </p>
           </div>
           <button
@@ -592,7 +592,7 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
               />
               <div>
                 <div className="flex items-center gap-1.5">
-                  <p className="text-xs font-semibold text-slate-900">Escort Guard Required</p>
+                  <p className="text-xs font-semibold text-slate-900">Guard Required</p>
                   {isAutoEscortMandatory && (
                     <ShieldAlert className="h-3.5 w-3.5 text-amber-700" />
                   )}
@@ -600,7 +600,7 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
                 <p className="text-[11px] text-slate-600">
                   {isAutoEscortMandatory
                     ? 'Auto-enforced: Female employee on a night shift per site security policy.'
-                    : 'Require security escort guard for trips.'}
+                    : 'Require a security guard on routes carrying this employee.'}
                 </p>
               </div>
             </label>

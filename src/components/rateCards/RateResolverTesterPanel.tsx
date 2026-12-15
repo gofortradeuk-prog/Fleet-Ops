@@ -289,7 +289,7 @@ export const RateResolverTesterPanel: React.FC<RateResolverTesterPanelProps> = (
             onChange={(e) => setEscortRequired(e.target.checked)}
             className="h-4 w-4 rounded border-slate-300 text-blue-600"
           />
-          Escort Guard Required
+          Guard Required
         </label>
 
         {/* Result Card */}
@@ -312,9 +312,9 @@ export const RateResolverTesterPanel: React.FC<RateResolverTesterPanelProps> = (
               <div className="grid grid-cols-2 gap-y-1 text-slate-600 tabular-nums pt-1 border-t border-slate-200">
                 <span>Base Rate ({resolved.pricingMode}):</span>
                 <span className="text-right font-medium text-slate-900">₹{resolved.baseRate}</span>
-                <span>Escort Charge:</span>
+                <span>Guard Route Charge:</span>
                 <span className="text-right font-medium text-slate-900">
-                  ₹{resolved.escortCharge}
+                  ₹{resolved.guardCharge}
                 </span>
                 <span>Night Charge:</span>
                 <span className="text-right font-medium text-slate-900">
