@@ -39,6 +39,7 @@ const userFormSchema = z.object({
   role: z.enum([
     'SUPER_ADMIN',
     'ADMIN',
+    'SUPERVISOR_DISPATCHER',
     'ROSTER_PLANNER',
     'BILLING_MANAGER',
     'COMPLIANCE_MANAGER',
@@ -99,6 +100,8 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
   const [quickOrgCode, setQuickOrgCode] = useState('');
   const [quickParentVendorId, setQuickParentVendorId] = useState('');
   const [creatingOrg, setCreatingOrg] = useState(false);
+  const [assignedClientIds, setAssignedClientIds] = useState<string[]>([]);
+  const [assignedVendorIds, setAssignedVendorIds] = useState<string[]>([]);
 
   const allowedRoles: UserRole[] = useMemo(() => {
     let base: UserRole[] = [];
@@ -180,7 +183,11 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
         status: editingUser.status,
       });
       setPermissions(editingUser.permissions);
+      setAssignedClientIds(editingUser.assignedClientIds ?? []);
+      setAssignedVendorIds(editingUser.assignedVendorIds ?? []);
     } else {
+      setAssignedClientIds([]);
+      setAssignedVendorIds([]);
       if (presetTarget) {
         const initialRole = allowedRoles.includes(presetTarget.role)
           ? presetTarget.role
@@ -396,6 +403,8 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           orgId: meta.orgId,
           orgName: meta.orgName,
           parentVendorId: meta.parentVendorId,
+          assignedClientIds: values.role === 'SUPERVISOR_DISPATCHER' ? assignedClientIds : [],
+          assignedVendorIds: values.role === 'SUPERVISOR_DISPATCHER' ? assignedVendorIds : [],
           permissions,
           status: values.status,
         });
@@ -416,6 +425,8 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             orgId: meta.orgId,
             orgName: meta.orgName,
             parentVendorId: meta.parentVendorId,
+            assignedClientIds: values.role === 'SUPERVISOR_DISPATCHER' ? assignedClientIds : [],
+            assignedVendorIds: values.role === 'SUPERVISOR_DISPATCHER' ? assignedVendorIds : [],
             permissions,
             status: values.status,
           },
@@ -687,6 +698,77 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
               {targetOrgType === 'vendor'
                 ? 'Vendor portal users can only access their own Vendor rate cards and their Sub-vendors’ rate cards. Client rate cards are hidden at both UI and Firestore rule level.'
                 : 'Sub-vendor portal users can only access their own Sub-vendor rate cards. Both Client and parent Vendor rate cards are blocked at UI and Firestore rule level.'}
+            </div>
+          )}
+
+          {selectedRole === 'SUPERVISOR_DISPATCHER' && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
+              <div>
+                <p className="text-xs font-semibold text-slate-900">
+                  Supervisor Alert & Control Desk Scope (Optional)
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Leave empty to receive Cab Free & SOS alerts across all clients and vendors, or restrict to specific accounts.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <p className="text-[11px] font-medium text-slate-700 mb-1.5">
+                    Assigned Clients ({assignedClientIds.length === 0 ? 'All' : assignedClientIds.length})
+                  </p>
+                  <div className="max-h-28 overflow-y-auto rounded-md border border-slate-200 bg-white p-2 space-y-1">
+                    {clients.filter((c) => !c.isDeleted).map((c) => {
+                      const checked = assignedClientIds.includes(c.id);
+                      return (
+                        <label key={c.id} className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setAssignedClientIds((prev) =>
+                                e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id)
+                              )
+                            }
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span className="truncate">{c.name} ({c.code})</span>
+                        </label>
+                      );
+                    })}
+                    {clients.length === 0 && (
+                      <p className="text-[11px] text-slate-400">No clients configured</p>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-slate-700 mb-1.5">
+                    Assigned Vendors ({assignedVendorIds.length === 0 ? 'All' : assignedVendorIds.length})
+                  </p>
+                  <div className="max-h-28 overflow-y-auto rounded-md border border-slate-200 bg-white p-2 space-y-1">
+                    {primaryVendors.map((v) => {
+                      const checked = assignedVendorIds.includes(v.id);
+                      return (
+                        <label key={v.id} className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setAssignedVendorIds((prev) =>
+                                e.target.checked ? [...prev, v.id] : prev.filter((id) => id !== v.id)
+                              )
+                            }
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span className="truncate">{v.legalName} ({v.code})</span>
+                        </label>
+                      );
+                    })}
+                    {primaryVendors.length === 0 && (
+                      <p className="text-[11px] text-slate-400">No vendors configured</p>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 

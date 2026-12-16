@@ -635,6 +635,14 @@ interface RawAlert {
   isDeleted?: boolean;
 }
 
+interface RawTaxiDeployment {
+  originalVendorId?: string | null;
+  originalSubVendorId?: string | null;
+  originalVehicleId?: string | null;
+  billingMonth?: string;
+  isDeleted?: boolean;
+}
+
 async function safeScopedQuery<T>(q: ReturnType<typeof query>): Promise<T[]> {
   try {
     const snap = await getDocs(q);
@@ -653,16 +661,18 @@ export async function computeVendorScorecards(
   let drivers: RawFleetAsset[] = [];
   let trips: RawTrip[] = [];
   let alerts: RawAlert[] = [];
+  let taxiDeployments: RawTaxiDeployment[] = [];
 
   if (currentUser.orgType === 'platform') {
-    [vehicles, drivers, trips, alerts] = await Promise.all([
+    [vehicles, drivers, trips, alerts, taxiDeployments] = await Promise.all([
       safeScopedQuery<RawFleetAsset>(query(collection(db, 'vehicles'), limit(500))),
       safeScopedQuery<RawFleetAsset>(query(collection(db, 'drivers'), limit(500))),
       safeScopedQuery<RawTrip>(query(collection(db, 'trips'), limit(1000))),
       safeScopedQuery<RawAlert>(query(collection(db, 'alerts'), limit(500))),
+      safeScopedQuery<RawTaxiDeployment>(query(collection(db, 'taxiDeployments'), limit(400))),
     ]);
   } else if (currentUser.orgType === 'vendor') {
-    const [vOwn, vSub, dOwn, dSub, tList, aList] = await Promise.all([
+    const [vOwn, vSub, dOwn, dSub, tList, aList, txList] = await Promise.all([
       safeScopedQuery<RawFleetAsset>(
         query(collection(db, 'vehicles'), where('ownerVendorId', '==', currentUser.orgId), limit(300))
       ),
@@ -681,13 +691,21 @@ export async function computeVendorScorecards(
       safeScopedQuery<RawAlert>(
         query(collection(db, 'alerts'), where('vendorId', '==', currentUser.orgId), limit(300))
       ),
+      safeScopedQuery<RawTaxiDeployment>(
+        query(
+          collection(db, 'taxiDeployments'),
+          where('originalVendorId', '==', currentUser.orgId),
+          limit(300)
+        )
+      ),
     ]);
     vehicles = [...vOwn, ...vSub];
     drivers = [...dOwn, ...dSub];
     trips = tList;
     alerts = aList;
+    taxiDeployments = txList;
   } else if (currentUser.orgType === 'subvendor') {
-    [vehicles, drivers, trips, alerts] = await Promise.all([
+    [vehicles, drivers, trips, alerts, taxiDeployments] = await Promise.all([
       safeScopedQuery<RawFleetAsset>(
         query(collection(db, 'vehicles'), where('ownerVendorId', '==', currentUser.orgId), limit(200))
       ),
@@ -700,6 +718,13 @@ export async function computeVendorScorecards(
       safeScopedQuery<RawAlert>(
         query(collection(db, 'alerts'), where('subVendorId', '==', currentUser.orgId), limit(200))
       ),
+      safeScopedQuery<RawTaxiDeployment>(
+        query(
+          collection(db, 'taxiDeployments'),
+          where('originalSubVendorId', '==', currentUser.orgId),
+          limit(200)
+        )
+      ),
     ]);
   }
 
@@ -707,6 +732,8 @@ export async function computeVendorScorecards(
   const activeDrivers = drivers.filter((d) => !d.isDeleted);
   const activeTrips = trips.filter((t) => !t.isDeleted);
   const activeAlerts = alerts.filter((a) => !a.isDeleted);
+  const currentMonth = new Date().toISOString().slice(0, 7);
+  const activeTaxiDeps = taxiDeployments.filter((tx) => !tx.isDeleted);
 
   const result: Record<string, VendorScorecard> = {};
 
@@ -761,6 +788,25 @@ export async function computeVendorScorecards(
       );
     }
 
+    const partyTaxiDeps = activeTaxiDeps.filter((tx) =>
+      v.level === 'vendor' ? tx.originalVendorId === v.id : tx.originalSubVendorId === v.id
+    );
+    const monthlyTaxiDeps = partyTaxiDeps.filter(
+      (tx) => !tx.billingMonth || tx.billingMonth === currentMonth
+    );
+    const vehMonthCount = new Map<string, number>();
+    for (const tx of monthlyTaxiDeps) {
+      if (tx.originalVehicleId) {
+        vehMonthCount.set(
+          tx.originalVehicleId,
+          (vehMonthCount.get(tx.originalVehicleId) ?? 0) + 1
+        );
+      }
+    }
+    const repeatOffenderVehiclesCount = Array.from(vehMonthCount.values()).filter(
+      (c) => c >= 3
+    ).length;
+
     result[v.id] = {
       vendorId: v.id,
       tripCount,
@@ -775,6 +821,8 @@ export async function computeVendorScorecards(
       fleetCount,
       driverCount,
       subVendorCount,
+      taxiDenialsDelaysCount: partyTaxiDeps.length,
+      repeatOffenderVehiclesCount,
       overallRating,
     };
   }

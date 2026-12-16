@@ -52,6 +52,7 @@ interface DriverTripExecutionViewProps {
   onStopArrived: (trip: TripRecord, stopSequence: number) => Promise<void>;
   onStopCallAttempt: (trip: TripRecord, stopSequence: number) => Promise<void>;
   onStopBoarded: (trip: TripRecord, stopSequence: number, otpVerified: boolean) => Promise<void>;
+  onStopDropped: (trip: TripRecord, stopSequence: number) => Promise<void>;
   onStopNoShow: (params: {
     trip: TripRecord;
     stopSequence: number;
@@ -93,6 +94,7 @@ export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = (
   onStopArrived,
   onStopCallAttempt,
   onStopBoarded,
+  onStopDropped,
   onStopNoShow,
   onReachedDrop,
   onCompleteTrip,
@@ -161,7 +163,12 @@ export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = (
   );
 
   const allStopsHandled = trip.stops.every(
-    (s) => s.boardingStatus === 'Boarded' || s.boardingStatus === 'No-show' || s.boardingStatus === 'Cancelled'
+    (s) =>
+      s.boardingStatus === 'Boarded' ||
+      s.boardingStatus === 'Dropped' ||
+      s.dropped ||
+      s.boardingStatus === 'No-show' ||
+      s.boardingStatus === 'Cancelled'
   );
 
   const reachedDropRecorded = (trip.driverEvents ?? []).some((e) => e.type === 'REACHED_DROP');
@@ -442,8 +449,9 @@ export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = (
         </div>
 
         {trip.stops.map((stop) => {
-          const status = stop.boardingStatus || 'Pending';
+          const status = stop.dropped ? 'Dropped' : stop.boardingStatus || 'Pending';
           const isPending = status === 'Pending';
+          const isBoardedNotDropped = status === 'Boarded' && !stop.dropped;
           const arrived = Boolean(stop.waitingStartedAt);
           const waitSeconds = arrived
             ? Math.max(0, Math.floor((nowMs - new Date(stop.waitingStartedAt!).getTime()) / 1000))
@@ -459,7 +467,7 @@ export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = (
             <div
               key={`${stop.employeeDocId}_${stop.sequence}`}
               className={`bg-white border rounded-2xl p-4 space-y-3 ${
-                status === 'Boarded'
+                status === 'Dropped' || status === 'Boarded'
                   ? 'border-emerald-200 bg-emerald-50/30'
                   : status === 'No-show'
                   ? 'border-amber-200 bg-amber-50/30'
@@ -488,7 +496,7 @@ export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = (
                   </div>
                   <div
                     className={`text-xs font-bold mt-0.5 ${
-                      status === 'Boarded'
+                      status === 'Dropped' || status === 'Boarded'
                         ? 'text-emerald-700'
                         : status === 'No-show'
                         ? 'text-amber-700'
@@ -578,6 +586,18 @@ export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = (
                     </>
                   )}
                 </div>
+              )}
+
+              {trip.status === 'In Progress' && isBoardedNotDropped && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void onStopDropped(trip, stop.sequence)}
+                  className="w-full min-h-[46px] rounded-xl bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  Mark Dropped
+                </button>
               )}
             </div>
           );

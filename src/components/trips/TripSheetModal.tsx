@@ -1,6 +1,20 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Clock, KeyRound, Printer, Shield, UserX, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  Car,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  KeyRound,
+  MessageCircle,
+  MessageSquare,
+  Printer,
+  Shield,
+  UserX,
+  X,
+} from 'lucide-react';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
+import { buildEmployeeTaxiUpdateMessages } from '../../services/taxi.service';
 import {
   assignVendorOrUpdateStatus,
   canShowFullPassengerPhones,
@@ -49,10 +63,21 @@ export const TripSheetModal: React.FC<TripSheetModalProps> = ({
   const [tripRemark, setTripRemark] = useState<string>(trip.remarks ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [copiedEmpId, setCopiedEmpId] = useState<string | null>(null);
 
   const phonesVisible = canShowFullPassengerPhones(currentUser, trip);
   const isFinalized =
     trip.status === 'Cancelled' || trip.status === 'No-show' || Boolean(trip.rateLocked);
+
+  const taxiEmployeeMessages = useMemo(() => {
+    if (!trip.taxiDetails?.isExternalTaxi) return [];
+    return buildEmployeeTaxiUpdateMessages({
+      trips: [trip],
+      taxiRegNo: trip.taxiDetails.cabRegNo || trip.vehicleRegNo || 'External Taxi',
+      taxiDriverName: trip.taxiDetails.driverName || trip.driverName || 'Taxi Driver',
+      taxiDriverPhone: trip.taxiDetails.driverPhone || trip.driverPhone || '',
+    });
+  }, [trip]);
 
   const updateStop = (idx: number, patch: Partial<RosterStop>) => {
     setStops((prev) =>
@@ -191,6 +216,82 @@ export const TripSheetModal: React.FC<TripSheetModalProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Replacement Taxi Details & Employee Alerts */}
+          {trip.taxiDetails?.isExternalTaxi && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-3.5 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold text-amber-950 flex items-center gap-1.5">
+                  <Car className="w-4 h-4 text-amber-700" />
+                  Replacement Taxi Deployed (GPS Exempt) — {trip.taxiDetails.cabRegNo}
+                </div>
+                <span className="text-[11px] font-mono text-amber-900">
+                  Driver: {trip.taxiDetails.driverName} ({trip.taxiDetails.driverPhone || '—'})
+                  {trip.originalVehicleRegNo
+                    ? ` · Replaces ${trip.originalVehicleRegNo}`
+                    : ''}
+                </span>
+              </div>
+              {taxiEmployeeMessages.length > 0 && (
+                <div className="space-y-1.5 pt-1 border-t border-amber-200/80">
+                  <div className="text-[11px] font-semibold text-amber-900">
+                    Updated Cab Details — Send to Employees:
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {taxiEmployeeMessages.map((emp) => (
+                      <div
+                        key={emp.employeeDocId}
+                        className="flex items-center justify-between gap-2 rounded bg-white border border-amber-200 px-2.5 py-1.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 truncate">
+                            {emp.employeeName}
+                          </div>
+                          <div className="text-[11px] text-slate-500 font-mono truncate">
+                            Stop @ {emp.plannedTime} · {phonesVisible ? emp.phone : 'Masked'}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(emp.message).catch(() => undefined);
+                              setCopiedEmpId(emp.employeeDocId);
+                              window.setTimeout(() => setCopiedEmpId(null), 1800);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            {copiedEmpId === emp.employeeDocId ? (
+                              <Check className="w-3 h-3 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                            {copiedEmpId === emp.employeeDocId ? 'Copied' : 'Copy'}
+                          </button>
+                          <a
+                            href={emp.whatsappUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-200 bg-emerald-50 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100"
+                          >
+                            <MessageCircle className="w-3 h-3" />
+                            WA
+                          </a>
+                          <a
+                            href={emp.smsUrl}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <MessageSquare className="w-3 h-3" />
+                            SMS
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Guard Stop Banner */}
           {guardRequired && (

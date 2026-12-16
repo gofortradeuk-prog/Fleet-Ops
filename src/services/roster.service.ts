@@ -107,6 +107,27 @@ export async function getRosterConfig(clientId: string): Promise<RosterConfigRec
           data.kmVarianceThresholdPct !== undefined
             ? Number(data.kmVarianceThresholdPct)
             : 10,
+        alertRepeatIntervalSec: Number(data.alertRepeatIntervalSec) || 25,
+        escalationMin: Number(data.escalationMin) || 3,
+        idleThresholdMin: Number(data.idleThresholdMin) || 30,
+        maxDutyHours: Number(data.maxDutyHours) || 12,
+        snoozeDurationMin: Number(data.snoozeDurationMin) || 5,
+        defaultSoundVolumePct:
+          data.defaultSoundVolumePct !== undefined ? Number(data.defaultSoundVolumePct) : 80,
+        allowDutyCompleteOnlyWhenAllDropped: data.allowDutyCompleteOnlyWhenAllDropped !== false,
+        billDeadKmPerRateCard: Boolean(data.billDeadKmPerRateCard),
+        taxiAutoApproveLimit:
+          data.taxiAutoApproveLimit !== undefined ? Number(data.taxiAutoApproveLimit) : 2000,
+        taxiDisputeWindowDays: Number(data.taxiDisputeWindowDays) || 7,
+        repeatDenialDelayAlertCount: Number(data.repeatDenialDelayAlertCount) || 3,
+        defaultTripPayableByReason: {
+          ...(defaults.defaultTripPayableByReason ?? {}),
+          ...(data.defaultTripPayableByReason ?? {}),
+        },
+        billClientUsingTaxiVehicleType: Boolean(data.billClientUsingTaxiVehicleType),
+        deductTaxiFromParentVendorToo: Boolean(data.deductTaxiFromParentVendorToo),
+        deductTaxiBeforeGst: Boolean(data.deductTaxiBeforeGst),
+        notifyEmployeesOnTaxiDeploy: data.notifyEmployeesOnTaxiDeploy !== false,
         guardRules: {
           ...DEFAULT_GUARD_RULES,
           ...(data.guardRules ?? {}),
@@ -215,6 +236,40 @@ export async function saveRosterConfig(
         1,
         Math.min(100, Number(input.kmVarianceThresholdPct ?? 10))
       ),
+      alertRepeatIntervalSec: Math.max(
+        10,
+        Math.min(120, Number(input.alertRepeatIntervalSec) || 25)
+      ),
+      escalationMin: Math.max(1, Math.min(30, Number(input.escalationMin) || 3)),
+      idleThresholdMin: Math.max(5, Math.min(180, Number(input.idleThresholdMin) || 30)),
+      maxDutyHours: Math.max(6, Math.min(18, Number(input.maxDutyHours) || 12)),
+      snoozeDurationMin: Math.max(1, Math.min(30, Number(input.snoozeDurationMin) || 5)),
+      defaultSoundVolumePct: Math.max(
+        0,
+        Math.min(100, Number(input.defaultSoundVolumePct ?? 80))
+      ),
+      allowDutyCompleteOnlyWhenAllDropped: input.allowDutyCompleteOnlyWhenAllDropped !== false,
+      billDeadKmPerRateCard: Boolean(input.billDeadKmPerRateCard),
+      taxiAutoApproveLimit: Math.max(
+        0,
+        Math.min(100000, Number(input.taxiAutoApproveLimit ?? 2000))
+      ),
+      taxiDisputeWindowDays: Math.max(
+        1,
+        Math.min(60, Number(input.taxiDisputeWindowDays) || 7)
+      ),
+      repeatDenialDelayAlertCount: Math.max(
+        1,
+        Math.min(50, Number(input.repeatDenialDelayAlertCount) || 3)
+      ),
+      defaultTripPayableByReason: {
+        ...(buildDefaultRosterConfig(clientId).defaultTripPayableByReason ?? {}),
+        ...(input.defaultTripPayableByReason ?? {}),
+      },
+      billClientUsingTaxiVehicleType: Boolean(input.billClientUsingTaxiVehicleType),
+      deductTaxiFromParentVendorToo: Boolean(input.deductTaxiFromParentVendorToo),
+      deductTaxiBeforeGst: Boolean(input.deductTaxiBeforeGst),
+      notifyEmployeesOnTaxiDeploy: input.notifyEmployeesOnTaxiDeploy !== false,
       guardRules: cleanGuardRules,
       vendorAllocations: cleanAllocations,
     };

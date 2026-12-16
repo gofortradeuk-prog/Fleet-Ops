@@ -29,6 +29,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import {
   cacheDriverSnapshot,
+  checkTripStopsAllDropped,
   escalateAcceptTimeoutAlert,
   evaluateDriverAppEligibility,
   executeAcceptTrip,
@@ -42,6 +43,7 @@ import {
   executeStopArrival,
   executeStopBoarded,
   executeStopCallAttempt,
+  executeStopDropped,
   executeStopNoShow,
   executeSubmitDriverIssue,
   executeTriggerSos,
@@ -54,6 +56,7 @@ import {
   loadDriverDocuments,
   loadDriverDutyLogs,
   loadDriverMasterLookups,
+  loadDriverSitesAndZones,
   loadDriverVehicles,
   playNewTripChime,
   pushDriverLiveGps,
@@ -62,10 +65,14 @@ import {
   resolveDriverForFirebaseUser,
   runOrQueueDriverMutation,
   signOutDriverApp,
+  subscribeDriverCabStatus,
   subscribeDriverTrips,
   type DriverAlertIssueCategory,
   type DriverMasterLookups,
 } from '../../services/driverApp.service';
+import { handleTripRejectedOrExpiredToFreeCab } from '../../services/controlDesk.service';
+import { subscribeDriverTaxiReassignments } from '../../services/taxi.service';
+import { playTripAssignedPing } from '../../lib/soundAlerts';
 import {
   finalizeTripGpsMetrics,
   flushOfflineTrackPoints,
@@ -74,12 +81,19 @@ import {
   runInstantSimulatedTripGps,
   saveDriverTrackingConsent,
 } from '../../services/tracking.service';
-import type { DriverDutyLogRecord, DriverRecord, VehicleRecord } from '../../types/fleet';
+import type {
+  CabStatusRecord,
+  DriverDutyLogRecord,
+  DriverRecord,
+  VehicleRecord,
+} from '../../types/fleet';
+import type { SiteRecord, ZoneRecord } from '../../types/masters';
 import type {
   DriverChecklistState,
   TripGeofenceSuggestion,
   TripRecord,
 } from '../../types/roster';
+import type { TaxiDeploymentRecord } from '../../types/taxi';
 import type { VendorDocumentRecord } from '../../types/vendor';
 
 type DriverBottomTab = 'today' | 'upcoming' | 'active' | 'profile';
@@ -108,6 +122,9 @@ export const DriverAppPage: React.FC = () => {
   const [vehicles, setVehicles] = useState<VehicleRecord[]>([]);
   const [documents, setDocuments] = useState<VendorDocumentRecord[]>([]);
   const [dutyLogs, setDutyLogs] = useState<DriverDutyLogRecord[]>([]);
+  const [cabStatus, setCabStatus] = useState<CabStatusRecord | null>(null);
+  const [driverSites, setDriverSites] = useState<SiteRecord[]>([]);
+  const [driverZones, setDriverZones] = useState<ZoneRecord[]>([]);
   const [lookups, setLookups] = useState<DriverMasterLookups>({
     clients: {},
     sites: {},
@@ -133,10 +150,12 @@ export const DriverAppPage: React.FC = () => {
   const [liveSpeedKmph, setLiveSpeedKmph] = useState<number | null>(null);
   const [geofencePrompt, setGeofencePrompt] = useState<TripGeofenceSuggestion | null>(null);
   const [dismissedGeofenceIds, setDismissedGeofenceIds] = useState<Set<string>>(() => new Set());
+  const [taxiReassignments, setTaxiReassignments] = useState<TaxiDeploymentRecord[]>([]);
   const [simulatingGps, setSimulatingGps] = useState(false);
   const [savingConsent, setSavingConsent] = useState(false);
 
   const seenTripIdsRef = useRef<Set<string> | null>(null);
+  const lastDirectiveRef = useRef<string>('NONE');
   const lastGpsPushMsRef = useRef<number>(0);
   const lastPushCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const latestCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
@@ -213,14 +232,17 @@ export const DriverAppPage: React.FC = () => {
           setLoading(false);
           return;
         }
-        const [docs, vehs, dLogs] = await Promise.all([
+        const [docs, vehs, dLogs, geoRef] = await Promise.all([
           loadDriverDocuments(simDriver.id),
           loadDriverVehicles(simDriver),
           loadDriverDutyLogs(simDriver.id),
+          loadDriverSitesAndZones(),
         ]);
         setDocuments(docs);
         setVehicles(vehs);
         setDutyLogs(dLogs);
+        setDriverSites(geoRef.sites);
+        setDriverZones(geoRef.zones);
         setBlockedDriver(null);
         setBlockedReason(null);
         setDriver(simDriver);
@@ -258,12 +280,15 @@ export const DriverAppPage: React.FC = () => {
         return;
       }
 
-      const [vehs, dLogs] = await Promise.all([
+      const [vehs, dLogs, geoRef] = await Promise.all([
         loadDriverVehicles(resolved.driver),
         loadDriverDutyLogs(resolved.driver.id),
+        loadDriverSitesAndZones(),
       ]);
       setVehicles(vehs);
       setDutyLogs(dLogs);
+      setDriverSites(geoRef.sites);
+      setDriverZones(geoRef.zones);
       setBlockedDriver(null);
       setBlockedReason(null);
       setAllBlockReasons([]);
@@ -356,7 +381,7 @@ export const DriverAppPage: React.FC = () => {
     return () => unsub();
   }, [documents, driver, dutyLogs, vehicles]);
 
-  // Active duty log for today
+  // Active duty log & cab status for today
   const todayIso = getTodayIso();
   const activeDutyLog = useMemo(
     () =>
@@ -365,6 +390,30 @@ export const DriverAppPage: React.FC = () => {
       ) ?? null,
     [dutyLogs, todayIso]
   );
+
+  const activeVehicle = useMemo(() => {
+    const vid = activeDutyLog?.vehicleId || driver?.currentDutyVehicleId || driver?.defaultVehicleId;
+    if (!vid) return null;
+    return vehicles.find((v) => v.id === vid) ?? null;
+  }, [activeDutyLog?.vehicleId, driver?.currentDutyVehicleId, driver?.defaultVehicleId, vehicles]);
+
+  // Live cabStatus subscription (receives supervisor directives + shows Free Cab confirmation)
+  useEffect(() => {
+    const vehicleId = activeDutyLog?.vehicleId || driver?.currentDutyVehicleId;
+    if (!vehicleId) {
+      setCabStatus(null);
+      return;
+    }
+    const unsub = subscribeDriverCabStatus(vehicleId, (nextStatus) => {
+      setCabStatus(nextStatus);
+      const nextDirective = nextStatus?.supervisorDirective || 'NONE';
+      if (nextDirective !== 'NONE' && nextDirective !== lastDirectiveRef.current) {
+        playTripAssignedPing(80);
+      }
+      lastDirectiveRef.current = nextDirective;
+    });
+    return () => unsub();
+  }, [activeDutyLog?.vehicleId, driver?.currentDutyVehicleId]);
 
   // Active & filtered trip lists
   const todayTrips = useMemo(
@@ -391,6 +440,24 @@ export const DriverAppPage: React.FC = () => {
     [trips]
   );
 
+  const dutyCompleteGate = useMemo(() => {
+    const enforceAllDropped = inProgressTrip
+      ? lookups.rosterConfigs[inProgressTrip.clientId]?.allowDutyCompleteOnlyWhenAllDropped !== false
+      : true;
+    if (!inProgressTrip || !enforceAllDropped) {
+      return { allowed: true, blockMessage: null, pendingNames: [] as string[] };
+    }
+    const check = checkTripStopsAllDropped(inProgressTrip);
+    if (!check.ready) {
+      return {
+        allowed: false,
+        blockMessage: 'Drop all employees first',
+        pendingNames: check.pendingNames,
+      };
+    }
+    return { allowed: true, blockMessage: null, pendingNames: [] as string[] };
+  }, [inProgressTrip, lookups.rosterConfigs]);
+
   const preStartTrackingTrip = useMemo(() => {
     if (inProgressTrip) return null;
     const now = new Date();
@@ -416,6 +483,21 @@ export const DriverAppPage: React.FC = () => {
   const hasTrackingConsent = Boolean(driver?.trackingConsentAt) || isSimulationMode;
   const trackingActive = Boolean(
     driver && hasTrackingConsent && (trackedTrip || sosActive)
+  );
+
+  // Real-time listener for trips reassigned from this driver to an external taxi (Phase 9D)
+  useEffect(() => {
+    if (!driver?.id) {
+      setTaxiReassignments([]);
+      return;
+    }
+    const unsub = subscribeDriverTaxiReassignments(driver.id, setTaxiReassignments);
+    return () => unsub();
+  }, [driver?.id]);
+
+  const todayTaxiReassignments = useMemo(
+    () => taxiReassignments.filter((r) => r.date === todayIso),
+    [taxiReassignments, todayIso]
   );
 
   // Screen Wake Lock + backgrounding detector during live tracking
@@ -617,6 +699,27 @@ export const DriverAppPage: React.FC = () => {
     lng: latestCoordsRef.current?.lng ?? null,
   });
 
+  const captureBestEffortCoords = async (): Promise<{
+    lat: number | null;
+    lng: number | null;
+  }> => {
+    if (latestCoordsRef.current) return latestCoordsRef.current;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      return { lat: null, lng: null };
+    }
+    return new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          latestCoordsRef.current = coords;
+          resolve(coords);
+        },
+        () => resolve({ lat: null, lng: null }),
+        { enableHighAccuracy: true, timeout: 4500, maximumAge: 15000 }
+      );
+    });
+  };
+
   // ---------------------------------------------------------------------------
   // ACTION HANDLERS (ONLINE + OFFLINE QUEUE FALLBACK)
   // ---------------------------------------------------------------------------
@@ -628,7 +731,7 @@ export const DriverAppPage: React.FC = () => {
     if (!driver) return;
     setBusy(true);
     try {
-      const { lat, lng } = getCurrentCoords();
+      const { lat, lng } = await captureBestEffortCoords();
       const res = await runOrQueueDriverMutation({
         kind: 'START_DUTY',
         driverId: driver.id,
@@ -689,24 +792,62 @@ export const DriverAppPage: React.FC = () => {
     if (!driver) return;
     setBusy(true);
     try {
+      const capturedAtIso = new Date().toISOString();
+      const { lat, lng } = await captureBestEffortCoords();
+      const vehicleObj =
+        activeVehicle ??
+        vehicles.find((v) => v.id === dutyLog.vehicleId) ??
+        ({
+          id: dutyLog.vehicleId,
+          regNo: dutyLog.vehicleRegNo,
+          vehicleTypeId: '',
+          seatingCapacity: 4,
+          ownerVendorId: dutyLog.ownerVendorId,
+          parentVendorId: dutyLog.parentVendorId ?? null,
+          assignedClientIds: [],
+        } as unknown as VehicleRecord);
+
       const res = await runOrQueueDriverMutation({
         kind: 'COMPLETE_DUTY',
         driverId: driver.id,
         actorUid,
-        payload: { dutyLog },
+        payload: {
+          dutyLog,
+          driver,
+          vehicle: vehicleObj,
+          activeTrip: inProgressTrip,
+          sites: driverSites,
+          zones: driverZones,
+          lat,
+          lng,
+          capturedAtIso,
+        },
         onlineExecutor: async () => {
-          const updated = await executeCompleteDutyCycle({ actorUid, dutyLog });
-          setDutyLogs((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+          const out = await executeCompleteDutyCycle({
+            actorUid,
+            dutyLog,
+            driver,
+            vehicle: vehicleObj,
+            activeTrip: inProgressTrip,
+            sites: driverSites,
+            zones: driverZones,
+            lat,
+            lng,
+            capturedAtIso,
+          });
+          setDutyLogs((prev) => prev.map((l) => (l.id === out.dutyLog.id ? out.dutyLog : l)));
         },
       });
       if (res.queued) {
         setDutyLogs((prev) =>
-          prev.map((l) => (l.id === dutyLog.id ? { ...l, status: 'DUTY_COMPLETE' } : l))
+          prev.map((l) =>
+            l.id === dutyLog.id ? { ...l, status: 'DUTY_COMPLETE', dutyCompletedAt: capturedAtIso } : l
+          )
         );
         onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
-        showTempNotice('Offline: Duty Complete saved locally.');
+        showTempNotice('Offline: Cab Free queued with original GPS & timestamp.');
       } else {
-        showTempNotice('Duty cycle marked complete.');
+        showTempNotice('Supervisor notified. Wait for next roster.');
       }
     } finally {
       setBusy(false);
@@ -721,6 +862,9 @@ export const DriverAppPage: React.FC = () => {
     if (!driver) return;
     setBusy(true);
     try {
+      const { lat, lng } = getCurrentCoords();
+      const vehicleObj =
+        activeVehicle ?? vehicles.find((v) => v.id === params.dutyLog.vehicleId) ?? null;
       const res = await runOrQueueDriverMutation({
         kind: 'END_DUTY',
         driverId: driver.id,
@@ -728,16 +872,22 @@ export const DriverAppPage: React.FC = () => {
         payload: {
           driver,
           dutyLog: params.dutyLog,
+          vehicle: vehicleObj,
           endOdometer: params.endOdometer,
           endOdometerPhotoDataUrl: params.endOdometerPhotoDataUrl,
+          lat,
+          lng,
         },
         onlineExecutor: async () => {
           const updated = await executeEndDuty({
             actorUid,
             driver,
             dutyLog: params.dutyLog,
+            vehicle: vehicleObj,
             endOdometer: params.endOdometer,
             endOdometerPhotoDataUrl: params.endOdometerPhotoDataUrl,
+            lat,
+            lng,
           });
           setDutyLogs((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
         },
@@ -792,13 +942,31 @@ export const DriverAppPage: React.FC = () => {
     if (!driver) return;
     setBusy(true);
     try {
+      const vehicleObj = activeVehicle ?? vehicles.find((v) => v.id === trip.vehicleId) ?? null;
       const res = await runOrQueueDriverMutation({
         kind: 'REJECT_TRIP',
         driverId: driver.id,
         actorUid,
-        payload: { driver, tripId: trip.id, reason },
+        payload: {
+          driver,
+          tripId: trip.id,
+          reason,
+          vehicle: vehicleObj,
+          dutyLog: activeDutyLog,
+          sites: driverSites,
+          zones: driverZones,
+        },
         onlineExecutor: async () => {
-          await executeRejectTrip({ actorUid, driver, trip, reason });
+          await executeRejectTrip({
+            actorUid,
+            driver,
+            trip,
+            reason,
+            vehicle: vehicleObj,
+            dutyLog: activeDutyLog,
+            sites: driverSites,
+            zones: driverZones,
+          });
         },
       });
       setTrips((prev) => prev.filter((t) => t.id !== trip.id));
@@ -810,7 +978,7 @@ export const DriverAppPage: React.FC = () => {
         onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
         showTempNotice('Offline: Trip rejection queued.');
       } else {
-        showTempNotice('Trip returned to vendor for re-allocation.');
+        showTempNotice('Trip returned to dispatch queue; cab marked FREE.');
       }
     } finally {
       setBusy(false);
@@ -822,11 +990,25 @@ export const DriverAppPage: React.FC = () => {
       if (!driver || !navigator.onLine) return;
       try {
         await escalateAcceptTimeoutAlert({ actorUid, driver, trip });
+        if (trip.supervisorAllocAt && !trip.driverAcceptedAt) {
+          const vehicleObj =
+            activeVehicle ?? vehicles.find((v) => v.id === trip.vehicleId) ?? null;
+          await handleTripRejectedOrExpiredToFreeCab({
+            actorUid,
+            trip,
+            driver,
+            vehicle: vehicleObj,
+            dutyLog: activeDutyLog,
+            sites: driverSites,
+            zones: driverZones,
+            reason: 'Accept timeout SLA expired',
+          });
+        }
       } catch {
         // Avoid duplicate toast noise on timeout SLA
       }
     },
-    [actorUid, driver]
+    [activeDutyLog, activeVehicle, actorUid, driver, driverSites, driverZones, vehicles]
   );
 
   const handleStartTrip = async (params: {
@@ -964,6 +1146,43 @@ export const DriverAppPage: React.FC = () => {
                   stops: t.stops.map((s) =>
                     s.sequence === stopSequence
                       ? { ...s, boardingStatus: 'Boarded', otpVerified }
+                      : s
+                  ),
+                }
+              : t
+          )
+        );
+        onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStopDropped = async (trip: TripRecord, stopSequence: number) => {
+    if (!driver) return;
+    setBusy(true);
+    try {
+      const { lat, lng } = getCurrentCoords();
+      const nowIso = new Date().toISOString();
+      const res = await runOrQueueDriverMutation({
+        kind: 'DROPPED_STOP',
+        driverId: driver.id,
+        actorUid,
+        payload: { driver, tripId: trip.id, stopSequence, lat, lng },
+        onlineExecutor: async () => {
+          await executeStopDropped({ actorUid, driver, trip, stopSequence, lat, lng });
+        },
+      });
+      if (res.queued) {
+        setTrips((prev) =>
+          prev.map((t) =>
+            t.id === trip.id
+              ? {
+                  ...t,
+                  stops: t.stops.map((s) =>
+                    s.sequence === stopSequence
+                      ? { ...s, boardingStatus: 'Dropped', dropped: true, droppedAt: nowIso }
                       : s
                   ),
                 }
@@ -1485,12 +1704,38 @@ export const DriverAppPage: React.FC = () => {
           </div>
         )}
 
+        {todayTaxiReassignments.length > 0 && (
+          <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 space-y-1.5 text-xs text-amber-950">
+            <div className="font-extrabold flex items-center gap-1.5 text-amber-900">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+              Trip reassigned to taxi
+            </div>
+            {todayTaxiReassignments.slice(0, 3).map((dep) => (
+              <div
+                key={dep.id}
+                className="rounded-lg bg-white border border-amber-200 px-2.5 py-2 text-[11px] text-slate-800"
+              >
+                <div className="font-semibold">
+                  Route {dep.routeCodes.join(', ')} reassigned to Taxi {dep.taxiRegNo}
+                </div>
+                <div className="text-slate-600 mt-0.5">
+                  Reason: {dep.reasonLabel} · Deduction logged: ₹{dep.deductionAmount.toLocaleString()}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
         {activeTab === 'today' && (
           <div className="space-y-4">
             <DriverDutyPanel
               driver={driver}
               vehicles={vehicles}
               activeDutyLog={activeDutyLog}
+              cabStatus={cabStatus}
+              dutyCompleteAllowed={dutyCompleteGate.allowed}
+              dutyCompleteBlockMessage={dutyCompleteGate.blockMessage}
+              pendingDropNames={dutyCompleteGate.pendingNames}
               busy={busy}
               onStartDuty={handleStartDuty}
               onCompleteDuty={handleCompleteDuty}
@@ -1595,6 +1840,7 @@ export const DriverAppPage: React.FC = () => {
                 onStopArrived={handleStopArrived}
                 onStopCallAttempt={handleStopCallAttempt}
                 onStopBoarded={handleStopBoarded}
+                onStopDropped={handleStopDropped}
                 onStopNoShow={handleStopNoShow}
                 onReachedDrop={handleReachedDrop}
                 onCompleteTrip={handleCompleteTrip}

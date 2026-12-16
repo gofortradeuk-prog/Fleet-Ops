@@ -13,6 +13,8 @@ export const NAV_ITEMS: NavItem[] = [
   { module: 'roster', label: 'Roster & Clubbing', path: '/roster', group: 'Operations', phase: 2 },
   { module: 'trips', label: 'Trips & Tracking', path: '/trips', group: 'Operations', phase: 2 },
   { module: 'trips', label: 'Live Tracking', path: '/tracking', group: 'Operations', phase: 2 },
+  { module: 'controlDesk', label: 'Control Desk', path: '/control-desk', group: 'Operations', phase: 2 },
+  { module: 'taxi', label: 'Taxi & Deductions', path: '/taxi', group: 'Operations', phase: 2 },
   { module: 'employees', label: 'Employees', path: '/employees', group: 'Operations', phase: 2 },
 
   { module: 'clients', label: 'Clients', path: '/clients', group: 'Network & Fleet', phase: 2 },
@@ -25,7 +27,7 @@ export const NAV_ITEMS: NavItem[] = [
   { module: 'compliance', label: 'Compliance', path: '/compliance', group: 'Network & Fleet', phase: 2 },
 
   { module: 'rateCards', label: 'Rate Cards', path: '/rate-cards', group: 'Finance & Analytics', phase: 2 },
-  { module: 'billing', label: 'Billing', path: '/billing', group: 'Finance & Analytics', phase: 2 },
+  { module: 'billing', label: 'Billing & Statements', path: '/billing', group: 'Finance & Analytics', phase: 2 },
   { module: 'reports', label: 'Reports', path: '/reports', group: 'Finance & Analytics', phase: 2 },
 
   { module: 'users', label: 'Users & Access', path: '/users', group: 'Administration', phase: 1 },

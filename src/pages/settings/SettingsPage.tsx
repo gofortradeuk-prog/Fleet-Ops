@@ -155,6 +155,23 @@ export const SettingsPage: React.FC = () => {
             cfg.kmVarianceThresholdPct !== undefined
               ? Number(cfg.kmVarianceThresholdPct)
               : 10,
+          alertRepeatIntervalSec: Number(cfg.alertRepeatIntervalSec) || 25,
+          escalationMin: Number(cfg.escalationMin) || 3,
+          idleThresholdMin: Number(cfg.idleThresholdMin) || 30,
+          maxDutyHours: Number(cfg.maxDutyHours) || 12,
+          snoozeDurationMin: Number(cfg.snoozeDurationMin) || 5,
+          defaultSoundVolumePct:
+            cfg.defaultSoundVolumePct !== undefined ? Number(cfg.defaultSoundVolumePct) : 80,
+          allowDutyCompleteOnlyWhenAllDropped: cfg.allowDutyCompleteOnlyWhenAllDropped !== false,
+          billDeadKmPerRateCard: Boolean(cfg.billDeadKmPerRateCard),
+          taxiAutoApproveLimit:
+            cfg.taxiAutoApproveLimit !== undefined ? Number(cfg.taxiAutoApproveLimit) : 2000,
+          deductTaxiBeforeGst: Boolean(cfg.deductTaxiBeforeGst),
+          deductTaxiFromParentVendorToo: Boolean(cfg.deductTaxiFromParentVendorToo),
+          billClientUsingTaxiVehicleType: Boolean(cfg.billClientUsingTaxiVehicleType),
+          taxiDisputeWindowDays: Number(cfg.taxiDisputeWindowDays) || 7,
+          repeatDenialDelayAlertCount: Number(cfg.repeatDenialDelayAlertCount) || 3,
+          notifyEmployeesOnTaxiDeploy: cfg.notifyEmployeesOnTaxiDeploy !== false,
           guardRules: { ...DEFAULT_GUARD_RULES, ...(cfg.guardRules ?? {}) },
           vendorAllocations: cfg.vendorAllocations ?? [],
         });
@@ -1229,6 +1246,320 @@ export const SettingsPage: React.FC = () => {
                   }
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
                 />
+              </label>
+            </div>
+          </div>
+
+          {/* Supervisor Control Desk, Cab Free Alert & Dead Km Settings */}
+          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="border-b border-slate-100 pb-3">
+              <h2 className="text-base font-semibold text-slate-900">
+                Supervisor Control Desk &amp; Cab Free Alert Controls
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Configure Driver &apos;Duty Complete&apos; safety checks, popup siren cadence, admin escalation SLA, idle threshold, and dead km billing.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 text-sm">
+              <label className="block text-xs font-medium text-slate-700">
+                Alert Repeat (sec)
+                <input
+                  type="number"
+                  min={10}
+                  max={120}
+                  value={form.alertRepeatIntervalSec ?? 25}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      alertRepeatIntervalSec: Math.max(10, Math.min(120, Number(e.target.value) || 25)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Escalate to Admin (min)
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={form.escalationMin ?? 3}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      escalationMin: Math.max(1, Math.min(30, Number(e.target.value) || 3)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Idle Alert Threshold (min)
+                <input
+                  type="number"
+                  min={5}
+                  max={180}
+                  value={form.idleThresholdMin ?? 30}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      idleThresholdMin: Math.max(5, Math.min(180, Number(e.target.value) || 30)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Max Driver Duty (hrs)
+                <input
+                  type="number"
+                  min={6}
+                  max={18}
+                  value={form.maxDutyHours ?? 12}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      maxDutyHours: Math.max(6, Math.min(18, Number(e.target.value) || 12)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Snooze Duration (min)
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={form.snoozeDurationMin ?? 5}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      snoozeDurationMin: Math.max(1, Math.min(30, Number(e.target.value) || 5)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Default Sound Volume (%)
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={form.defaultSoundVolumePct ?? 80}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      defaultSoundVolumePct: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 text-sm pt-2">
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  checked={form.allowDutyCompleteOnlyWhenAllDropped !== false}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, allowDutyCompleteOnlyWhenAllDropped: e.target.checked }))
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span>
+                  <strong className="block text-slate-800">
+                    Require all employees Dropped / No-show before Duty Complete
+                  </strong>
+                  <span className="text-xs text-slate-500">
+                    Blocks driver &apos;DUTY COMPLETE&apos; button until every passenger on the active trip is resolved.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.billDeadKmPerRateCard)}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, billDeadKmPerRateCard: e.target.checked }))
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span>
+                  <strong className="block text-slate-800">
+                    Bill Dead Km (repositioning km) per Rate Card extra-km rate
+                  </strong>
+                  <span className="text-xs text-slate-500">
+                    Off by default: dead km is tracked for SLA &amp; efficiency reporting without adding charges unless enabled here.
+                  </span>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          {/* Replacement Taxi & Cab Deduction Rules (Phase 9D) */}
+          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="border-b border-slate-100 pb-3">
+              <h2 className="text-base font-semibold text-slate-900">
+                Replacement Taxi &amp; Cab Deduction Rules
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Configure deduction auto-approval limits, GST ordering, parent vendor liability,
+                client billing vehicle type, vendor dispute window, and repeat-offender alerts.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 text-sm">
+              <label className="block text-xs font-medium text-slate-700">
+                Auto-Approve Deduction Up To (₹)
+                <input
+                  type="number"
+                  min={0}
+                  max={50000}
+                  value={form.taxiAutoApproveLimit ?? 2000}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      taxiAutoApproveLimit: Math.max(0, Number(e.target.value) || 0),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+                <span className="mt-1 block text-[11px] text-slate-400">
+                  Deductions above this require Admin approval (0 = always require approval).
+                </span>
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Vendor Dispute Window (Days)
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={form.taxiDisputeWindowDays ?? 7}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      taxiDisputeWindowDays: Math.max(1, Math.min(60, Number(e.target.value) || 7)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+                <span className="mt-1 block text-[11px] text-slate-400">
+                  Days after trip date during which a vendor can contest a cab deduction.
+                </span>
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Repeat Offender Alert Threshold (per month)
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={form.repeatDenialDelayAlertCount ?? 3}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      repeatDenialDelayAlertCount: Math.max(
+                        1,
+                        Math.min(30, Number(e.target.value) || 3)
+                      ),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+                <span className="mt-1 block text-[11px] text-slate-400">
+                  Alerts Admin when a cab or driver reaches this many denials/delays in a month.
+                </span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 text-sm pt-2">
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.deductTaxiBeforeGst)}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, deductTaxiBeforeGst: e.target.checked }))
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span>
+                  <strong className="block text-slate-800">Deduct Taxi Amount Before GST</strong>
+                  <span className="text-xs text-slate-500">
+                    When checked, approved cab deductions reduce the taxable subtotal before GST &amp;
+                    TDS; unchecked deducts after GST (credit note style).
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.deductTaxiFromParentVendorToo)}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, deductTaxiFromParentVendorToo: e.target.checked }))
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span>
+                  <strong className="block text-slate-800">
+                    Also Mirror Sub-vendor Deductions on Parent Vendor Statement
+                  </strong>
+                  <span className="text-xs text-slate-500">
+                    Includes sub-vendor cab deductions in the parent primary vendor&apos;s billing
+                    statement when we pay through the parent vendor.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.billClientUsingTaxiVehicleType)}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, billClientUsingTaxiVehicleType: e.target.checked }))
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span>
+                  <strong className="block text-slate-800">
+                    Bill Client Using Replacement Taxi Vehicle Type (When Higher)
+                  </strong>
+                  <span className="text-xs text-slate-500">
+                    Off by default: client is billed at original planned vehicle rate unless
+                    upgraded taxi rate billing is agreed.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  checked={form.notifyEmployeesOnTaxiDeploy !== false}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, notifyEmployeesOnTaxiDeploy: e.target.checked }))
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span>
+                  <strong className="block text-slate-800">
+                    Prepare Employee &apos;Updated Cab Details&apos; Notifications
+                  </strong>
+                  <span className="text-xs text-slate-500">
+                    Generates copyable / WhatsApp / SMS messages with replacement taxi details for
+                    every employee on the trip.
+                  </span>
+                </span>
               </label>
             </div>
           </div>

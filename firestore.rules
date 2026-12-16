@@ -58,12 +58,16 @@ service cloud.firestore {
       return get(userDocPath(callerEmail())).data;
     }
 
+    function isActiveUserDoc(u) {
+      return u.status == 'active'
+        && u.isActive == true
+        && u.isDeleted == false;
+    }
+
     function isCallerActive() {
       return isVerifiedUser()
         && callerExists()
-        && callerDoc().status == 'active'
-        && callerDoc().isActive == true
-        && callerDoc().isDeleted == false;
+        && isActiveUserDoc(callerDoc());
     }
 
     function isDriverIdentityUser() {
@@ -142,15 +146,19 @@ service cloud.firestore {
         && callerDoc().orgType == 'subvendor';
     }
 
-    function hasModulePermission(module, action) {
-      return isSuperAdmin() || (
-        isCallerActive()
-        && callerDoc().permissions is map
-        && module in callerDoc().permissions
-        && callerDoc().permissions[module] is map
-        && action in callerDoc().permissions[module]
-        && callerDoc().permissions[module][action] == true
+    function hasPerm(module, action) {
+      let u = callerDoc();
+      return u.role == 'SUPER_ADMIN' || (
+        u.permissions is map
+        && module in u.permissions
+        && u.permissions[module] is map
+        && action in u.permissions[module]
+        && u.permissions[module][action] == true
       );
+    }
+
+    function hasModulePermission(module, action) {
+      return isCallerActive() && hasPerm(module, action);
     }
 
     function isUserInCallerScope(targetData) {
@@ -209,6 +217,7 @@ service cloud.firestore {
       return role in [
         'SUPER_ADMIN',
         'ADMIN',
+        'SUPERVISOR_DISPATCHER',
         'ROSTER_PLANNER',
         'BILLING_MANAGER',
         'COMPLIANCE_MANAGER',
@@ -254,6 +263,8 @@ service cloud.firestore {
           'orgId',
           'orgName',
           'parentVendorId',
+          'assignedClientIds',
+          'assignedVendorIds',
           'permissions',
           'status',
           'photoUrl',
@@ -274,8 +285,10 @@ service cloud.firestore {
         && isValidId(data.orgId)
         && data.orgName is string && data.orgName.size() >= 1 && data.orgName.size() <= 120
         && (data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (!('assignedClientIds' in data) || (data.assignedClientIds is list && data.assignedClientIds.size() <= 100))
+        && (!('assignedVendorIds' in data) || (data.assignedVendorIds is list && data.assignedVendorIds.size() <= 100))
         && data.permissions is map
-        && data.permissions.size() <= 20
+        && data.permissions.size() <= 32
         && data.status in ['active', 'inactive']
         && (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 512))
         && data.isActive is bool
@@ -349,18 +362,22 @@ service cloud.firestore {
 
       allow list: if isCallerActive()
         && (
-          (hasModulePermission('users', 'view') && isUserInCallerScope(existing()))
+          (hasPerm('users', 'view') && isUserInCallerScope(existing()))
           || (callerDoc().orgType == 'platform'
-              && (hasModulePermission('compliance', 'view')
-                  || hasModulePermission('compliance', 'approve')
-                  || hasModulePermission('compliance', 'edit')
-                  || hasModulePermission('roster', 'create')
-                  || hasModulePermission('roster', 'edit')
-                  || hasModulePermission('roster', 'approve')
-                  || hasModulePermission('trips', 'edit')
-                  || hasModulePermission('trips', 'approve'))
+              && (hasPerm('compliance', 'view')
+                  || hasPerm('compliance', 'approve')
+                  || hasPerm('compliance', 'edit')
+                  || hasPerm('roster', 'create')
+                  || hasPerm('roster', 'edit')
+                  || hasPerm('roster', 'approve')
+                  || hasPerm('trips', 'edit')
+                  || hasPerm('trips', 'approve')
+                  || hasPerm('controlDesk', 'view')
+                  || hasPerm('controlDesk', 'edit')
+                  || hasPerm('taxi', 'create')
+                  || hasPerm('taxi', 'approve'))
               && (existing().orgType in ['client', 'vendor', 'subvendor']
-                  || existing().role in ['COMPLIANCE_MANAGER', 'ADMIN', 'SUPER_ADMIN']))
+                  || existing().role in ['COMPLIANCE_MANAGER', 'SUPERVISOR_DISPATCHER', 'BILLING_MANAGER', 'ADMIN', 'SUPER_ADMIN']))
         );
 
       allow create: if isVerifiedUser()
@@ -429,6 +446,8 @@ service cloud.firestore {
               'orgId',
               'orgName',
               'parentVendorId',
+              'assignedClientIds',
+              'assignedVendorIds',
               'permissions',
               'status',
               'isActive',
@@ -596,7 +615,7 @@ service cloud.firestore {
           || (isCallerActive()
               && (
                 isPlatformAdmin()
-                || (callerDoc().orgType == 'platform' && (hasModulePermission('clients', 'view') || hasModulePermission('sitesZones', 'view') || hasModulePermission('users', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view')))
+                || (callerDoc().orgType == 'platform' && (hasPerm('clients', 'view') || hasPerm('sitesZones', 'view') || hasPerm('users', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('rateCards', 'view') || hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('compliance', 'view') || hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('settings', 'view')))
                 || (callerDoc().orgType == 'client' && callerDoc().orgId == clientId)
                 || isVendorAssignedToClient(clientId)
               ))
@@ -606,7 +625,7 @@ service cloud.firestore {
         || (isCallerActive()
             && (
               isPlatformAdmin()
-              || (callerDoc().orgType == 'platform' && (hasModulePermission('clients', 'view') || hasModulePermission('sitesZones', 'view') || hasModulePermission('users', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view')))
+              || (callerDoc().orgType == 'platform' && (hasPerm('clients', 'view') || hasPerm('sitesZones', 'view') || hasPerm('users', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('rateCards', 'view') || hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('compliance', 'view') || hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('settings', 'view')))
               || (callerDoc().orgType == 'client' && existing().id == callerDoc().orgId)
               || isVendorAssignedToClient(existing().id)
             ));
@@ -619,7 +638,7 @@ service cloud.firestore {
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid
         && callerDoc().orgType == 'platform'
-        && (hasModulePermission('clients', 'create') || (isPlatformAdmin() && hasModulePermission('users', 'create')));
+        && (hasPerm('clients', 'create') || (isPlatformAdmin() && hasPerm('users', 'create')));
 
       allow update: if isCallerActive()
         && isValidId(clientId)
@@ -631,8 +650,8 @@ service cloud.firestore {
         && incoming().updatedBy == request.auth.uid
         && callerDoc().orgType == 'platform'
         && (
-          hasModulePermission('clients', 'edit')
-          || (hasModulePermission('clients', 'delete') && isStatusToggleOnly())
+          hasPerm('clients', 'edit')
+          || (hasPerm('clients', 'delete') && isStatusToggleOnly())
         );
 
       allow delete: if false;
@@ -697,12 +716,12 @@ service cloud.firestore {
         && (
           isCompliantActiveDriver()
           || (isClientMasterReadable(existing().clientId)
-              && (hasModulePermission('sitesZones', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')))
+              && (hasPerm('sitesZones', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('rateCards', 'view') || hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view')))
         );
 
       allow list: if isCompliantActiveDriver()
         || (isClientMasterReadable(existing().clientId)
-            && (hasModulePermission('sitesZones', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')));
+            && (hasPerm('sitesZones', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('rateCards', 'view') || hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view')));
 
       allow create: if isCallerActive()
         && isValidId(siteId)
@@ -712,7 +731,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid
-        && hasModulePermission('sitesZones', 'create')
+        && hasPerm('sitesZones', 'create')
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId));
 
       allow update: if isCallerActive()
@@ -725,8 +744,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid
         && (
-          hasModulePermission('sitesZones', 'edit')
-          || (hasModulePermission('sitesZones', 'delete') && isStatusToggleOnly())
+          hasPerm('sitesZones', 'edit')
+          || (hasPerm('sitesZones', 'delete') && isStatusToggleOnly())
         )
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId));
 
@@ -792,10 +811,10 @@ service cloud.firestore {
     match /zones/{zoneId} {
       allow get: if isValidId(zoneId)
         && isClientMasterReadable(existing().clientId)
-        && (hasModulePermission('sitesZones', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('billing', 'view'));
+        && (hasPerm('sitesZones', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('employees', 'view') || hasPerm('rateCards', 'view') || hasPerm('vehicles', 'view') || hasPerm('roster', 'view') || hasPerm('billing', 'view'));
 
       allow list: if isClientMasterReadable(existing().clientId)
-        && (hasModulePermission('sitesZones', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('billing', 'view'));
+        && (hasPerm('sitesZones', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('employees', 'view') || hasPerm('rateCards', 'view') || hasPerm('vehicles', 'view') || hasPerm('roster', 'view') || hasPerm('billing', 'view'));
 
       allow create: if isCallerActive()
         && isValidId(zoneId)
@@ -805,7 +824,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid
-        && hasModulePermission('sitesZones', 'create')
+        && hasPerm('sitesZones', 'create')
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId));
 
       allow update: if isCallerActive()
@@ -818,8 +837,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid
         && (
-          hasModulePermission('sitesZones', 'edit')
-          || (hasModulePermission('sitesZones', 'delete') && isStatusToggleOnly())
+          hasPerm('sitesZones', 'edit')
+          || (hasPerm('sitesZones', 'delete') && isStatusToggleOnly())
         )
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId));
 
@@ -885,12 +904,12 @@ service cloud.firestore {
         && (
           isCompliantActiveDriver()
           || (isClientMasterReadable(existing().clientId)
-              && (hasModulePermission('sitesZones', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')))
+              && (hasPerm('sitesZones', 'view') || hasPerm('rateCards', 'view') || hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view')))
         );
 
       allow list: if isCompliantActiveDriver()
         || (isClientMasterReadable(existing().clientId)
-            && (hasModulePermission('sitesZones', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')));
+            && (hasPerm('sitesZones', 'view') || hasPerm('rateCards', 'view') || hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view')));
 
       allow create: if isCallerActive()
         && isValidId(shiftId)
@@ -900,7 +919,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid
-        && hasModulePermission('sitesZones', 'create')
+        && hasPerm('sitesZones', 'create')
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId));
 
       allow update: if isCallerActive()
@@ -913,8 +932,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid
         && (
-          hasModulePermission('sitesZones', 'edit')
-          || (hasModulePermission('sitesZones', 'delete') && isStatusToggleOnly())
+          hasPerm('sitesZones', 'edit')
+          || (hasPerm('sitesZones', 'delete') && isStatusToggleOnly())
         )
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId));
 
@@ -976,11 +995,11 @@ service cloud.firestore {
           isCompliantActiveDriver()
           || (isCallerActive()
               && (
-                hasModulePermission('sitesZones', 'view')
-                || hasModulePermission('vehicles', 'view')
-                || hasModulePermission('rateCards', 'view')
-                || hasModulePermission('roster', 'view')
-                || hasModulePermission('trips', 'view')
+                hasPerm('sitesZones', 'view')
+                || hasPerm('vehicles', 'view')
+                || hasPerm('rateCards', 'view')
+                || hasPerm('roster', 'view')
+                || hasPerm('trips', 'view')
               ))
         );
 
@@ -989,11 +1008,11 @@ service cloud.firestore {
           isCompliantActiveDriver()
           || (isCallerActive()
               && (
-                hasModulePermission('sitesZones', 'view')
-                || hasModulePermission('vehicles', 'view')
-                || hasModulePermission('rateCards', 'view')
-                || hasModulePermission('roster', 'view')
-                || hasModulePermission('trips', 'view')
+                hasPerm('sitesZones', 'view')
+                || hasPerm('vehicles', 'view')
+                || hasPerm('rateCards', 'view')
+                || hasPerm('roster', 'view')
+                || hasPerm('trips', 'view')
               ))
         );
 
@@ -1005,7 +1024,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid
-        && hasModulePermission('sitesZones', 'create');
+        && hasPerm('sitesZones', 'create');
 
       allow update: if isCallerActive()
         && isValidId(vehicleTypeId)
@@ -1017,8 +1036,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid
         && (
-          hasModulePermission('sitesZones', 'edit')
-          || (hasModulePermission('sitesZones', 'delete') && isStatusToggleOnly())
+          hasPerm('sitesZones', 'edit')
+          || (hasPerm('sitesZones', 'delete') && isStatusToggleOnly())
         );
 
       allow delete: if false;
@@ -1108,8 +1127,8 @@ service cloud.firestore {
         && isValidId(vendorId)
         && (
           isPlatformAdmin()
-          || (callerDoc().orgType == 'platform' && (hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('users', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view')))
-          || (callerDoc().orgType == 'client' && (hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view')) && 'clientIds' in existing() && callerDoc().orgId in existing().clientIds)
+          || (callerDoc().orgType == 'platform' && (hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('users', 'view') || hasPerm('rateCards', 'view') || hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('settings', 'view')))
+          || (callerDoc().orgType == 'client' && (hasPerm('roster', 'view') || hasPerm('settings', 'view')) && 'clientIds' in existing() && callerDoc().orgId in existing().clientIds)
           || callerDoc().orgId == vendorId
           || (callerDoc().orgType == 'vendor' && existing().parentVendorId == callerDoc().orgId)
         );
@@ -1117,8 +1136,8 @@ service cloud.firestore {
       allow list: if isCallerActive()
         && (
           isPlatformAdmin()
-          || (callerDoc().orgType == 'platform' && (hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('users', 'view') || hasModulePermission('rateCards', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view')))
-          || (callerDoc().orgType == 'client' && (hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view')) && 'clientIds' in existing() && callerDoc().orgId in existing().clientIds)
+          || (callerDoc().orgType == 'platform' && (hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('users', 'view') || hasPerm('rateCards', 'view') || hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('settings', 'view')))
+          || (callerDoc().orgType == 'client' && (hasPerm('roster', 'view') || hasPerm('settings', 'view')) && 'clientIds' in existing() && callerDoc().orgId in existing().clientIds)
           || (callerDoc().orgType == 'vendor' && (existing().id == callerDoc().orgId || existing().parentVendorId == callerDoc().orgId))
           || (callerDoc().orgType == 'subvendor' && existing().id == callerDoc().orgId)
         );
@@ -1133,11 +1152,11 @@ service cloud.firestore {
         && (
           (incoming().level == 'vendor'
               && callerDoc().orgType == 'platform'
-              && (hasModulePermission('vendors', 'create') || (isPlatformAdmin() && hasModulePermission('users', 'create'))))
+              && (hasPerm('vendors', 'create') || (isPlatformAdmin() && hasPerm('users', 'create'))))
           || (incoming().level == 'subvendor'
               && (
-                (callerDoc().orgType == 'platform' && (hasModulePermission('subVendors', 'create') || (isPlatformAdmin() && hasModulePermission('users', 'create'))))
-                || (isVendorAdmin() && hasModulePermission('subVendors', 'create') && incoming().parentVendorId == callerDoc().orgId)
+                (callerDoc().orgType == 'platform' && (hasPerm('subVendors', 'create') || (isPlatformAdmin() && hasPerm('users', 'create'))))
+                || (isVendorAdmin() && hasPerm('subVendors', 'create') && incoming().parentVendorId == callerDoc().orgId)
               ))
         );
 
@@ -1154,21 +1173,21 @@ service cloud.firestore {
         && (
           (callerDoc().orgType == 'platform'
               && (
-                hasModulePermission('vendors', 'edit')
-                || ((hasModulePermission('vendors', 'delete') || hasModulePermission('vendors', 'approve')) && isStatusToggleOnly())
+                hasPerm('vendors', 'edit')
+                || ((hasPerm('vendors', 'delete') || hasPerm('vendors', 'approve')) && isStatusToggleOnly())
               ))
           || (existing().level == 'subvendor'
               && callerDoc().orgType == 'platform'
               && (
-                hasModulePermission('subVendors', 'edit')
-                || ((hasModulePermission('subVendors', 'delete') || hasModulePermission('subVendors', 'approve')) && isStatusToggleOnly())
+                hasPerm('subVendors', 'edit')
+                || ((hasPerm('subVendors', 'delete') || hasPerm('subVendors', 'approve')) && isStatusToggleOnly())
               ))
           || (existing().level == 'subvendor'
               && isVendorAdmin()
               && existing().parentVendorId == callerDoc().orgId
               && (
-                hasModulePermission('subVendors', 'edit')
-                || (hasModulePermission('subVendors', 'delete') && isStatusToggleOnly())
+                hasPerm('subVendors', 'edit')
+                || (hasPerm('subVendors', 'delete') && isStatusToggleOnly())
               ))
         );
 
@@ -1252,12 +1271,12 @@ service cloud.firestore {
 
     function isDocumentInCallerScope(data) {
       return (callerDoc().orgType == 'platform'
-          && (hasModulePermission('vendors', 'view')
-              || hasModulePermission('subVendors', 'view')
-              || hasModulePermission('compliance', 'view')
-              || hasModulePermission('vehicles', 'view')
-              || hasModulePermission('drivers', 'view')
-              || hasModulePermission('guards', 'view')))
+          && (hasPerm('vendors', 'view')
+              || hasPerm('subVendors', 'view')
+              || hasPerm('compliance', 'view')
+              || hasPerm('vehicles', 'view')
+              || hasPerm('drivers', 'view')
+              || hasPerm('guards', 'view')))
         || (callerDoc().orgType == 'vendor'
             && (data.ownerVendorId == callerDoc().orgId || data.parentVendorId == callerDoc().orgId))
         || (callerDoc().orgType == 'subvendor'
@@ -1300,49 +1319,49 @@ service cloud.firestore {
             && (
               (callerDoc().orgType == 'platform'
                   && incoming().status in ['Uploaded', 'Pending']
-                  && (hasModulePermission('vendors', 'create')
-                      || hasModulePermission('vendors', 'edit')
-                      || hasModulePermission('subVendors', 'create')
-                      || hasModulePermission('subVendors', 'edit')
-                      || hasModulePermission('vehicles', 'create')
-                      || hasModulePermission('vehicles', 'edit')
-                      || hasModulePermission('drivers', 'create')
-                      || hasModulePermission('drivers', 'edit')
-                      || hasModulePermission('guards', 'create')
-                      || hasModulePermission('guards', 'edit')
-                      || hasModulePermission('compliance', 'create')
-                      || hasModulePermission('compliance', 'edit')))
+                  && (hasPerm('vendors', 'create')
+                      || hasPerm('vendors', 'edit')
+                      || hasPerm('subVendors', 'create')
+                      || hasPerm('subVendors', 'edit')
+                      || hasPerm('vehicles', 'create')
+                      || hasPerm('vehicles', 'edit')
+                      || hasPerm('drivers', 'create')
+                      || hasPerm('drivers', 'edit')
+                      || hasPerm('guards', 'create')
+                      || hasPerm('guards', 'edit')
+                      || hasPerm('compliance', 'create')
+                      || hasPerm('compliance', 'edit')))
               || (callerDoc().orgType == 'vendor'
                   && incoming().status in ['Uploaded', 'Pending']
                   && (!('reviewedBy' in incoming()) || incoming().reviewedBy == null)
                   && (incoming().ownerVendorId == callerDoc().orgId || incoming().parentVendorId == callerDoc().orgId)
-                  && (hasModulePermission('subVendors', 'create')
-                      || hasModulePermission('subVendors', 'edit')
-                      || hasModulePermission('vehicles', 'create')
-                      || hasModulePermission('vehicles', 'edit')
-                      || hasModulePermission('drivers', 'create')
-                      || hasModulePermission('drivers', 'edit')
-                      || hasModulePermission('guards', 'create')
-                      || hasModulePermission('guards', 'edit')
-                      || hasModulePermission('compliance', 'create')
-                      || hasModulePermission('compliance', 'edit')))
+                  && (hasPerm('subVendors', 'create')
+                      || hasPerm('subVendors', 'edit')
+                      || hasPerm('vehicles', 'create')
+                      || hasPerm('vehicles', 'edit')
+                      || hasPerm('drivers', 'create')
+                      || hasPerm('drivers', 'edit')
+                      || hasPerm('guards', 'create')
+                      || hasPerm('guards', 'edit')
+                      || hasPerm('compliance', 'create')
+                      || hasPerm('compliance', 'edit')))
               || (callerDoc().orgType == 'subvendor'
                   && incoming().status in ['Uploaded', 'Pending']
                   && (!('reviewedBy' in incoming()) || incoming().reviewedBy == null)
                   && incoming().ownerVendorId == callerDoc().orgId
-                  && (hasModulePermission('compliance', 'create')
-                      || hasModulePermission('compliance', 'edit')
-                      || hasModulePermission('vehicles', 'create')
-                      || hasModulePermission('vehicles', 'edit')
-                      || hasModulePermission('drivers', 'create')
-                      || hasModulePermission('drivers', 'edit')
-                      || hasModulePermission('guards', 'create')
-                      || hasModulePermission('guards', 'edit')))
+                  && (hasPerm('compliance', 'create')
+                      || hasPerm('compliance', 'edit')
+                      || hasPerm('vehicles', 'create')
+                      || hasPerm('vehicles', 'edit')
+                      || hasPerm('drivers', 'create')
+                      || hasPerm('drivers', 'edit')
+                      || hasPerm('guards', 'create')
+                      || hasPerm('guards', 'edit')))
               || (callerDoc().orgType == 'client'
                   && incoming().entityType == 'guard'
                   && incoming().status in ['Uploaded', 'Pending']
                   && incoming().ownerVendorId == callerDoc().orgId
-                  && (hasModulePermission('guards', 'create') || hasModulePermission('guards', 'edit')))
+                  && (hasPerm('guards', 'create') || hasPerm('guards', 'edit')))
             )
           )
         );
@@ -1360,28 +1379,28 @@ service cloud.firestore {
         && incoming().updatedBy == request.auth.uid
         && (
           (callerDoc().orgType == 'platform'
-              && (hasModulePermission('vendors', 'approve')
-                  || hasModulePermission('subVendors', 'approve')
-                  || hasModulePermission('vehicles', 'approve')
-                  || hasModulePermission('drivers', 'approve')
-                  || hasModulePermission('guards', 'approve')
-                  || hasModulePermission('compliance', 'approve')
-                  || hasModulePermission('compliance', 'edit')))
+              && (hasPerm('vendors', 'approve')
+                  || hasPerm('subVendors', 'approve')
+                  || hasPerm('vehicles', 'approve')
+                  || hasPerm('drivers', 'approve')
+                  || hasPerm('guards', 'approve')
+                  || hasPerm('compliance', 'approve')
+                  || hasPerm('compliance', 'edit')))
           || (callerDoc().orgType == 'vendor'
               && incoming().status in ['Uploaded', 'Pending', 'Expired']
               && (existing().ownerVendorId == callerDoc().orgId || existing().parentVendorId == callerDoc().orgId)
-              && (hasModulePermission('subVendors', 'edit')
-                  || hasModulePermission('vehicles', 'edit')
-                  || hasModulePermission('drivers', 'edit')
-                  || hasModulePermission('guards', 'edit')
-                  || hasModulePermission('compliance', 'edit')))
+              && (hasPerm('subVendors', 'edit')
+                  || hasPerm('vehicles', 'edit')
+                  || hasPerm('drivers', 'edit')
+                  || hasPerm('guards', 'edit')
+                  || hasPerm('compliance', 'edit')))
           || (callerDoc().orgType == 'subvendor'
               && incoming().status in ['Uploaded', 'Pending', 'Expired']
               && existing().ownerVendorId == callerDoc().orgId
-              && (hasModulePermission('compliance', 'edit')
-                  || hasModulePermission('vehicles', 'edit')
-                  || hasModulePermission('drivers', 'edit')
-                  || hasModulePermission('guards', 'edit')))
+              && (hasPerm('compliance', 'edit')
+                  || hasPerm('vehicles', 'edit')
+                  || hasPerm('drivers', 'edit')
+                  || hasPerm('guards', 'edit')))
         );
 
       allow delete: if false;
@@ -1441,31 +1460,31 @@ service cloud.firestore {
     match /complianceDocTypes/{docTypeId} {
       allow get: if isCallerActive()
         && isValidId(docTypeId)
-        && (hasModulePermission('compliance', 'view')
-            || hasModulePermission('vendors', 'view')
-            || hasModulePermission('subVendors', 'view')
-            || hasModulePermission('vehicles', 'view')
-            || hasModulePermission('drivers', 'view')
-            || hasModulePermission('guards', 'view')
-            || hasModulePermission('settings', 'view'));
+        && (hasPerm('compliance', 'view')
+            || hasPerm('vendors', 'view')
+            || hasPerm('subVendors', 'view')
+            || hasPerm('vehicles', 'view')
+            || hasPerm('drivers', 'view')
+            || hasPerm('guards', 'view')
+            || hasPerm('settings', 'view'));
 
       allow list: if isCallerActive()
-        && (hasModulePermission('compliance', 'view')
-            || hasModulePermission('vendors', 'view')
-            || hasModulePermission('subVendors', 'view')
-            || hasModulePermission('vehicles', 'view')
-            || hasModulePermission('drivers', 'view')
-            || hasModulePermission('guards', 'view')
-            || hasModulePermission('settings', 'view'));
+        && (hasPerm('compliance', 'view')
+            || hasPerm('vendors', 'view')
+            || hasPerm('subVendors', 'view')
+            || hasPerm('vehicles', 'view')
+            || hasPerm('drivers', 'view')
+            || hasPerm('guards', 'view')
+            || hasPerm('settings', 'view'));
 
       allow create: if isCallerActive()
         && isValidId(docTypeId)
         && isValidComplianceDocType(incoming(), docTypeId)
         && callerDoc().orgType == 'platform'
-        && (hasModulePermission('compliance', 'create')
-            || hasModulePermission('compliance', 'edit')
-            || hasModulePermission('settings', 'create')
-            || hasModulePermission('settings', 'edit'))
+        && (hasPerm('compliance', 'create')
+            || hasPerm('compliance', 'edit')
+            || hasPerm('settings', 'create')
+            || hasPerm('settings', 'edit'))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().createdBy == request.auth.uid
@@ -1475,9 +1494,9 @@ service cloud.firestore {
         && isValidId(docTypeId)
         && isValidComplianceDocType(incoming(), docTypeId)
         && callerDoc().orgType == 'platform'
-        && (hasModulePermission('compliance', 'edit')
-            || (hasModulePermission('compliance', 'delete') && isStatusToggleOnly())
-            || hasModulePermission('settings', 'edit'))
+        && (hasPerm('compliance', 'edit')
+            || (hasPerm('compliance', 'delete') && isStatusToggleOnly())
+            || hasPerm('settings', 'edit'))
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
@@ -1493,7 +1512,7 @@ service cloud.firestore {
     // Sub-vendors NEVER see CLIENT or VENDOR rate cards.
     // -------------------------------------------------------------------------
     function isRateCardReadable(data) {
-      return hasModulePermission('rateCards', 'view') && (
+      return hasPerm('rateCards', 'view') && (
         callerDoc().orgType == 'platform'
         || (callerDoc().orgType == 'client'
             && data.type == 'CLIENT'
@@ -1588,14 +1607,14 @@ service cloud.firestore {
       allow create: if isCallerActive()
         && isValidId(rateCardId)
         && isValidRateCard(incoming(), rateCardId)
-        && hasModulePermission('rateCards', 'create')
+        && hasPerm('rateCards', 'create')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid
         && (
           incoming().status == 'Draft'
-          || (incoming().status == 'Active' && (hasModulePermission('rateCards', 'approve') || hasModulePermission('rateCards', 'create')))
+          || (incoming().status == 'Active' && (hasPerm('rateCards', 'approve') || hasPerm('rateCards', 'create')))
         )
         && (
           callerDoc().orgType == 'platform'
@@ -1609,9 +1628,9 @@ service cloud.firestore {
         && isValidId(rateCardId)
         && isValidRateCard(incoming(), rateCardId)
         && (
-          hasModulePermission('rateCards', 'edit')
-          || hasModulePermission('rateCards', 'approve')
-          || (hasModulePermission('rateCards', 'create') && incoming().status == 'Expired')
+          hasPerm('rateCards', 'edit')
+          || hasPerm('rateCards', 'approve')
+          || (hasPerm('rateCards', 'create') && incoming().status == 'Expired')
         )
         && incoming().id == existing().id
         && incoming().type == existing().type
@@ -1759,18 +1778,18 @@ service cloud.firestore {
         isVehicleAccessibleToDriver(existing())
         || (isCallerActive()
             && isVendorAssetInScope(existing())
-            && (hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')))
+            && (hasPerm('vehicles', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view') || hasPerm('controlDesk', 'view')))
       );
 
       allow list: if isVehicleAccessibleToDriver(existing())
         || (isCallerActive()
             && isVendorAssetInScope(existing())
-            && (hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')));
+            && (hasPerm('vehicles', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view') || hasPerm('controlDesk', 'view')));
 
       allow create: if isCallerActive()
         && isValidId(vehicleId)
         && isValidVehicle(incoming(), vehicleId)
-        && hasModulePermission('vehicles', 'create')
+        && hasPerm('vehicles', 'create')
         && exists(vendorDocPath(incoming().ownerVendorId))
         && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId)
         && incoming().createdAt == request.time
@@ -1800,10 +1819,10 @@ service cloud.firestore {
           || (
             isCallerActive()
             && (
-              hasModulePermission('vehicles', 'edit')
-              || (hasModulePermission('vehicles', 'delete') && isStatusToggleOnly())
-              || hasModulePermission('compliance', 'approve')
-              || hasModulePermission('compliance', 'edit')
+              hasPerm('vehicles', 'edit')
+              || (hasPerm('vehicles', 'delete') && isStatusToggleOnly())
+              || hasPerm('compliance', 'approve')
+              || hasPerm('compliance', 'edit')
             )
             && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId)
             && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId)
@@ -1904,18 +1923,18 @@ service cloud.firestore {
         matchesCallerDriverDoc(existing())
         || (isCallerActive()
             && isVendorAssetInScope(existing())
-            && (hasModulePermission('drivers', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')))
+            && (hasPerm('drivers', 'view') || hasPerm('vehicles', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view')))
       );
 
       allow list: if matchesCallerDriverDoc(existing())
         || (isCallerActive()
             && isVendorAssetInScope(existing())
-            && (hasModulePermission('drivers', 'view') || hasModulePermission('vehicles', 'view') || hasModulePermission('vendors', 'view') || hasModulePermission('subVendors', 'view') || hasModulePermission('compliance', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view')));
+            && (hasPerm('drivers', 'view') || hasPerm('vehicles', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view')));
 
       allow create: if isCallerActive()
         && isValidId(driverId)
         && isValidDriver(incoming(), driverId)
-        && hasModulePermission('drivers', 'create')
+        && hasPerm('drivers', 'create')
         && exists(vendorDocPath(incoming().ownerVendorId))
         && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId)
         && incoming().createdAt == request.time
@@ -1945,11 +1964,11 @@ service cloud.firestore {
           || (
             isCallerActive()
             && (
-              hasModulePermission('drivers', 'edit')
-              || (hasModulePermission('drivers', 'delete') && isStatusToggleOnly())
-              || hasModulePermission('vehicles', 'edit')
-              || hasModulePermission('compliance', 'approve')
-              || hasModulePermission('compliance', 'edit')
+              hasPerm('drivers', 'edit')
+              || (hasPerm('drivers', 'delete') && isStatusToggleOnly())
+              || hasPerm('vehicles', 'edit')
+              || hasPerm('compliance', 'approve')
+              || hasPerm('compliance', 'edit')
             )
             && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId)
             && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId)
@@ -2022,13 +2041,13 @@ service cloud.firestore {
         (isCompliantActiveDriver() && existing().driverId == activeDriverId())
         || (isCallerActive()
             && isVendorAssetInScope(existing())
-            && (hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('trips', 'view')))
+            && (hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('trips', 'view')))
       );
 
       allow list: if (isCompliantActiveDriver() && existing().driverId == activeDriverId())
         || (isCallerActive()
             && isVendorAssetInScope(existing())
-            && (hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('trips', 'view')));
+            && (hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('trips', 'view')));
 
       allow create: if isValidId(mappingId)
         && isValidDriverVehicleMapping(incoming(), mappingId)
@@ -2041,7 +2060,7 @@ service cloud.firestore {
             && incoming().driverId == activeDriverId()
             && incoming().mappingType == 'DAILY_DUTY_CHECKIN')
           || (isCallerActive()
-              && (hasModulePermission('vehicles', 'create') || hasModulePermission('vehicles', 'edit') || hasModulePermission('drivers', 'create') || hasModulePermission('drivers', 'edit'))
+              && (hasPerm('vehicles', 'create') || hasPerm('vehicles', 'edit') || hasPerm('drivers', 'create') || hasPerm('drivers', 'edit'))
               && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId))
         );
 
@@ -2059,7 +2078,7 @@ service cloud.firestore {
             && existing().driverId == activeDriverId()
             && existing().mappingType == 'DAILY_DUTY_CHECKIN')
           || (isCallerActive()
-              && (hasModulePermission('vehicles', 'edit') || hasModulePermission('drivers', 'edit'))
+              && (hasPerm('vehicles', 'edit') || hasPerm('drivers', 'edit'))
               && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId))
         );
 
@@ -2122,16 +2141,16 @@ service cloud.firestore {
       allow get: if isCallerActive()
         && isValidId(availabilityId)
         && (isVendorAssetInScope(existing()) || (callerDoc().orgType == 'client' && existing().assetType == 'guard' && existing().ownerVendorId == callerDoc().orgId))
-        && (hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('guards', 'view') || hasModulePermission('roster', 'view'));
+        && (hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('guards', 'view') || hasPerm('roster', 'view'));
 
       allow list: if isCallerActive()
         && (isVendorAssetInScope(existing()) || (callerDoc().orgType == 'client' && existing().assetType == 'guard' && existing().ownerVendorId == callerDoc().orgId))
-        && (hasModulePermission('vehicles', 'view') || hasModulePermission('drivers', 'view') || hasModulePermission('guards', 'view') || hasModulePermission('roster', 'view'));
+        && (hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('guards', 'view') || hasPerm('roster', 'view'));
 
       allow create: if isCallerActive()
         && isValidId(availabilityId)
         && isValidFleetAvailability(incoming(), availabilityId)
-        && (hasModulePermission('vehicles', 'create') || hasModulePermission('vehicles', 'edit') || hasModulePermission('drivers', 'create') || hasModulePermission('drivers', 'edit') || hasModulePermission('guards', 'create') || hasModulePermission('guards', 'edit'))
+        && (hasPerm('vehicles', 'create') || hasPerm('vehicles', 'edit') || hasPerm('drivers', 'create') || hasPerm('drivers', 'edit') || hasPerm('guards', 'create') || hasPerm('guards', 'edit'))
         && (canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId) || (callerDoc().orgType == 'client' && incoming().assetType == 'guard' && incoming().ownerVendorId == callerDoc().orgId))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -2141,7 +2160,7 @@ service cloud.firestore {
       allow update: if isCallerActive()
         && isValidId(availabilityId)
         && isValidFleetAvailability(incoming(), availabilityId)
-        && (hasModulePermission('vehicles', 'edit') || hasModulePermission('drivers', 'edit') || hasModulePermission('guards', 'edit') || hasModulePermission('vehicles', 'delete') || hasModulePermission('drivers', 'delete') || hasModulePermission('guards', 'delete'))
+        && (hasPerm('vehicles', 'edit') || hasPerm('drivers', 'edit') || hasPerm('guards', 'edit') || hasPerm('vehicles', 'delete') || hasPerm('drivers', 'delete') || hasPerm('guards', 'delete'))
         && incoming().id == existing().id
         && incoming().assetId == existing().assetId
         && incoming().createdAt == existing().createdAt
@@ -2220,52 +2239,52 @@ service cloud.firestore {
 
     function isGuardReadable(data) {
       return (callerDoc().orgType == 'platform'
-          && (hasModulePermission('guards', 'view')
-              || hasModulePermission('compliance', 'view')
-              || hasModulePermission('roster', 'view')
-              || hasModulePermission('trips', 'view')
-              || hasModulePermission('reports', 'view')))
+          && (hasPerm('guards', 'view')
+              || hasPerm('compliance', 'view')
+              || hasPerm('roster', 'view')
+              || hasPerm('trips', 'view')
+              || hasPerm('reports', 'view')))
         || (callerDoc().orgType == 'client'
-            && (hasModulePermission('guards', 'view')
-                || hasModulePermission('roster', 'view')
-                || hasModulePermission('trips', 'view')
-                || hasModulePermission('reports', 'view'))
+            && (hasPerm('guards', 'view')
+                || hasPerm('roster', 'view')
+                || hasPerm('trips', 'view')
+                || hasPerm('reports', 'view'))
             && ((data.suppliedBy == 'Client' && data.supplierId == callerDoc().orgId)
                 || !('assignedClientIds' in data)
                 || data.assignedClientIds.size() == 0
                 || callerDoc().orgId in data.assignedClientIds))
         || (callerDoc().orgType == 'vendor'
-            && (hasModulePermission('guards', 'view')
-                || hasModulePermission('compliance', 'view')
-                || hasModulePermission('roster', 'view')
-                || hasModulePermission('trips', 'view'))
+            && (hasPerm('guards', 'view')
+                || hasPerm('compliance', 'view')
+                || hasPerm('roster', 'view')
+                || hasPerm('trips', 'view'))
             && (data.supplierId == callerDoc().orgId
                 || ('parentVendorId' in data && data.parentVendorId == callerDoc().orgId)))
         || (callerDoc().orgType == 'subvendor'
-            && (hasModulePermission('guards', 'view')
-                || hasModulePermission('compliance', 'view')
-                || hasModulePermission('roster', 'view')
-                || hasModulePermission('trips', 'view'))
+            && (hasPerm('guards', 'view')
+                || hasPerm('compliance', 'view')
+                || hasPerm('roster', 'view')
+                || hasPerm('trips', 'view'))
             && data.supplierId == callerDoc().orgId);
     }
 
     function canManageGuardRecord(data) {
       return (callerDoc().orgType == 'platform'
-          && (hasModulePermission('guards', 'create')
-              || hasModulePermission('guards', 'edit')
-              || hasModulePermission('compliance', 'approve')
-              || hasModulePermission('compliance', 'edit')))
+          && (hasPerm('guards', 'create')
+              || hasPerm('guards', 'edit')
+              || hasPerm('compliance', 'approve')
+              || hasPerm('compliance', 'edit')))
         || (callerDoc().orgType == 'vendor'
-            && (hasModulePermission('guards', 'create') || hasModulePermission('guards', 'edit') || hasModulePermission('compliance', 'edit'))
+            && (hasPerm('guards', 'create') || hasPerm('guards', 'edit') || hasPerm('compliance', 'edit'))
             && data.suppliedBy in ['Vendor', 'Sub-vendor']
             && (data.supplierId == callerDoc().orgId
                 || ('parentVendorId' in data && data.parentVendorId == callerDoc().orgId)))
         || (callerDoc().orgType == 'subvendor'
-            && (hasModulePermission('guards', 'create') || hasModulePermission('guards', 'edit') || hasModulePermission('compliance', 'edit'))
+            && (hasPerm('guards', 'create') || hasPerm('guards', 'edit') || hasPerm('compliance', 'edit'))
             && data.suppliedBy == 'Sub-vendor'
             && data.supplierId == callerDoc().orgId)
         || (callerDoc().orgType == 'client'
-            && (hasModulePermission('guards', 'create') || hasModulePermission('guards', 'edit'))
+            && (hasPerm('guards', 'create') || hasPerm('guards', 'edit'))
             && data.suppliedBy == 'Client'
             && data.supplierId == callerDoc().orgId);
     }
@@ -2283,7 +2302,7 @@ service cloud.firestore {
         && isValidId(guardId)
         && isValidGuard(incoming(), guardId)
         && canManageGuardRecord(incoming())
-        && (hasModulePermission('guards', 'create') || hasModulePermission('guards', 'edit'))
+        && (hasPerm('guards', 'create') || hasPerm('guards', 'edit'))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().createdBy == request.auth.uid
@@ -2295,10 +2314,10 @@ service cloud.firestore {
         && canManageGuardRecord(existing())
         && canManageGuardRecord(incoming())
         && (
-          hasModulePermission('guards', 'edit')
-          || (hasModulePermission('guards', 'delete') && isStatusToggleOnly())
-          || hasModulePermission('compliance', 'approve')
-          || hasModulePermission('compliance', 'edit')
+          hasPerm('guards', 'edit')
+          || (hasPerm('guards', 'delete') && isStatusToggleOnly())
+          || hasPerm('compliance', 'approve')
+          || hasPerm('compliance', 'edit')
         )
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
@@ -2389,10 +2408,10 @@ service cloud.firestore {
     match /employees/{empDocId} {
       allow get: if isValidId(empDocId)
         && isClientMasterReadable(existing().clientId)
-        && (hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+        && (hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view'));
 
       allow list: if isClientMasterReadable(existing().clientId)
-        && (hasModulePermission('employees', 'view') || hasModulePermission('roster', 'view') || hasModulePermission('trips', 'view'));
+        && (hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view'));
 
       allow create: if isCallerActive()
         && isValidId(empDocId)
@@ -2402,7 +2421,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().createdBy == request.auth.uid
         && incoming().updatedBy == request.auth.uid
-        && hasModulePermission('employees', 'create')
+        && hasPerm('employees', 'create')
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId));
 
       allow update: if isCallerActive()
@@ -2415,9 +2434,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid
         && (
-          hasModulePermission('employees', 'edit')
-          || (hasModulePermission('employees', 'delete') && isStatusToggleOnly())
-          || (hasModulePermission('employees', 'create') && isValidEmployee(incoming(), empDocId))
+          hasPerm('employees', 'edit')
+          || (hasPerm('employees', 'delete') && isStatusToggleOnly())
+          || (hasPerm('employees', 'create') && isValidEmployee(incoming(), empDocId))
         )
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId));
 
@@ -2486,6 +2505,22 @@ service cloud.firestore {
           'longStopAlertMin',
           'etaBufferAlertMin',
           'kmVarianceThresholdPct',
+          'alertRepeatIntervalSec',
+          'escalationMin',
+          'idleThresholdMin',
+          'maxDutyHours',
+          'snoozeDurationMin',
+          'defaultSoundVolumePct',
+          'allowDutyCompleteOnlyWhenAllDropped',
+          'billDeadKmPerRateCard',
+          'taxiAutoApproveLimit',
+          'taxiDisputeWindowDays',
+          'repeatDenialDelayAlertCount',
+          'defaultTripPayableByReason',
+          'billClientUsingTaxiVehicleType',
+          'deductTaxiFromParentVendorToo',
+          'deductTaxiBeforeGst',
+          'notifyEmployeesOnTaxiDeploy',
           'guardRules',
           'vendorAllocations',
           'isActive',
@@ -2531,6 +2566,22 @@ service cloud.firestore {
         && (!('longStopAlertMin' in data) || (data.longStopAlertMin is number && data.longStopAlertMin >= 2 && data.longStopAlertMin <= 120))
         && (!('etaBufferAlertMin' in data) || (data.etaBufferAlertMin is number && data.etaBufferAlertMin >= 1 && data.etaBufferAlertMin <= 60))
         && (!('kmVarianceThresholdPct' in data) || (data.kmVarianceThresholdPct is number && data.kmVarianceThresholdPct >= 1 && data.kmVarianceThresholdPct <= 100))
+        && (!('alertRepeatIntervalSec' in data) || (data.alertRepeatIntervalSec is number && data.alertRepeatIntervalSec >= 5 && data.alertRepeatIntervalSec <= 300))
+        && (!('escalationMin' in data) || (data.escalationMin is number && data.escalationMin >= 1 && data.escalationMin <= 60))
+        && (!('idleThresholdMin' in data) || (data.idleThresholdMin is number && data.idleThresholdMin >= 5 && data.idleThresholdMin <= 360))
+        && (!('maxDutyHours' in data) || (data.maxDutyHours is number && data.maxDutyHours >= 4 && data.maxDutyHours <= 24))
+        && (!('snoozeDurationMin' in data) || (data.snoozeDurationMin is number && data.snoozeDurationMin >= 1 && data.snoozeDurationMin <= 60))
+        && (!('defaultSoundVolumePct' in data) || (data.defaultSoundVolumePct is number && data.defaultSoundVolumePct >= 0 && data.defaultSoundVolumePct <= 100))
+        && (!('allowDutyCompleteOnlyWhenAllDropped' in data) || data.allowDutyCompleteOnlyWhenAllDropped is bool)
+        && (!('billDeadKmPerRateCard' in data) || data.billDeadKmPerRateCard is bool)
+        && (!('taxiAutoApproveLimit' in data) || (data.taxiAutoApproveLimit is number && data.taxiAutoApproveLimit >= 0 && data.taxiAutoApproveLimit <= 100000))
+        && (!('taxiDisputeWindowDays' in data) || (data.taxiDisputeWindowDays is number && data.taxiDisputeWindowDays >= 1 && data.taxiDisputeWindowDays <= 60))
+        && (!('repeatDenialDelayAlertCount' in data) || (data.repeatDenialDelayAlertCount is number && data.repeatDenialDelayAlertCount >= 1 && data.repeatDenialDelayAlertCount <= 50))
+        && (!('defaultTripPayableByReason' in data) || (data.defaultTripPayableByReason is map && data.defaultTripPayableByReason.size() <= 15))
+        && (!('billClientUsingTaxiVehicleType' in data) || data.billClientUsingTaxiVehicleType is bool)
+        && (!('deductTaxiFromParentVendorToo' in data) || data.deductTaxiFromParentVendorToo is bool)
+        && (!('deductTaxiBeforeGst' in data) || data.deductTaxiBeforeGst is bool)
+        && (!('notifyEmployeesOnTaxiDeploy' in data) || data.notifyEmployeesOnTaxiDeploy is bool)
         && (!('guardRules' in data) || (data.guardRules is map && data.guardRules.size() <= 15))
         && data.vendorAllocations is list && data.vendorAllocations.size() <= 100
         && data.isActive is bool
@@ -2541,18 +2592,18 @@ service cloud.firestore {
       allow get: if isValidId(clientId) && (
         isCompliantActiveDriver()
         || (isClientMasterReadable(clientId)
-            && (hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view') || hasModulePermission('trips', 'view')))
+            && (hasPerm('roster', 'view') || hasPerm('settings', 'view') || hasPerm('trips', 'view') || hasPerm('controlDesk', 'view') || hasPerm('taxi', 'view') || hasPerm('billing', 'view')))
       );
 
       allow list: if isClientMasterReadable(existing().clientId)
-        && (hasModulePermission('roster', 'view') || hasModulePermission('settings', 'view') || hasModulePermission('trips', 'view'));
+        && (hasPerm('roster', 'view') || hasPerm('settings', 'view') || hasPerm('trips', 'view') || hasPerm('controlDesk', 'view') || hasPerm('taxi', 'view') || hasPerm('billing', 'view'));
 
       allow create: if isCallerActive()
         && isValidId(clientId)
         && isValidRosterConfig(incoming(), clientId)
         && exists(/databases/$(database)/documents/clients/$(clientId))
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == clientId))
-        && (hasModulePermission('settings', 'edit') || hasModulePermission('roster', 'edit') || hasModulePermission('roster', 'create'))
+        && (hasPerm('settings', 'edit') || hasPerm('roster', 'edit') || hasPerm('roster', 'create'))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().createdBy == request.auth.uid
@@ -2562,7 +2613,7 @@ service cloud.firestore {
         && isValidId(clientId)
         && isValidRosterConfig(incoming(), clientId)
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == clientId))
-        && (hasModulePermission('settings', 'edit') || hasModulePermission('roster', 'edit') || hasModulePermission('roster', 'create'))
+        && (hasPerm('settings', 'edit') || hasPerm('roster', 'edit') || hasPerm('roster', 'create'))
         && incoming().id == existing().id
         && incoming().clientId == existing().clientId
         && incoming().createdAt == existing().createdAt
@@ -2669,18 +2720,18 @@ service cloud.firestore {
       allow get: if isCallerActive()
         && isValidId(rosterId)
         && isRosterInCallerScope(existing())
-        && hasModulePermission('roster', 'view');
+        && hasPerm('roster', 'view');
 
       allow list: if isCallerActive()
         && isRosterInCallerScope(existing())
-        && hasModulePermission('roster', 'view');
+        && hasPerm('roster', 'view');
 
       allow create: if isCallerActive()
         && isValidId(rosterId)
         && isValidRoster(incoming(), rosterId)
         && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId))
-        && hasModulePermission('roster', 'create')
+        && hasPerm('roster', 'create')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().createdBy == request.auth.uid
@@ -2699,17 +2750,17 @@ service cloud.firestore {
           (
             (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId))
             && (
-              hasModulePermission('roster', 'edit')
-              || hasModulePermission('roster', 'approve')
-              || hasModulePermission('trips', 'edit')
-              || (hasModulePermission('roster', 'delete') && isStatusToggleOnly())
+              hasPerm('roster', 'edit')
+              || hasPerm('roster', 'approve')
+              || hasPerm('trips', 'edit')
+              || (hasPerm('roster', 'delete') && isStatusToggleOnly())
             )
           )
           || (
             callerDoc().orgType in ['vendor', 'subvendor']
             && 'assignedVendorIds' in existing()
             && callerDoc().orgId in existing().assignedVendorIds
-            && (hasModulePermission('roster', 'edit') || hasModulePermission('roster', 'approve') || hasModulePermission('trips', 'edit'))
+            && (hasPerm('roster', 'edit') || hasPerm('roster', 'approve') || hasPerm('trips', 'edit'))
             && incoming().diff(existing()).affectedKeys().hasOnly(['routes', 'assignedVendorIds', 'guardSummary', 'updatedAt', 'updatedBy'])
           )
         );
@@ -2822,6 +2873,22 @@ service cloud.firestore {
           'gpsApprovalReason',
           'geofenceSuggestions',
           'activeShareToken',
+          'deadKm',
+          'idleMinutesBeforeStart',
+          'supervisorAckAt',
+          'supervisorAllocAt',
+          'supervisorAllocatedBy',
+          'freeCabEventId',
+          'originalVehicleId',
+          'originalVehicleRegNo',
+          'originalDriverId',
+          'originalDriverName',
+          'originalVendorId',
+          'originalSubVendorId',
+          'reassignedToTaxiAt',
+          'gpsExempt',
+          'originalTripPayableMode',
+          'originalTripPayableAmount',
           'isActive',
           'isDeleted',
           'createdBy',
@@ -2832,44 +2899,23 @@ service cloud.firestore {
         && data.id == tripId
         && isValidId(data.rosterId)
         && data.routeId is string && data.routeId.size() >= 1 && data.routeId.size() <= 128
-        && (!('routeCode' in data) || (data.routeCode is string && data.routeCode.size() <= 48))
         && (!('source' in data) || data.source in ['ROSTER', 'MANUAL', 'EXCEL'])
         && isValidId(data.clientId)
         && isValidId(data.siteId)
         && isValidId(data.shiftId)
         && data.date is string && data.date.size() >= 8 && data.date.size() <= 32
         && data.direction in ['PICKUP', 'DROP']
-        && (!('shiftTime' in data) || (data.shiftTime is string && data.shiftTime.size() <= 16))
-        && (!('nightShift' in data) || data.nightShift is bool)
         && isValidId(data.vehicleTypeId)
-        && (!('vehicleTypeName' in data) || (data.vehicleTypeName is string && data.vehicleTypeName.size() <= 80))
         && (!('vendorId' in data) || data.vendorId == null || isValidId(data.vendorId))
         && (!('subVendorId' in data) || data.subVendorId == null || isValidId(data.subVendorId))
         && (!('vehicleId' in data) || data.vehicleId == null || isValidId(data.vehicleId))
-        && (!('vehicleRegNo' in data) || data.vehicleRegNo == null || (data.vehicleRegNo is string && data.vehicleRegNo.size() <= 32))
         && (!('driverId' in data) || data.driverId == null || isValidId(data.driverId))
-        && (!('driverName' in data) || data.driverName == null || (data.driverName is string && data.driverName.size() <= 120))
-        && (!('driverPhone' in data) || data.driverPhone == null || (data.driverPhone is string && data.driverPhone.size() <= 24))
-        && (!('escortNeeded' in data) || data.escortNeeded is bool)
-        && (!('escortVerified' in data) || data.escortVerified is bool)
         && (!('guardId' in data) || data.guardId == null || isValidId(data.guardId))
         && (!('guard' in data) || data.guard == null || (data.guard is map && data.guard.size() <= 24))
-        && (!('taxiDetails' in data) || data.taxiDetails == null || (data.taxiDetails is map && data.taxiDetails.size() <= 10))
-        && (!('startedAt' in data) || data.startedAt == null || (data.startedAt is string && data.startedAt.size() <= 64))
-        && (!('startedBy' in data) || data.startedBy == null || (data.startedBy is string && data.startedBy.size() <= 128))
-        && (!('completedAt' in data) || data.completedAt == null || (data.completedAt is string && data.completedAt.size() <= 64))
-        && (!('actualStartTime' in data) || data.actualStartTime == null || (data.actualStartTime is string && data.actualStartTime.size() <= 16))
-        && (!('actualEndTime' in data) || data.actualEndTime == null || (data.actualEndTime is string && data.actualEndTime.size() <= 16))
-        && (!('isClubbed' in data) || data.isClubbed is bool)
-        && (!('clubGroupId' in data) || data.clubGroupId == null || (data.clubGroupId is string && data.clubGroupId.size() <= 128))
-        && (!('originalZoneIds' in data) || (data.originalZoneIds is list && data.originalZoneIds.size() <= 40))
+        && (!('taxiDetails' in data) || data.taxiDetails == null || (data.taxiDetails is map && data.taxiDetails.size() <= 30))
         && data.stops is list && data.stops.size() <= 80
         && data.employeeIds is list && data.employeeIds.size() <= 80
-        && (!('totalKm' in data) || (data.totalKm is number && data.totalKm >= 0))
-        && (!('totalDurationMin' in data) || (data.totalDurationMin is number && data.totalDurationMin >= 0))
         && (!('actualKm' in data) || data.actualKm == null || (data.actualKm is number && data.actualKm >= 0 && data.actualKm <= 5000))
-        && (!('actualDurationMin' in data) || data.actualDurationMin == null || (data.actualDurationMin is number && data.actualDurationMin >= 0 && data.actualDurationMin <= 2880))
-        && (!('seatsUsed' in data) || (data.seatsUsed is number && data.seatsUsed >= 0))
         && data.status in [
           'Planned',
           'Vendor Assigned',
@@ -2877,6 +2923,7 @@ service cloud.firestore {
           'Vehicle & Driver Assigned',
           'Dispatched',
           'In Progress',
+          'Taxi Deployed',
           'Completed',
           'Cancelled',
           'No-show',
@@ -2885,43 +2932,23 @@ service cloud.firestore {
           'Driver Assigned'
         ]
         && (!('dispatchStatus' in data) || data.dispatchStatus in ['PENDING_VENDOR', 'PENDING_ALLOCATION', 'PUSHED_TO_DRIVER', 'ACTIVE', 'COMPLETED'])
-        && (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 50))
-        && (!('remarks' in data) || data.remarks == null || (data.remarks is string && data.remarks.size() <= 500))
-        && (!('otpEnabled' in data) || data.otpEnabled is bool)
-        && (!('closure' in data) || data.closure == null || (data.closure is map && data.closure.size() <= 16))
         && (!('billingStatus' in data) || data.billingStatus in ['Pending', 'Billable', 'Billed', 'Disputed'])
         && (!('rateLocked' in data) || data.rateLocked is bool)
-        && (!('rateLockedAt' in data) || data.rateLockedAt == null || (data.rateLockedAt is string && data.rateLockedAt.size() <= 64))
-        && (!('rateLockedBy' in data) || data.rateLockedBy == null || (data.rateLockedBy is string && data.rateLockedBy.size() <= 128))
-        && (!('rateSnapshot' in data) || data.rateSnapshot == null || (data.rateSnapshot is map && data.rateSnapshot.size() <= 36))
+        && (!('rateSnapshot' in data) || data.rateSnapshot == null || (data.rateSnapshot is map && data.rateSnapshot.size() <= 45))
         && (!('disputed' in data) || data.disputed is bool)
         && (!('disputeStatus' in data) || data.disputeStatus in ['None', 'Open', 'Under Review', 'Resolved'])
-        && (!('disputeComments' in data) || (data.disputeComments is list && data.disputeComments.size() <= 50))
         && (!('driverAppStatus' in data) || data.driverAppStatus in ['OFFLINE', 'ON_DUTY', 'EN_ROUTE', 'AT_STOP', 'IN_PROGRESS', 'COMPLETED'])
-        && (!('liveLocation' in data) || data.liveLocation == null || (data.liveLocation is map && data.liveLocation.size() <= 8))
-        && (!('driverEvents' in data) || (data.driverEvents is list && data.driverEvents.size() <= 60))
-        && (!('driverAcceptedAt' in data) || data.driverAcceptedAt == null || (data.driverAcceptedAt is string && data.driverAcceptedAt.size() <= 64))
-        && (!('driverRejectedAt' in data) || data.driverRejectedAt == null || (data.driverRejectedAt is string && data.driverRejectedAt.size() <= 64))
-        && (!('driverRejectedReason' in data) || data.driverRejectedReason == null || (data.driverRejectedReason is string && data.driverRejectedReason.size() <= 300))
-        && (!('driverAcceptDeadlineAt' in data) || data.driverAcceptDeadlineAt == null || (data.driverAcceptDeadlineAt is string && data.driverAcceptDeadlineAt.size() <= 64))
-        && (!('startOdometer' in data) || data.startOdometer == null || (data.startOdometer is number && data.startOdometer >= 0 && data.startOdometer <= 2000000))
-        && (!('endOdometer' in data) || data.endOdometer == null || (data.endOdometer is number && data.endOdometer >= 0 && data.endOdometer <= 2000000))
-        && (!('startOdometerPhotoUrl' in data) || data.startOdometerPhotoUrl == null || (data.startOdometerPhotoUrl is string && data.startOdometerPhotoUrl.size() <= 1024))
-        && (!('endOdometerPhotoUrl' in data) || data.endOdometerPhotoUrl == null || (data.endOdometerPhotoUrl is string && data.endOdometerPhotoUrl.size() <= 1024))
-        && (!('tollReceiptPhotoUrl' in data) || data.tollReceiptPhotoUrl == null || (data.tollReceiptPhotoUrl is string && data.tollReceiptPhotoUrl.size() <= 1024))
-        && (!('driverChecklist' in data) || data.driverChecklist == null || (data.driverChecklist is map && data.driverChecklist.size() <= 8))
-        && (!('onTime' in data) || data.onTime is bool)
-        && (!('noShow' in data) || data.noShow is bool)
-        && (!('cancelled' in data) || data.cancelled is bool)
-        && (!('controlledEditReason' in data) || data.controlledEditReason == null || (data.controlledEditReason is string && data.controlledEditReason.size() <= 300))
         && (!('gpsKm' in data) || data.gpsKm == null || (data.gpsKm is number && data.gpsKm >= 0 && data.gpsKm <= 5000))
         && (!('gpsStatus' in data) || data.gpsStatus in ['PENDING', 'AVAILABLE', 'PARTIAL', 'GPS_NOT_AVAILABLE'])
-        && (!('kmVariancePct' in data) || data.kmVariancePct == null || (data.kmVariancePct is number && data.kmVariancePct >= 0 && data.kmVariancePct <= 1000))
-        && (!('kmVarianceFlagged' in data) || data.kmVarianceFlagged is bool)
-        && (!('gpsApprovalRequired' in data) || data.gpsApprovalRequired is bool)
-        && (!('gpsApprovalReason' in data) || data.gpsApprovalReason == null || (data.gpsApprovalReason is string && data.gpsApprovalReason.size() <= 300))
-        && (!('geofenceSuggestions' in data) || (data.geofenceSuggestions is list && data.geofenceSuggestions.size() <= 80))
         && (!('activeShareToken' in data) || data.activeShareToken == null || isValidId(data.activeShareToken))
+        && (!('freeCabEventId' in data) || data.freeCabEventId == null || isValidId(data.freeCabEventId))
+        && (!('originalVehicleId' in data) || data.originalVehicleId == null || isValidId(data.originalVehicleId))
+        && (!('originalDriverId' in data) || data.originalDriverId == null || isValidId(data.originalDriverId))
+        && (!('originalVendorId' in data) || data.originalVendorId == null || isValidId(data.originalVendorId))
+        && (!('originalSubVendorId' in data) || data.originalSubVendorId == null || isValidId(data.originalSubVendorId))
+        && (!('gpsExempt' in data) || data.gpsExempt is bool)
+        && (!('originalTripPayableMode' in data) || data.originalTripPayableMode == null || data.originalTripPayableMode in ['NOT_PAYABLE', 'PAYABLE', 'PARTIAL'])
+        && (!('originalTripPayableAmount' in data) || data.originalTripPayableAmount == null || (data.originalTripPayableAmount is number && data.originalTripPayableAmount >= 0 && data.originalTripPayableAmount <= 1000000))
         && data.isActive is bool
         && data.isDeleted is bool;
     }
@@ -2929,8 +2956,8 @@ service cloud.firestore {
     function isTripInCallerScope(data) {
       return callerDoc().orgType == 'platform'
         || (callerDoc().orgType == 'client' && 'clientId' in data && data.clientId == callerDoc().orgId)
-        || (callerDoc().orgType == 'vendor' && 'vendorId' in data && data.vendorId == callerDoc().orgId)
-        || (callerDoc().orgType == 'subvendor' && 'subVendorId' in data && data.subVendorId == callerDoc().orgId);
+        || (callerDoc().orgType == 'vendor' && (('vendorId' in data && data.vendorId == callerDoc().orgId) || ('originalVendorId' in data && data.originalVendorId == callerDoc().orgId)))
+        || (callerDoc().orgType == 'subvendor' && (('subVendorId' in data && data.subVendorId == callerDoc().orgId) || ('originalSubVendorId' in data && data.originalSubVendorId == callerDoc().orgId)));
     }
 
     function canAutoApproveTripClosure(clientId) {
@@ -2952,7 +2979,7 @@ service cloud.firestore {
         && isValidId(tripId)
         && isValidTrip(incoming(), tripId)
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId))
-        && (hasModulePermission('roster', 'approve') || hasModulePermission('roster', 'edit') || hasModulePermission('roster', 'create') || hasModulePermission('trips', 'create'))
+        && (hasPerm('roster', 'approve') || hasPerm('roster', 'edit') || hasPerm('roster', 'create') || hasPerm('trips', 'create'))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().createdBy == request.auth.uid
@@ -2979,7 +3006,7 @@ service cloud.firestore {
             && (!('rateLocked' in existing()) || existing().rateLocked == false)
             && (
               incoming().driverId == activeDriverId()
-              || (incoming().driverId == null && incoming().status == 'Vendor Assigned' && incoming().driverRejectedAt != null)
+              || (incoming().driverId == null && incoming().status in ['Planned', 'Vendor Assigned', 'Sub-vendor Assigned'] && incoming().driverRejectedAt != null)
             )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status',
@@ -3037,38 +3064,43 @@ service cloud.firestore {
               !('rateLocked' in incoming())
               || incoming().rateLocked == false
               || ('rateLocked' in existing() && existing().rateLocked == true)
-              || hasModulePermission('trips', 'approve')
-              || (callerDoc().orgType in ['platform', 'client'] && hasModulePermission('trips', 'edit') && canAutoApproveTripClosure(existing().clientId))
+              || hasPerm('trips', 'approve')
+              || (callerDoc().orgType in ['platform', 'client'] && hasPerm('trips', 'edit') && canAutoApproveTripClosure(existing().clientId))
             )
             && (
               (
                 isTripInCallerScope(existing())
-                && (hasModulePermission('trips', 'view') || hasModulePermission('trips', 'edit') || hasModulePermission('trips', 'approve'))
+                && (hasPerm('trips', 'view') || hasPerm('trips', 'edit') || hasPerm('trips', 'approve'))
                 && incoming().diff(existing()).affectedKeys().hasOnly(['disputed', 'disputeStatus', 'disputeComments', 'updatedAt', 'updatedBy'])
               )
               || (
-                (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId))
-                && (hasModulePermission('roster', 'approve') || hasModulePermission('roster', 'edit') || hasModulePermission('trips', 'edit') || hasModulePermission('trips', 'approve'))
-              )
-              || (
-                callerDoc().orgType == 'vendor'
-                && existing().vendorId == callerDoc().orgId
-                && incoming().vendorId == existing().vendorId
+                (hasPerm('trips', 'edit') || hasPerm('roster', 'edit') || hasPerm('roster', 'approve') || hasPerm('controlDesk', 'edit') || hasPerm('trips', 'approve') || hasPerm('taxi', 'create') || hasPerm('taxi', 'approve'))
                 && (
-                  incoming().subVendorId == null
+                  (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId))
                   || (
-                    exists(vendorDocPath(incoming().subVendorId))
-                    && get(vendorDocPath(incoming().subVendorId)).data.parentVendorId == callerDoc().orgId
+                    (hasPerm('trips', 'edit') || hasPerm('roster', 'edit') || hasPerm('roster', 'approve') || hasPerm('controlDesk', 'edit'))
+                    && (
+                      (
+                        callerDoc().orgType == 'vendor'
+                        && existing().vendorId == callerDoc().orgId
+                        && incoming().vendorId == existing().vendorId
+                        && (
+                          incoming().subVendorId == null
+                          || (
+                            exists(vendorDocPath(incoming().subVendorId))
+                            && get(vendorDocPath(incoming().subVendorId)).data.parentVendorId == callerDoc().orgId
+                          )
+                        )
+                      )
+                      || (
+                        callerDoc().orgType == 'subvendor'
+                        && existing().subVendorId == callerDoc().orgId
+                        && incoming().vendorId == existing().vendorId
+                        && incoming().subVendorId == existing().subVendorId
+                      )
+                    )
                   )
                 )
-                && (hasModulePermission('trips', 'edit') || hasModulePermission('roster', 'edit') || hasModulePermission('roster', 'approve'))
-              )
-              || (
-                callerDoc().orgType == 'subvendor'
-                && existing().subVendorId == callerDoc().orgId
-                && incoming().vendorId == existing().vendorId
-                && incoming().subVendorId == existing().subVendorId
-                && (hasModulePermission('trips', 'edit') || hasModulePermission('roster', 'edit') || hasModulePermission('roster', 'approve'))
               )
             )
           )
@@ -3099,7 +3131,7 @@ service cloud.firestore {
               && incoming().driverId == activeDriverId())
             || (isCallerActive()
               && isTripInCallerScope(get(/databases/$(database)/documents/trips/$(tripId)).data)
-              && (hasModulePermission('trips', 'edit') || hasModulePermission('trips', 'approve')))
+              && (hasPerm('trips', 'edit') || hasPerm('trips', 'approve')))
           );
 
         allow update, delete: if false;
@@ -3179,20 +3211,26 @@ service cloud.firestore {
         && (
           isCompliantActiveDriver()
           || (isCallerActive()
-              && (hasModulePermission('trips', 'create')
-                  || hasModulePermission('trips', 'edit')
-                  || hasModulePermission('trips', 'approve')
-                  || hasModulePermission('roster', 'edit')
-                  || hasModulePermission('roster', 'approve')))
+              && (hasPerm('trips', 'create')
+                  || hasPerm('trips', 'edit')
+                  || hasPerm('trips', 'approve')
+                  || hasPerm('controlDesk', 'edit')
+                  || hasPerm('taxi', 'create')
+                  || hasPerm('taxi', 'approve')
+                  || hasPerm('roster', 'edit')
+                  || hasPerm('roster', 'approve')))
         );
 
       allow update: if isCallerActive()
         && isValidId(alertId)
         && isValidAlert(incoming(), alertId)
         && isAlertInCallerScope(existing())
-        && (hasModulePermission('trips', 'approve')
-            || hasModulePermission('trips', 'edit')
-            || hasModulePermission('roster', 'approve'))
+        && (hasPerm('trips', 'approve')
+            || hasPerm('trips', 'edit')
+            || hasPerm('controlDesk', 'edit')
+            || hasPerm('taxi', 'create')
+            || hasPerm('taxi', 'approve')
+            || hasPerm('roster', 'approve'))
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
@@ -3215,19 +3253,22 @@ service cloud.firestore {
 
       allow create: if isCallerActive()
         && isValidId(notificationId)
-        && (hasModulePermission('users', 'create')
-            || hasModulePermission('compliance', 'approve')
-            || hasModulePermission('compliance', 'edit')
-            || hasModulePermission('compliance', 'create')
-            || hasModulePermission('vehicles', 'edit')
-            || hasModulePermission('drivers', 'edit')
-            || hasModulePermission('guards', 'edit')
-            || hasModulePermission('roster', 'create')
-            || hasModulePermission('roster', 'edit')
-            || hasModulePermission('roster', 'approve')
-            || hasModulePermission('trips', 'create')
-            || hasModulePermission('trips', 'edit')
-            || hasModulePermission('trips', 'approve'))
+        && (hasPerm('users', 'create')
+            || hasPerm('compliance', 'approve')
+            || hasPerm('compliance', 'edit')
+            || hasPerm('compliance', 'create')
+            || hasPerm('vehicles', 'edit')
+            || hasPerm('drivers', 'edit')
+            || hasPerm('guards', 'edit')
+            || hasPerm('roster', 'create')
+            || hasPerm('roster', 'edit')
+            || hasPerm('roster', 'approve')
+            || hasPerm('trips', 'create')
+            || hasPerm('trips', 'edit')
+            || hasPerm('trips', 'approve')
+            || hasPerm('controlDesk', 'edit')
+            || hasPerm('taxi', 'create')
+            || hasPerm('taxi', 'approve'))
         && incoming().keys().hasAll([
           'userId',
           'type',
@@ -3241,6 +3282,7 @@ service cloud.firestore {
           'updatedAt'
         ])
         && incoming().keys().hasOnly([
+          'id',
           'userId',
           'type',
           'message',
@@ -3253,6 +3295,7 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ])
+        && (!('id' in incoming()) || incoming().id == notificationId)
         && incoming().userId is string && incoming().userId.size() <= 128
         && incoming().type is string && incoming().type.size() <= 48
         && incoming().message is string && incoming().message.size() <= 300
@@ -3342,7 +3385,7 @@ service cloud.firestore {
         && (
           (isCompliantActiveDriver() && incoming().driverId == activeDriverId())
           || (isCallerActive()
-              && (hasModulePermission('drivers', 'edit') || hasModulePermission('trips', 'edit'))
+              && (hasPerm('drivers', 'edit') || hasPerm('trips', 'edit'))
               && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId))
         );
 
@@ -3356,7 +3399,7 @@ service cloud.firestore {
         && (
           (isCompliantActiveDriver() && existing().driverId == activeDriverId())
           || (isCallerActive()
-              && (hasModulePermission('drivers', 'edit') || hasModulePermission('trips', 'edit'))
+              && (hasPerm('drivers', 'edit') || hasPerm('trips', 'edit'))
               && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId))
         );
 
@@ -3369,10 +3412,10 @@ service cloud.firestore {
     match /auditLogs/{logId} {
       allow get: if isCallerActive()
         && isValidId(logId)
-        && (isPlatformAdmin() || hasModulePermission('settings', 'view') || existing().userId == request.auth.uid);
+        && (isPlatformAdmin() || hasPerm('settings', 'view') || existing().userId == request.auth.uid);
 
       allow list: if isCallerActive()
-        && (isPlatformAdmin() || hasModulePermission('settings', 'view') || existing().userId == request.auth.uid);
+        && (isPlatformAdmin() || hasPerm('settings', 'view') || existing().userId == request.auth.uid);
 
       allow create: if (isVerifiedUser() || hasVerifiedDriverSession())
         && isValidId(logId)
@@ -3509,13 +3552,13 @@ service cloud.firestore {
       allow get: if isValidId(vehicleId) && (
         (isCompliantActiveDriver() && existing().driverId == activeDriverId())
         || (isCallerActive()
-            && hasModulePermission('trips', 'view')
+            && (hasPerm('trips', 'view') || hasPerm('controlDesk', 'view'))
             && isLiveLocationInCallerScope(existing()))
       );
 
       allow list: if (isCompliantActiveDriver() && existing().driverId == activeDriverId())
         || (isCallerActive()
-            && hasModulePermission('trips', 'view')
+            && (hasPerm('trips', 'view') || hasPerm('controlDesk', 'view'))
             && (
               callerDoc().orgType == 'platform'
               || (callerDoc().orgType == 'vendor'
@@ -3531,7 +3574,7 @@ service cloud.firestore {
         && (
           (isCompliantActiveDriver() && incoming().driverId == activeDriverId())
           || (isCallerActive()
-              && (hasModulePermission('trips', 'edit') || hasModulePermission('trips', 'approve') || isPlatformAdmin()))
+              && (hasPerm('trips', 'edit') || hasPerm('trips', 'approve') || hasPerm('controlDesk', 'edit') || isPlatformAdmin()))
         );
 
       allow delete: if isCallerActive() && isPlatformAdmin();
@@ -3612,7 +3655,7 @@ service cloud.firestore {
       allow get, list: if isValidId(chunkId) && (
         (isCompliantActiveDriver() && existing().driverId == activeDriverId())
         || (isCallerActive()
-            && hasModulePermission('trips', 'view')
+            && hasPerm('trips', 'view')
             && isTrackChunkInCallerScope(existing()))
       );
 
@@ -3625,7 +3668,7 @@ service cloud.firestore {
         && (
           (isCompliantActiveDriver() && incoming().driverId == activeDriverId())
           || (isCallerActive()
-              && (hasModulePermission('trips', 'edit') || hasModulePermission('trips', 'approve') || isPlatformAdmin()))
+              && (hasPerm('trips', 'edit') || hasPerm('trips', 'approve') || isPlatformAdmin()))
         );
 
       allow update: if isValidId(chunkId)
@@ -3639,11 +3682,11 @@ service cloud.firestore {
         && (
           (isCompliantActiveDriver() && existing().driverId == activeDriverId())
           || (isCallerActive()
-              && (hasModulePermission('trips', 'edit') || hasModulePermission('trips', 'approve') || isPlatformAdmin()))
+              && (hasPerm('trips', 'edit') || hasPerm('trips', 'approve') || isPlatformAdmin()))
         );
 
       allow delete: if isCallerActive()
-        && (isPlatformAdmin() || hasModulePermission('settings', 'edit'));
+        && (isPlatformAdmin() || hasPerm('settings', 'edit'));
     }
 
     // -------------------------------------------------------------------------
@@ -3727,7 +3770,7 @@ service cloud.firestore {
         && isValidId(token)
         && token.size() >= 16
         && isValidTrackingLink(incoming(), token)
-        && hasModulePermission('trips', 'view')
+        && hasPerm('trips', 'view')
         && (callerDoc().orgType == 'platform'
             || (callerDoc().orgType == 'client' && incoming().clientId == callerDoc().orgId)
             || callerDoc().orgType in ['vendor', 'subvendor'])
@@ -3753,7 +3796,739 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'lat', 'lng', 'speedKmph', 'heading', 'status', 'nextStopArea', 'etaMin', 'updatedAt', 'updatedBy'
             ]))
-          || (isCallerActive() && hasModulePermission('trips', 'view'))
+          || (isCallerActive() && hasPerm('trips', 'view'))
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /cabStatus/{vehicleId} — Single source of truth for live cab availability
+    // -------------------------------------------------------------------------
+    function isCabStatusInCallerScope(data) {
+      return callerDoc().orgType == 'platform'
+        || (callerDoc().orgType == 'client' && 'clientIds' in data && data.clientIds is list && callerDoc().orgId in data.clientIds)
+        || (callerDoc().orgType == 'vendor' && 'vendorId' in data && data.vendorId == callerDoc().orgId)
+        || (callerDoc().orgType == 'subvendor' && 'subVendorId' in data && data.subVendorId == callerDoc().orgId);
+    }
+
+    function isValidCabStatus(data, vehicleId) {
+      return data.keys().hasAll([
+          'id',
+          'vehicleId',
+          'regNo',
+          'vehicleTypeId',
+          'status',
+          'lastUpdated',
+          'lastUpdatedMs',
+          'vendorId',
+          'isActive',
+          'isDeleted',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'vehicleId',
+          'regNo',
+          'vehicleTypeId',
+          'vehicleTypeName',
+          'usableSeats',
+          'status',
+          'driverId',
+          'driverName',
+          'driverPhone',
+          'tripId',
+          'tripCode',
+          'clientId',
+          'clientIds',
+          'lat',
+          'lng',
+          'address',
+          'nearestSiteId',
+          'nearestSiteName',
+          'nearestZoneId',
+          'nearestZoneName',
+          'freeSince',
+          'freeSinceMs',
+          'lastUpdated',
+          'lastUpdatedMs',
+          'vendorId',
+          'subVendorId',
+          'dutyStartAt',
+          'dutyDate',
+          'dutyLogId',
+          'lastTripId',
+          'lastTripSummary',
+          'supervisorDirective',
+          'supervisorDirectiveNote',
+          'supervisorDirectiveAt',
+          'supervisorDirectiveBy',
+          'isSimulated',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == vehicleId
+        && data.vehicleId == vehicleId
+        && isValidId(data.vehicleId)
+        && data.regNo is string && data.regNo.size() >= 3 && data.regNo.size() <= 32
+        && isValidId(data.vehicleTypeId)
+        && data.status in ['OFF_DUTY', 'FREE', 'ALLOCATED', 'ON_TRIP', 'SOS', 'NO_SIGNAL']
+        && (!('driverId' in data) || data.driverId == null || isValidId(data.driverId))
+        && (!('driverName' in data) || data.driverName == null || (data.driverName is string && data.driverName.size() <= 120))
+        && (!('driverPhone' in data) || data.driverPhone == null || (data.driverPhone is string && data.driverPhone.size() <= 24))
+        && (!('tripId' in data) || data.tripId == null || isValidId(data.tripId))
+        && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && (!('address' in data) || data.address == null || (data.address is string && data.address.size() <= 240))
+        && data.lastUpdated is string && data.lastUpdated.size() <= 64
+        && data.lastUpdatedMs is number
+        && isValidId(data.vendorId)
+        && (!('subVendorId' in data) || data.subVendorId == null || isValidId(data.subVendorId))
+        && (!('supervisorDirective' in data) || data.supervisorDirective == null || data.supervisorDirective in ['NONE', 'STANDBY', 'RETURN_TO_BASE', 'RELEASE_OFF_DUTY'])
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /cabStatus/{vehicleId} {
+      allow get, list: if isValidId(vehicleId) && (
+        (isCompliantActiveDriver()
+          && (
+            ('driverId' in existing() && existing().driverId == activeDriverId())
+            || ('vendorId' in existing() && existing().vendorId == activeDriverRecord().ownerVendorId)
+          ))
+        || (isCallerActive()
+            && (hasPerm('controlDesk', 'view') || hasPerm('trips', 'view') || hasPerm('roster', 'view'))
+            && isCabStatusInCallerScope(existing()))
+      );
+
+      allow create, update: if isValidId(vehicleId)
+        && isValidCabStatus(incoming(), vehicleId)
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (isCompliantActiveDriver()
+            && (
+              incoming().driverId == activeDriverId()
+              || (incoming().status == 'OFF_DUTY' && incoming().driverId == null && existing().driverId == activeDriverId())
+            ))
+          || (isCallerActive()
+              && (hasPerm('controlDesk', 'edit')
+                  || hasPerm('trips', 'edit')
+                  || hasPerm('trips', 'approve')
+                  || hasPerm('roster', 'approve')
+                  || hasPerm('taxi', 'create')
+                  || hasPerm('taxi', 'approve')
+                  || isPlatformAdmin())
+              && (
+                callerDoc().orgType == 'platform'
+                || (callerDoc().orgType == 'vendor' && incoming().vendorId == callerDoc().orgId)
+                || (callerDoc().orgType == 'subvendor' && incoming().subVendorId == callerDoc().orgId)
+              ))
+        );
+
+      allow delete: if isCallerActive() && isPlatformAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /freeCabEvents/{eventId} — Instant 'Cab Free' alert & SLA lifecycle
+    // -------------------------------------------------------------------------
+    function isFreeCabEventInCallerScope(data) {
+      return callerDoc().orgType == 'platform'
+        || (callerDoc().orgType == 'client' && 'clientIds' in data && data.clientIds is list && callerDoc().orgId in data.clientIds)
+        || (callerDoc().orgType == 'vendor' && 'vendorId' in data && data.vendorId == callerDoc().orgId)
+        || (callerDoc().orgType == 'subvendor' && 'subVendorId' in data && data.subVendorId == callerDoc().orgId);
+    }
+
+    function isValidFreeCabEvent(data, eventId) {
+      return data.keys().hasAll([
+          'id',
+          'vehicleId',
+          'regNo',
+          'vehicleTypeId',
+          'driverId',
+          'driverName',
+          'vendorId',
+          'address',
+          'freeAt',
+          'freeAtMs',
+          'acknowledged',
+          'escalationLevel',
+          'active',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'vehicleId',
+          'regNo',
+          'vehicleTypeId',
+          'vehicleTypeName',
+          'usableSeats',
+          'driverId',
+          'driverName',
+          'driverPhone',
+          'vendorId',
+          'subVendorId',
+          'clientIds',
+          'lat',
+          'lng',
+          'address',
+          'nearestSiteId',
+          'nearestSiteName',
+          'nearestZoneId',
+          'nearestZoneName',
+          'freeAt',
+          'freeAtMs',
+          'lastTripId',
+          'lastTripSummary',
+          'dutyDate',
+          'dutyStartAt',
+          'acknowledged',
+          'acknowledgedBy',
+          'acknowledgedByName',
+          'acknowledgedAt',
+          'acknowledgedMs',
+          'snoozedUntilMs',
+          'allocatedTripId',
+          'allocatedTripCode',
+          'allocatedAt',
+          'allocatedAtMs',
+          'allocatedBy',
+          'allocatedByName',
+          'deadKm',
+          'idleMinutes',
+          'escalationLevel',
+          'escalatedAt',
+          'resolutionAction',
+          'supervisorDirective',
+          'supervisorDirectiveNote',
+          'active',
+          'isSimulated',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == eventId
+        && isValidId(data.vehicleId)
+        && data.regNo is string && data.regNo.size() >= 3 && data.regNo.size() <= 32
+        && isValidId(data.vehicleTypeId)
+        && isValidId(data.driverId)
+        && data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 120
+        && isValidId(data.vendorId)
+        && (!('subVendorId' in data) || data.subVendorId == null || isValidId(data.subVendorId))
+        && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && data.address is string && data.address.size() <= 240
+        && data.freeAt is string && data.freeAt.size() <= 64
+        && data.freeAtMs is number
+        && data.acknowledged is bool
+        && data.escalationLevel is number && data.escalationLevel >= 0 && data.escalationLevel <= 10
+        && data.active is bool
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /freeCabEvents/{eventId} {
+      allow get, list: if isValidId(eventId) && (
+        (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+        || (isCallerActive()
+            && (hasPerm('controlDesk', 'view') || hasPerm('trips', 'view') || hasPerm('reports', 'view'))
+            && isFreeCabEventInCallerScope(existing()))
+      );
+
+      allow create: if isValidId(eventId)
+        && isValidFreeCabEvent(incoming(), eventId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid
+        && incoming().acknowledged == false
+        && incoming().escalationLevel == 0
+        && (
+          (isCompliantActiveDriver() && incoming().driverId == activeDriverId())
+          || (isCallerActive()
+              && (hasPerm('controlDesk', 'edit')
+                  || hasPerm('trips', 'edit')
+                  || isPlatformAdmin())
+              && isFreeCabEventInCallerScope(incoming()))
+        );
+
+      allow update: if isValidId(eventId)
+        && isValidFreeCabEvent(incoming(), eventId)
+        && incoming().id == existing().id
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().driverId == existing().driverId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (isCompliantActiveDriver()
+            && existing().driverId == activeDriverId()
+            && incoming().active == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'resolutionAction', 'idleMinutes', 'updatedAt', 'updatedBy']))
+          || (isCallerActive()
+              && isFreeCabEventInCallerScope(existing())
+              && (hasPerm('controlDesk', 'edit')
+                  || hasPerm('controlDesk', 'approve')
+                  || hasPerm('trips', 'edit')
+                  || hasPerm('trips', 'approve')
+                  || isPlatformAdmin()))
+        );
+
+      allow delete: if isCallerActive() && isPlatformAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // /taxiSuppliers/{supplierId} — External Taxi Supplier Master
+    // -------------------------------------------------------------------------
+    function isValidTaxiSupplier(data, supplierId) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'contactPerson',
+          'phone',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'name',
+          'contactPerson',
+          'phone',
+          'email',
+          'defaultBaseRate',
+          'notes',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == supplierId
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.contactPerson is string && data.contactPerson.size() >= 1 && data.contactPerson.size() <= 100
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24
+        && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 140))
+        && (!('defaultBaseRate' in data) || data.defaultBaseRate == null || (data.defaultBaseRate is number && data.defaultBaseRate >= 0 && data.defaultBaseRate <= 500000))
+        && (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 280))
+        && data.status in ['active', 'inactive']
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /taxiSuppliers/{supplierId} {
+      allow get: if isCallerActive()
+        && isValidId(supplierId)
+        && existing().isDeleted == false
+        && (hasPerm('taxi', 'view')
+            || hasPerm('controlDesk', 'view')
+            || hasPerm('trips', 'view')
+            || hasPerm('billing', 'view'));
+
+      allow list: if isCallerActive()
+        && existing().isDeleted == false
+        && (hasPerm('taxi', 'view')
+            || hasPerm('controlDesk', 'view')
+            || hasPerm('trips', 'view')
+            || hasPerm('billing', 'view'));
+
+      allow create: if isCallerActive()
+        && isValidId(supplierId)
+        && isValidTaxiSupplier(incoming(), supplierId)
+        && callerDoc().orgType == 'platform'
+        && (hasPerm('taxi', 'create')
+            || hasPerm('taxi', 'approve')
+            || hasPerm('controlDesk', 'edit'))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isCallerActive()
+        && isValidId(supplierId)
+        && isValidTaxiSupplier(incoming(), supplierId)
+        && callerDoc().orgType == 'platform'
+        && (hasPerm('taxi', 'edit') || hasPerm('taxi', 'approve'))
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /taxiDeployments/{deploymentId} — External Taxi Replacements
+    // -------------------------------------------------------------------------
+    function isTaxiDeploymentInCallerScope(data) {
+      return callerDoc().orgType == 'platform'
+        || (callerDoc().orgType == 'client' && 'clientId' in data && data.clientId == callerDoc().orgId)
+        || (callerDoc().orgType == 'vendor' && 'originalVendorId' in data && data.originalVendorId == callerDoc().orgId)
+        || (callerDoc().orgType == 'subvendor' && 'originalSubVendorId' in data && data.originalSubVendorId == callerDoc().orgId);
+    }
+
+    function canViewTaxiDeployment() {
+      return hasPerm('taxi', 'view')
+        || hasPerm('trips', 'view')
+        || hasPerm('controlDesk', 'view')
+        || hasPerm('billing', 'view')
+        || hasPerm('reports', 'view')
+        || hasPerm('vendors', 'view')
+        || hasPerm('subVendors', 'view');
+    }
+
+    function isValidTaxiDeployment(data, deploymentId) {
+      return data.keys().hasAll([
+          'id',
+          'tripIds',
+          'primaryTripId',
+          'date',
+          'billingMonth',
+          'clientId',
+          'reason',
+          'taxiRegNo',
+          'taxiDriverName',
+          'taxiDriverPhone',
+          'taxiAmount',
+          'deductionAmount',
+          'remarks',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'tripIds',
+          'primaryTripId',
+          'routeCodes',
+          'date',
+          'billingMonth',
+          'clientId',
+          'siteId',
+          'shiftId',
+          'reason',
+          'reasonLabel',
+          'delayMinutes',
+          'originalVehicleId',
+          'originalVehicleRegNo',
+          'originalDriverId',
+          'originalDriverName',
+          'originalVendorId',
+          'originalSubVendorId',
+          'ownerPartyId',
+          'ownerPartyLevel',
+          'parentVendorId',
+          'employeeNames',
+          'employeeCount',
+          'supplierId',
+          'supplierName',
+          'taxiRegNo',
+          'taxiDriverName',
+          'taxiDriverPhone',
+          'taxiVehicleTypeId',
+          'taxiVehicleTypeName',
+          'taxiAmount',
+          'deductionAmount',
+          'deductionDiffRemark',
+          'remarks',
+          'evidenceUrl',
+          'evidenceFileName',
+          'originalTripPayableMode',
+          'originalTripPayableAmount',
+          'deductionId',
+          'trackingToken',
+          'trackingUrl',
+          'deployedBy',
+          'deployedByName',
+          'deployedAt',
+          'triggerAlertId',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == deploymentId
+        && data.tripIds is list && data.tripIds.size() >= 1 && data.tripIds.size() <= 50 && data.tripIds[0] is string
+        && isValidId(data.primaryTripId)
+        && (!('routeCodes' in data) || (data.routeCodes is list && data.routeCodes.size() <= 50))
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 32
+        && data.billingMonth is string && data.billingMonth.size() >= 7 && data.billingMonth.size() <= 10
+        && isValidId(data.clientId)
+        && (!('siteId' in data) || isValidId(data.siteId))
+        && (!('shiftId' in data) || isValidId(data.shiftId))
+        && data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 48
+        && (!('reasonLabel' in data) || (data.reasonLabel is string && data.reasonLabel.size() <= 80))
+        && (!('delayMinutes' in data) || data.delayMinutes == null || (data.delayMinutes is number && data.delayMinutes >= 0 && data.delayMinutes <= 1440))
+        && (!('originalVehicleId' in data) || data.originalVehicleId == null || isValidId(data.originalVehicleId))
+        && (!('originalVehicleRegNo' in data) || data.originalVehicleRegNo == null || (data.originalVehicleRegNo is string && data.originalVehicleRegNo.size() <= 32))
+        && (!('originalDriverId' in data) || data.originalDriverId == null || isValidId(data.originalDriverId))
+        && (!('originalDriverName' in data) || data.originalDriverName == null || (data.originalDriverName is string && data.originalDriverName.size() <= 120))
+        && (!('originalVendorId' in data) || data.originalVendorId == null || isValidId(data.originalVendorId))
+        && (!('originalSubVendorId' in data) || data.originalSubVendorId == null || isValidId(data.originalSubVendorId))
+        && (!('ownerPartyId' in data) || isValidId(data.ownerPartyId))
+        && (!('ownerPartyLevel' in data) || data.ownerPartyLevel in ['vendor', 'subvendor', 'platform'])
+        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (!('employeeNames' in data) || (data.employeeNames is list && data.employeeNames.size() <= 80))
+        && (!('employeeCount' in data) || (data.employeeCount is number && data.employeeCount >= 0 && data.employeeCount <= 200))
+        && (!('supplierId' in data) || (data.supplierId is string && data.supplierId.size() <= 128))
+        && (!('supplierName' in data) || (data.supplierName is string && data.supplierName.size() <= 120))
+        && data.taxiRegNo is string && data.taxiRegNo.size() >= 3 && data.taxiRegNo.size() <= 32
+        && data.taxiDriverName is string && data.taxiDriverName.size() >= 2 && data.taxiDriverName.size() <= 120
+        && data.taxiDriverPhone is string && data.taxiDriverPhone.size() >= 7 && data.taxiDriverPhone.size() <= 24
+        && (!('taxiVehicleTypeId' in data) || (data.taxiVehicleTypeId is string && data.taxiVehicleTypeId.size() <= 128))
+        && (!('taxiVehicleTypeName' in data) || (data.taxiVehicleTypeName is string && data.taxiVehicleTypeName.size() <= 80))
+        && data.taxiAmount is number && data.taxiAmount > 0 && data.taxiAmount <= 500000
+        && data.deductionAmount is number && data.deductionAmount >= 0 && data.deductionAmount <= 500000
+        && (!('deductionDiffRemark' in data) || data.deductionDiffRemark == null || (data.deductionDiffRemark is string && data.deductionDiffRemark.size() <= 300))
+        && data.remarks is string && data.remarks.size() >= 10 && data.remarks.size() <= 400
+        && (!('evidenceUrl' in data) || data.evidenceUrl == null || (data.evidenceUrl is string && data.evidenceUrl.size() <= 1024))
+        && (!('evidenceFileName' in data) || data.evidenceFileName == null || (data.evidenceFileName is string && data.evidenceFileName.size() <= 200))
+        && (!('originalTripPayableMode' in data) || data.originalTripPayableMode in ['NOT_PAYABLE', 'PAYABLE', 'PARTIAL'])
+        && (!('originalTripPayableAmount' in data) || data.originalTripPayableAmount == null || (data.originalTripPayableAmount is number && data.originalTripPayableAmount >= 0 && data.originalTripPayableAmount <= 500000))
+        && (!('deductionId' in data) || data.deductionId == null || isValidId(data.deductionId))
+        && (!('trackingToken' in data) || data.trackingToken == null || isValidId(data.trackingToken))
+        && (!('trackingUrl' in data) || data.trackingUrl == null || (data.trackingUrl is string && data.trackingUrl.size() <= 512))
+        && (!('deployedBy' in data) || (data.deployedBy is string && data.deployedBy.size() <= 128))
+        && (!('deployedByName' in data) || (data.deployedByName is string && data.deployedByName.size() <= 100))
+        && (!('deployedAt' in data) || (data.deployedAt is string && data.deployedAt.size() <= 64))
+        && (!('triggerAlertId' in data) || data.triggerAlertId == null || isValidId(data.triggerAlertId))
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /taxiDeployments/{deploymentId} {
+      allow get: if isValidId(deploymentId) && (
+        (isCompliantActiveDriver() && existing().originalDriverId == activeDriverId())
+        || (isCallerActive()
+            && isTaxiDeploymentInCallerScope(existing())
+            && canViewTaxiDeployment())
+      );
+
+      allow list: if (isCompliantActiveDriver() && existing().originalDriverId == activeDriverId())
+        || (isCallerActive()
+            && isTaxiDeploymentInCallerScope(existing())
+            && canViewTaxiDeployment());
+
+      allow create: if isCallerActive()
+        && isValidId(deploymentId)
+        && isValidTaxiDeployment(incoming(), deploymentId)
+        && callerDoc().orgType == 'platform'
+        && (hasPerm('taxi', 'create')
+            || hasPerm('taxi', 'approve')
+            || hasPerm('controlDesk', 'edit')
+            || hasPerm('trips', 'edit'))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isCallerActive()
+        && isValidId(deploymentId)
+        && isValidTaxiDeployment(incoming(), deploymentId)
+        && callerDoc().orgType == 'platform'
+        && hasPerm('taxi', 'approve')
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /cabDeductions/{deductionId} — Cab Billing Deductions & Disputes
+    // -------------------------------------------------------------------------
+    function isCabDeductionInCallerScope(data) {
+      return callerDoc().orgType == 'platform'
+        || (callerDoc().orgType == 'vendor' && 'vendorId' in data && data.vendorId == callerDoc().orgId)
+        || (callerDoc().orgType == 'subvendor' && 'subVendorId' in data && data.subVendorId == callerDoc().orgId);
+    }
+
+    function canViewCabDeduction() {
+      return hasPerm('taxi', 'view')
+        || hasPerm('billing', 'view')
+        || hasPerm('reports', 'view')
+        || hasPerm('vendors', 'view')
+        || hasPerm('subVendors', 'view');
+    }
+
+    function isValidCabDeduction(data, deductionId) {
+      return data.keys().hasAll([
+          'id',
+          'deploymentId',
+          'tripIds',
+          'date',
+          'billingMonth',
+          'clientId',
+          'taxiCost',
+          'amount',
+          'status',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'deploymentId',
+          'tripIds',
+          'primaryTripId',
+          'routeCodes',
+          'date',
+          'billingMonth',
+          'clientId',
+          'vehicleId',
+          'vehicleRegNo',
+          'driverId',
+          'driverName',
+          'vendorId',
+          'subVendorId',
+          'ownerPartyId',
+          'ownerPartyLevel',
+          'parentVendorId',
+          'supplierId',
+          'supplierName',
+          'taxiRegNo',
+          'reason',
+          'reasonLabel',
+          'taxiCost',
+          'amount',
+          'originalDeductionAmount',
+          'remarks',
+          'deductionDiffRemark',
+          'evidenceUrl',
+          'status',
+          'autoApproved',
+          'approvedBy',
+          'approvedByName',
+          'approvedAt',
+          'appliedInvoiceId',
+          'appliedAt',
+          'dispute',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == deductionId
+        && isValidId(data.deploymentId)
+        && data.tripIds is list && data.tripIds.size() >= 1 && data.tripIds.size() <= 50 && data.tripIds[0] is string
+        && (!('primaryTripId' in data) || isValidId(data.primaryTripId))
+        && (!('routeCodes' in data) || (data.routeCodes is list && data.routeCodes.size() <= 50))
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 32
+        && data.billingMonth is string && data.billingMonth.size() >= 7 && data.billingMonth.size() <= 10
+        && isValidId(data.clientId)
+        && (!('vehicleId' in data) || data.vehicleId == null || isValidId(data.vehicleId))
+        && (!('vehicleRegNo' in data) || data.vehicleRegNo == null || (data.vehicleRegNo is string && data.vehicleRegNo.size() <= 32))
+        && (!('driverId' in data) || data.driverId == null || isValidId(data.driverId))
+        && (!('driverName' in data) || data.driverName == null || (data.driverName is string && data.driverName.size() <= 120))
+        && (!('vendorId' in data) || data.vendorId == null || isValidId(data.vendorId))
+        && (!('subVendorId' in data) || data.subVendorId == null || isValidId(data.subVendorId))
+        && (!('ownerPartyId' in data) || isValidId(data.ownerPartyId))
+        && (!('ownerPartyLevel' in data) || data.ownerPartyLevel in ['vendor', 'subvendor', 'platform'])
+        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (!('supplierId' in data) || (data.supplierId is string && data.supplierId.size() <= 128))
+        && (!('supplierName' in data) || (data.supplierName is string && data.supplierName.size() <= 120))
+        && (!('taxiRegNo' in data) || (data.taxiRegNo is string && data.taxiRegNo.size() <= 32))
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 48))
+        && (!('reasonLabel' in data) || (data.reasonLabel is string && data.reasonLabel.size() <= 80))
+        && data.taxiCost is number && data.taxiCost > 0 && data.taxiCost <= 500000
+        && data.amount is number && data.amount >= 0 && data.amount <= 500000
+        && (!('originalDeductionAmount' in data) || (data.originalDeductionAmount is number && data.originalDeductionAmount >= 0 && data.originalDeductionAmount <= 500000))
+        && (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 400))
+        && (!('deductionDiffRemark' in data) || data.deductionDiffRemark == null || (data.deductionDiffRemark is string && data.deductionDiffRemark.size() <= 300))
+        && (!('evidenceUrl' in data) || data.evidenceUrl == null || (data.evidenceUrl is string && data.evidenceUrl.size() <= 1024))
+        && data.status in ['Pending Approval', 'Approved', 'Disputed', 'Waived', 'Applied']
+        && (!('autoApproved' in data) || data.autoApproved is bool)
+        && (!('approvedBy' in data) || data.approvedBy == null || (data.approvedBy is string && data.approvedBy.size() <= 128))
+        && (!('approvedByName' in data) || data.approvedByName == null || (data.approvedByName is string && data.approvedByName.size() <= 120))
+        && (!('approvedAt' in data) || data.approvedAt == null || (data.approvedAt is string && data.approvedAt.size() <= 64))
+        && (!('appliedInvoiceId' in data) || data.appliedInvoiceId == null || isValidId(data.appliedInvoiceId))
+        && (!('appliedAt' in data) || data.appliedAt == null || (data.appliedAt is string && data.appliedAt.size() <= 64))
+        && (!('dispute' in data) || data.dispute == null || (data.dispute is map && data.dispute.size() <= 15))
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /cabDeductions/{deductionId} {
+      allow get: if isCallerActive()
+        && isValidId(deductionId)
+        && isCabDeductionInCallerScope(existing())
+        && canViewCabDeduction();
+
+      allow list: if isCallerActive()
+        && isCabDeductionInCallerScope(existing())
+        && canViewCabDeduction();
+
+      allow create: if isCallerActive()
+        && isValidId(deductionId)
+        && isValidCabDeduction(incoming(), deductionId)
+        && exists(/databases/$(database)/documents/taxiDeployments/$(incoming().deploymentId))
+        && callerDoc().orgType == 'platform'
+        && (hasPerm('taxi', 'create')
+            || hasPerm('taxi', 'approve')
+            || hasPerm('controlDesk', 'edit')
+            || hasPerm('trips', 'edit'))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isCallerActive()
+        && isValidId(deductionId)
+        && isValidCabDeduction(incoming(), deductionId)
+        && incoming().id == existing().id
+        && incoming().deploymentId == existing().deploymentId
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && existing().status != 'Applied'
+        && (!('appliedInvoiceId' in existing()) || existing().appliedInvoiceId == null)
+        && (
+          // Tier 1: Platform approval, dispute resolution, or month-end invoice locking
+          (callerDoc().orgType == 'platform'
+            && (hasPerm('taxi', 'approve')
+                || hasPerm('billing', 'approve')
+                || hasPerm('billing', 'edit')))
+          // Tier 2: Vendor / sub-vendor contests an open or approved deduction before invoice lock
+          || (callerDoc().orgType in ['vendor', 'subvendor']
+              && isCabDeductionInCallerScope(existing())
+              && existing().status in ['Pending Approval', 'Approved']
+              && incoming().status == 'Disputed'
+              && incoming().amount == existing().amount
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dispute', 'updatedAt', 'updatedBy']))
         );
 
       allow delete: if false;

@@ -8,7 +8,9 @@ import { NAV_ITEMS } from './config/navigation';
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { LoginPage } from './pages/auth/LoginPage';
+import { CabStatementsPage } from './pages/billing/CabStatementsPage';
 import { CompliancePage } from './pages/compliance/CompliancePage';
+import { ControlDeskPage } from './pages/controlDesk/ControlDeskPage';
 import { DashboardPage } from './pages/dashboard/DashboardPage';
 import { DriverAppPage } from './pages/driver/DriverAppPage';
 import { EmployeesPage } from './pages/employees/EmployeesPage';
@@ -24,6 +26,7 @@ import { RateCardsPage } from './pages/rateCards/RateCardsPage';
 import { ReportsPage } from './pages/reports/ReportsPage';
 import { RosterPage } from './pages/roster/RosterPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
+import { TaxiDeductionsPage } from './pages/taxi/TaxiDeductionsPage';
 import { LiveTrackingPage } from './pages/tracking/LiveTrackingPage';
 import { PublicTrackCabPage } from './pages/tracking/PublicTrackCabPage';
 import { TripsPage } from './pages/trips/TripsPage';
@@ -57,6 +60,9 @@ export default function App() {
       item.module !== 'employees' &&
       item.module !== 'roster' &&
       item.module !== 'trips' &&
+      item.module !== 'taxi' &&
+      item.module !== 'billing' &&
+      item.module !== 'controlDesk' &&
       item.module !== 'reports' &&
       item.module !== 'settings'
   );
@@ -201,6 +207,30 @@ export default function App() {
             element={
               <ProtectedRoute module="trips" action="view">
                 <LiveTrackingPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/control-desk"
+            element={
+              <ProtectedRoute module="controlDesk" action="view">
+                <ControlDeskPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/taxi"
+            element={
+              <ProtectedRoute module="taxi" action="view">
+                <TaxiDeductionsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/billing"
+            element={
+              <ProtectedRoute module="billing" action="view">
+                <CabStatementsPage />
               </ProtectedRoute>
             }
           />

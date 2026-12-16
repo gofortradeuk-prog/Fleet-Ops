@@ -18,6 +18,7 @@ import {
   Users,
 } from 'lucide-react';
 import { DualMapViewport, type DualMapCabMarker } from '../../components/maps/DualMapViewport';
+import { DeployTaxiModal } from '../../components/taxi/DeployTaxiModal';
 import { TripPlaybackModal } from '../../components/trips/TripPlaybackModal';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -25,6 +26,7 @@ import { usePermission } from '../../hooks/usePermission';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
 import { listScopedShiftsForEmployees } from '../../services/employees.service';
 import { getTodayIso } from '../../services/fleet.service';
+import { listVehicleTypes } from '../../services/masters.service';
 import {
   buildPlannedWaypoints,
   computeNextStopAndEta,
@@ -45,13 +47,14 @@ import {
 import { listScopedClientsSitesZones, listScopedVendors } from '../../services/vendors.service';
 import type { ClientRecord, VendorRecord } from '../../types/auth';
 import type { AlertRecord } from '../../types/guard';
-import type { ShiftRecord, SiteRecord, ZoneRecord } from '../../types/masters';
+import type { ShiftRecord, SiteRecord, VehicleTypeRecord, ZoneRecord } from '../../types/masters';
 import type {
   LiveCabMarkerStatus,
   LiveLocationRecord,
   RosterConfigRecord,
   TripRecord,
 } from '../../types/roster';
+import type { TaxiReasonCode } from '../../types/taxi';
 
 const TRACKING_ALERT_CATEGORIES = new Set([
   'OVERSPEED',
@@ -60,6 +63,8 @@ const TRACKING_ALERT_CATEGORIES = new Set([
   'TRIP_NOT_STARTED',
   'NO_GPS_SIGNAL',
   'CAB_RUNNING_LATE',
+  'DRIVER_REJECTED_TRIP',
+  'DRIVER_ACCEPT_TIMEOUT',
   'SOS',
   'GUARD_NOT_BOARDED',
 ]);
@@ -85,6 +90,10 @@ export const LiveTrackingPage: React.FC = () => {
   const canEditTrips = usePermission('trips', 'edit');
   const canApproveTrips = usePermission('trips', 'approve');
   const canManage = canEditTrips || canApproveTrips;
+  const canCreateTaxi = usePermission('taxi', 'create');
+  const canDeployTaxi = Boolean(
+    userProfile?.role === 'SUPER_ADMIN' || userProfile?.role === 'ADMIN' || canCreateTaxi
+  );
 
   const todayIso = useMemo(() => getTodayIso(), []);
   const [loading, setLoading] = useState(true);
@@ -93,6 +102,7 @@ export const LiveTrackingPage: React.FC = () => {
   const [sites, setSites] = useState<SiteRecord[]>([]);
   const [zones, setZones] = useState<ZoneRecord[]>([]);
   const [shifts, setShifts] = useState<ShiftRecord[]>([]);
+  const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeRecord[]>([]);
   const [vendors, setVendors] = useState<VendorRecord[]>([]);
   const [configsMap, setConfigsMap] = useState<Map<string, RosterConfigRecord>>(new Map());
   const [alerts, setAlerts] = useState<AlertRecord[]>([]);
@@ -111,6 +121,11 @@ export const LiveTrackingPage: React.FC = () => {
   // Selection & modals
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const [playbackTrip, setPlaybackTrip] = useState<TripRecord | null>(null);
+  const [taxiModalTarget, setTaxiModalTarget] = useState<{
+    trip: TripRecord;
+    reason: TaxiReasonCode;
+    alertId?: string | null;
+  } | null>(null);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
@@ -120,10 +135,11 @@ export const LiveTrackingPage: React.FC = () => {
     if (!userProfile) return;
     setLoading(true);
     try {
-      const [tripsRes, vendorsRes, alertsRes] = await Promise.all([
+      const [tripsRes, vendorsRes, alertsRes, vtRes] = await Promise.all([
         listScopedTrips(userProfile),
         listScopedVendors(userProfile),
         listScopedAlerts(userProfile).catch(() => []),
+        listVehicleTypes().catch(() => [] as VehicleTypeRecord[]),
       ]);
 
       const masterRes = await listScopedClientsSitesZones(userProfile, vendorsRes);
@@ -143,6 +159,7 @@ export const LiveTrackingPage: React.FC = () => {
       setSites(masterRes.sites);
       setZones(masterRes.zones);
       setShifts(shiftsRes);
+      setVehicleTypes(vtRes.filter((v) => !v.isDeleted && v.status === 'active'));
       setVendors(vendorsRes);
       setConfigsMap(cfgMap);
       setAlerts(alertsRes);
@@ -761,8 +778,15 @@ export const LiveTrackingPage: React.FC = () => {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="text-sm font-bold text-slate-900 font-mono">
-                          {item.trip.vehicleRegNo || 'Unassigned Cab'}
+                        <div className="text-sm font-bold text-slate-900 font-mono flex items-center gap-1.5">
+                          <span>{item.trip.vehicleRegNo || 'Unassigned Cab'}</span>
+                          {(item.trip.gpsExempt ||
+                            item.trip.status === 'Taxi Deployed' ||
+                            item.trip.taxiDetails?.isExternalTaxi) && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-[10px] font-sans font-semibold text-amber-900">
+                              GPS Exempt
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-600">
                           {item.trip.routeCode || item.trip.routeId} · {shiftName}
@@ -825,6 +849,13 @@ export const LiveTrackingPage: React.FC = () => {
                     >
                       {selectedEntry.markerStatus}
                     </span>
+                    {(selectedEntry.trip.gpsExempt ||
+                      selectedEntry.trip.status === 'Taxi Deployed' ||
+                      selectedEntry.trip.taxiDetails?.isExternalTaxi) && (
+                      <span className="inline-flex px-2 py-0.5 rounded border border-amber-300 bg-amber-100 text-[11px] font-semibold text-amber-900">
+                        Taxi · GPS Exempt
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {clientMap.get(selectedEntry.trip.clientId)?.name ?? selectedEntry.trip.clientId}{' '}
@@ -851,6 +882,29 @@ export const LiveTrackingPage: React.FC = () => {
                     <RouteIcon className="w-3.5 h-3.5 text-emerald-600" />
                     Replay
                   </button>
+
+                  {canDeployTaxi &&
+                    selectedEntry.trip.status !== 'Completed' &&
+                    selectedEntry.trip.status !== 'Cancelled' &&
+                    selectedEntry.trip.status !== 'No-show' &&
+                    selectedEntry.trip.status !== 'Taxi Deployed' &&
+                    !selectedEntry.trip.rateLocked && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTaxiModalTarget({
+                            trip: selectedEntry.trip,
+                            reason:
+                              selectedEntry.markerStatus === 'Delayed'
+                                ? 'DRIVER_LATE_PICKUP'
+                                : 'CAB_DENIED',
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                      >
+                        DEPLOY TAXI
+                      </button>
+                    )}
 
                   {canManage && (
                     <>
@@ -1024,47 +1078,84 @@ export const LiveTrackingPage: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-2 max-h-60 overflow-y-auto">
-            {openTrackingAlerts.map((alert) => (
-              <div
-                key={alert.id}
-                className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50/60 px-3.5 py-2.5 text-xs"
-              >
-                <div className="flex items-start gap-2.5">
-                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-rose-900">{alert.category}</span>
-                      <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-white border border-rose-200 text-rose-700">
-                        {alert.severity}
-                      </span>
-                      <span className="text-[11px] text-slate-500">{alert.status}</span>
-                    </div>
-                    <p className="text-slate-800 mt-0.5">{alert.message}</p>
-                  </div>
-                </div>
+                {openTrackingAlerts.map((alert) => {
+                  const matchedTrip = alert.tripId
+                    ? trips.find((t) => t.id === alert.tripId) ?? null
+                    : null;
+                  const canTaxiForAlert =
+                    canDeployTaxi &&
+                    matchedTrip &&
+                    matchedTrip.status !== 'Completed' &&
+                    matchedTrip.status !== 'Cancelled' &&
+                    matchedTrip.status !== 'No-show' &&
+                    matchedTrip.status !== 'Taxi Deployed' &&
+                    !matchedTrip.rateLocked;
+                  const alertReason: TaxiReasonCode =
+                    alert.category === 'DRIVER_REJECTED_TRIP'
+                      ? 'DRIVER_DENIED'
+                      : alert.category === 'DRIVER_ACCEPT_TIMEOUT'
+                      ? 'DRIVER_NO_SHOW'
+                      : 'DRIVER_LATE_PICKUP';
 
-                {canManage && (
-                  <div className="flex items-center gap-2 shrink-0">
-                    {alert.status === 'Open' && (
-                      <button
-                        type="button"
-                        onClick={() => void handleAlertStatus(alert.id, 'Acknowledged')}
-                        className="px-2.5 py-1 rounded border border-amber-300 bg-white text-amber-800 font-semibold hover:bg-amber-50"
-                      >
-                        Acknowledge
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void handleAlertStatus(alert.id, 'Resolved')}
-                      className="px-2.5 py-1 rounded border border-emerald-300 bg-emerald-600 text-white font-semibold hover:bg-emerald-700"
+                  return (
+                    <div
+                      key={alert.id}
+                      className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50/60 px-3.5 py-2.5 text-xs"
                     >
-                      Resolve
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-rose-900">
+                              {alert.category}
+                            </span>
+                            <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-white border border-rose-200 text-rose-700">
+                              {alert.severity}
+                            </span>
+                            <span className="text-[11px] text-slate-500">{alert.status}</span>
+                          </div>
+                          <p className="text-slate-800 mt-0.5">{alert.message}</p>
+                        </div>
+                      </div>
+
+                      {canManage && (
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {canTaxiForAlert && matchedTrip && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setTaxiModalTarget({
+                                  trip: matchedTrip,
+                                  reason: alertReason,
+                                  alertId: alert.id,
+                                })
+                              }
+                              className="px-2.5 py-1 rounded bg-amber-600 text-white font-semibold hover:bg-amber-700"
+                            >
+                              DEPLOY TAXI
+                            </button>
+                          )}
+                          {alert.status === 'Open' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleAlertStatus(alert.id, 'Acknowledged')}
+                              className="px-2.5 py-1 rounded border border-amber-300 bg-white text-amber-800 font-semibold hover:bg-amber-50"
+                            >
+                              Acknowledge
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleAlertStatus(alert.id, 'Resolved')}
+                            className="px-2.5 py-1 rounded border border-emerald-300 bg-emerald-600 text-white font-semibold hover:bg-emerald-700"
+                          >
+                            Resolve
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
           </div>
         )}
       </div>
@@ -1077,6 +1168,37 @@ export const LiveTrackingPage: React.FC = () => {
           actorUid={userProfile?.uid ?? userProfile?.email}
           onClose={() => setPlaybackTrip(null)}
           onSimulated={loadData}
+        />
+      )}
+
+      {taxiModalTarget && userProfile && (
+        <DeployTaxiModal
+          isOpen
+          currentUser={userProfile}
+          initialTrip={taxiModalTarget.trip}
+          initialReason={taxiModalTarget.reason}
+          triggerAlertId={taxiModalTarget.alertId ?? null}
+          eligibleTrips={trips.filter(
+            (t) =>
+              t.status !== 'Completed' &&
+              t.status !== 'Cancelled' &&
+              t.status !== 'No-show' &&
+              t.status !== 'Taxi Deployed' &&
+              !t.rateLocked
+          )}
+          vendors={vendors}
+          vehicleTypes={vehicleTypes}
+          sites={sites}
+          configsMap={configsMap}
+          onClose={() => setTaxiModalTarget(null)}
+          onDeployed={async (res) => {
+            showToast({
+              title: 'Replacement Taxi Deployed',
+              description: `Taxi ${res.deployment.taxiRegNo} deployed; ₹${res.deduction.amount.toLocaleString()} deduction logged.`,
+              variant: 'success',
+            });
+            await loadData();
+          }}
         />
       )}
     </div>

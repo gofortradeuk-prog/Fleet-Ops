@@ -28,6 +28,8 @@ import {
   X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { CompleteTaxiTripModal } from '../../components/taxi/CompleteTaxiTripModal';
+import { DeployTaxiModal } from '../../components/taxi/DeployTaxiModal';
 import { TripClosureModal } from '../../components/trips/TripClosureModal';
 import { TripCreateModal } from '../../components/trips/TripCreateModal';
 import { TripDispatchModal } from '../../components/trips/TripDispatchModal';
@@ -112,6 +114,7 @@ const KANBAN_COLUMNS: Array<{
   },
   { key: 'Dispatched', label: 'Dispatched', statuses: ['Dispatched'] },
   { key: 'In Progress', label: 'In Progress', statuses: ['In Progress'] },
+  { key: 'Taxi Deployed', label: 'Taxi Deployed', statuses: ['Taxi Deployed'] },
   { key: 'Completed', label: 'Completed', statuses: ['Completed'] },
   {
     key: 'Cancelled / No-show',
@@ -130,7 +133,14 @@ function isTripDelayed(trip: TripRecord): boolean {
 
 function isTripUnallocated(trip: TripRecord): boolean {
   const norm = normalizePhase9TripStatus(trip.status);
-  if (norm === 'Cancelled' || norm === 'No-show' || norm === 'Completed') return false;
+  if (
+    norm === 'Cancelled' ||
+    norm === 'No-show' ||
+    norm === 'Completed' ||
+    norm === 'Taxi Deployed'
+  ) {
+    return false;
+  }
   const hasTaxi = Boolean(trip.taxiDetails?.isExternalTaxi && trip.taxiDetails.cabRegNo);
   return !hasTaxi && (!trip.vehicleId || !trip.driverId);
 }
@@ -143,6 +153,10 @@ export const TripsPage: React.FC = () => {
   const canCreateTrips = usePermission('trips', 'create');
   const canEditTrips = usePermission('trips', 'edit');
   const canApproveTrips = usePermission('trips', 'approve');
+  const canCreateTaxi = usePermission('taxi', 'create');
+  const canDeployTaxi = Boolean(
+    userProfile?.role === 'SUPER_ADMIN' || userProfile?.role === 'ADMIN' || canCreateTaxi
+  );
   const canOverride = canUserOverrideTripGuard(userProfile);
 
   const [trips, setTrips] = useState<TripRecord[]>([]);
@@ -187,6 +201,8 @@ export const TripsPage: React.FC = () => {
   const [disputeTripTarget, setDisputeTripTarget] = useState<TripRecord | null>(null);
   const [liveTripTarget, setLiveTripTarget] = useState<TripRecord | null>(null);
   const [playbackTripTarget, setPlaybackTripTarget] = useState<TripRecord | null>(null);
+  const [taxiModalTrip, setTaxiModalTrip] = useState<TripRecord | null>(null);
+  const [completeTaxiTarget, setCompleteTaxiTarget] = useState<TripRecord | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [excelModalTab, setExcelModalTab] = useState<'TRIPS' | 'CLOSURES' | null>(null);
 
@@ -630,6 +646,7 @@ export const TripsPage: React.FC = () => {
   const getStatusClass = (status: TripStatus) => {
     const norm = normalizePhase9TripStatus(status);
     if (norm === 'Completed') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+    if (norm === 'Taxi Deployed') return 'bg-amber-100 text-amber-900 border-amber-300';
     if (norm === 'In Progress') return 'bg-sky-50 text-sky-800 border-sky-200';
     if (norm === 'Dispatched') return 'bg-indigo-50 text-indigo-800 border-indigo-200';
     if (norm === 'Cancelled' || norm === 'No-show')
@@ -1056,6 +1073,11 @@ export const TripsPage: React.FC = () => {
                         </div>
 
                         <div className="flex flex-wrap gap-1.5 text-[11px]">
+                          {(trip.gpsExempt || trip.taxiDetails?.isExternalTaxi) && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">
+                              Taxi · GPS Exempt
+                            </span>
+                          )}
                           {unalloc && (
                             <span className="text-amber-700 font-semibold">Unallocated</span>
                           )}
@@ -1094,6 +1116,30 @@ export const TripsPage: React.FC = () => {
                               Dispatch
                             </button>
                           )}
+                          {canDeployTaxi &&
+                            !trip.rateLocked &&
+                            normalizePhase9TripStatus(trip.status) !== 'Completed' &&
+                            normalizePhase9TripStatus(trip.status) !== 'Cancelled' &&
+                            normalizePhase9TripStatus(trip.status) !== 'No-show' &&
+                            normalizePhase9TripStatus(trip.status) !== 'Taxi Deployed' && (
+                              <button
+                                type="button"
+                                onClick={() => setTaxiModalTrip(trip)}
+                                className="px-2 py-1 rounded bg-amber-600 text-[11px] font-semibold text-white hover:bg-amber-700"
+                              >
+                                Deploy Taxi
+                              </button>
+                            )}
+                          {normalizePhase9TripStatus(trip.status) === 'Taxi Deployed' &&
+                            (canEditTrips || canApproveTrips) && (
+                              <button
+                                type="button"
+                                onClick={() => setCompleteTaxiTarget(trip)}
+                                className="px-2 py-1 rounded bg-emerald-600 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                              >
+                                Complete Taxi
+                              </button>
+                            )}
                           <button
                             type="button"
                             onClick={() => setLiveTripTarget(trip)}
@@ -1246,11 +1292,21 @@ export const TripsPage: React.FC = () => {
                         <div className="flex items-center gap-1.5 font-medium text-slate-900 font-mono">
                           <Car className="w-3.5 h-3.5 text-slate-400" />
                           {trip.vehicleRegNo || 'Unassigned Cab'}
+                          {(trip.gpsExempt || trip.taxiDetails?.isExternalTaxi) && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-[10px] font-sans font-semibold text-amber-900">
+                              GPS Exempt
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-600 mt-0.5">
                           {trip.driverName || 'No Driver'}
                           {trip.driverPhone ? ` · ${trip.driverPhone}` : ''}
                         </div>
+                        {trip.taxiDetails?.isExternalTaxi && trip.originalVehicleRegNo && (
+                          <div className="text-[11px] text-amber-800 mt-0.5">
+                            Replaced Cab: {trip.originalVehicleRegNo}
+                          </div>
+                        )}
                         <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2">
                           <span>{trip.vehicleTypeName || trip.vehicleTypeId}</span>
                           <span>·</span>
@@ -1402,6 +1458,33 @@ export const TripsPage: React.FC = () => {
                             </button>
                           )}
 
+                          {normStatus === 'Taxi Deployed' && (canEditTrips || canApproveTrips) && (
+                            <button
+                              type="button"
+                              onClick={() => setCompleteTaxiTarget(trip)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              Complete Taxi
+                            </button>
+                          )}
+
+                          {canDeployTaxi &&
+                            !trip.rateLocked &&
+                            normStatus !== 'Completed' &&
+                            normStatus !== 'Cancelled' &&
+                            normStatus !== 'No-show' &&
+                            normStatus !== 'Taxi Deployed' && (
+                              <button
+                                type="button"
+                                onClick={() => setTaxiModalTrip(trip)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700"
+                              >
+                                <Car className="w-3 h-3" />
+                                Deploy Taxi
+                              </button>
+                            )}
+
                           <button
                             type="button"
                             onClick={() => setPlaybackTripTarget(trip)}
@@ -1527,6 +1610,12 @@ export const TripsPage: React.FC = () => {
           requireApproval={
             configsMap.get(closureTripTarget.clientId)?.requireTripClosureApproval !== false
           }
+          billDeadKmPerRateCard={Boolean(
+            configsMap.get(closureTripTarget.clientId)?.billDeadKmPerRateCard
+          )}
+          billClientUsingTaxiVehicleType={Boolean(
+            configsMap.get(closureTripTarget.clientId)?.billClientUsingTaxiVehicleType
+          )}
           canEditTrips={canEditTrips}
           canApproveTrips={canApproveTrips}
           onClose={() => setClosureTripTarget(null)}
@@ -1615,6 +1704,51 @@ export const TripsPage: React.FC = () => {
           onClose={() => setExcelModalTab(null)}
           onSaved={async (msg) => {
             showToast({ title: 'Excel Processed', description: msg, variant: 'success' });
+            await loadWorkspace();
+          }}
+        />
+      )}
+
+      {taxiModalTrip && userProfile && (
+        <DeployTaxiModal
+          isOpen
+          currentUser={userProfile}
+          initialTrip={taxiModalTrip}
+          eligibleTrips={trips.filter(
+            (t) =>
+              t.status !== 'Completed' &&
+              t.status !== 'Cancelled' &&
+              t.status !== 'No-show' &&
+              t.status !== 'Taxi Deployed' &&
+              !t.rateLocked
+          )}
+          vendors={vendors}
+          vehicleTypes={vehicleTypes}
+          sites={sites}
+          configsMap={configsMap}
+          onClose={() => setTaxiModalTrip(null)}
+          onDeployed={async (res) => {
+            showToast({
+              title: 'Replacement Taxi Deployed',
+              description: `Taxi ${res.deployment.taxiRegNo} deployed; ₹${res.deduction.amount.toLocaleString()} deduction logged.`,
+              variant: 'success',
+            });
+            await loadWorkspace();
+          }}
+        />
+      )}
+
+      {completeTaxiTarget && userProfile && (
+        <CompleteTaxiTripModal
+          trip={completeTaxiTarget}
+          currentUser={userProfile}
+          onClose={() => setCompleteTaxiTarget(null)}
+          onCompleted={async () => {
+            showToast({
+              title: 'Taxi Trip Completed',
+              description: 'Trip marked Completed (GPS Exempt). Open Closure to lock billing.',
+              variant: 'success',
+            });
             await loadWorkspace();
           }}
         />

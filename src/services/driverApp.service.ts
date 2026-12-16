@@ -25,16 +25,24 @@ import { auth, db, googleProvider, storage } from '../config/firebase';
 import { buildCreateAuditFields, buildUpdateAuditFields, writeAuditLog } from '../lib/auditFields';
 import { buildDefaultRosterConfig } from '../lib/rosterEngine';
 import { evaluateDriverCompliance } from './fleet.service';
+import {
+  closeActiveFreeCabEventsForVehicle,
+  executeDriverDutyComplete,
+  executeDriverGoOffDuty,
+  handleTripRejectedOrExpiredToFreeCab,
+  upsertCabStatusSnapshot,
+} from './controlDesk.service';
 import { computeDelayMinutes } from './trips.service';
 import type { ClientRecord } from '../types/auth';
 import type {
+  CabStatusRecord,
   DeviceTokenRecord,
   DriverDutyLogRecord,
   DriverRecord,
   DriverSessionRecord,
   VehicleRecord,
 } from '../types/fleet';
-import type { ShiftRecord, SiteRecord, VehicleTypeRecord } from '../types/masters';
+import type { ShiftRecord, SiteRecord, VehicleTypeRecord, ZoneRecord } from '../types/masters';
 import type {
   DriverChecklistState,
   RosterConfigRecord,
@@ -93,6 +101,7 @@ export interface QueuedDriverMutation {
     | 'ARRIVED_STOP'
     | 'CALL_STOP'
     | 'BOARDED_STOP'
+    | 'DROPPED_STOP'
     | 'NO_SHOW_STOP'
     | 'REACHED_DROP'
     | 'COMPLETE_TRIP'
@@ -583,6 +592,60 @@ export function subscribeDriverTrips(
   );
 }
 
+export function subscribeDriverCabStatus(
+  vehicleId: string,
+  onStatus: (cabStatus: CabStatusRecord | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'cabStatus', vehicleId),
+    (snap) => {
+      onStatus(snap.exists() ? (snap.data() as CabStatusRecord) : null);
+    },
+    (err) => {
+      console.warn('Driver cabStatus listener warning:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export async function loadDriverSitesAndZones(): Promise<{
+  sites: SiteRecord[];
+  zones: ZoneRecord[];
+}> {
+  try {
+    const [sitesSnap, zonesSnap] = await Promise.all([
+      getDocs(query(collection(db, 'sites'), limit(200))),
+      getDocs(query(collection(db, 'zones'), limit(200))),
+    ]);
+    return {
+      sites: sitesSnap.docs.map((d) => d.data() as SiteRecord).filter((s) => !s.isDeleted),
+      zones: zonesSnap.docs.map((d) => d.data() as ZoneRecord).filter((z) => !z.isDeleted),
+    };
+  } catch {
+    return { sites: [], zones: [] };
+  }
+}
+
+export function isStopDroppedOrTerminal(stop: RosterStop): boolean {
+  if (stop.dropped) return true;
+  const s = stop.boardingStatus;
+  return s === 'Dropped' || s === 'No-show' || s === 'Cancelled';
+}
+
+export function checkTripStopsAllDropped(trip: TripRecord | null): {
+  ready: boolean;
+  pendingNames: string[];
+} {
+  if (!trip || ['Completed', 'Cancelled', 'No-show'].includes(trip.status)) {
+    return { ready: true, pendingNames: [] };
+  }
+  const pendingNames = (trip.stops ?? [])
+    .filter((stop) => !isStopDroppedOrTerminal(stop))
+    .map((stop) => stop.employeeName);
+  return { ready: pendingNames.length === 0, pendingNames };
+}
+
 export async function loadDriverDocuments(driverId: string): Promise<VendorDocumentRecord[]> {
   try {
     const snap = await getDocs(
@@ -1015,6 +1078,26 @@ export async function executeStartDuty(params: {
     ...buildCreateAuditFields(actorUid),
   });
 
+  await upsertCabStatusSnapshot({
+    vehicle,
+    status: 'FREE',
+    driverId: driver.id,
+    driverName: driver.name,
+    driverPhone: driver.phone,
+    tripId: null,
+    tripCode: null,
+    lat: typeof lat === 'number' ? lat : null,
+    lng: typeof lng === 'number' ? lng : null,
+    freeSince: nowIso,
+    freeSinceMs: Date.now(),
+    dutyStartAt: nowIso,
+    dutyDate: todayIso,
+    dutyLogId: logId,
+    supervisorDirective: 'NONE',
+    supervisorDirectiveNote: null,
+    actorUid,
+  });
+
   await writeAuditLog({
     userId: actorUid,
     action: 'DRIVER_DUTY_STARTED',
@@ -1029,17 +1112,52 @@ export async function executeStartDuty(params: {
 export async function executeCompleteDutyCycle(params: {
   actorUid: string;
   dutyLog: DriverDutyLogRecord;
-}): Promise<DriverDutyLogRecord> {
-  const nowIso = new Date().toISOString();
+  driver?: DriverRecord;
+  vehicle?: VehicleRecord | null;
+  activeTrip?: TripRecord | null;
+  sites?: SiteRecord[];
+  zones?: ZoneRecord[];
+  lat?: number | null;
+  lng?: number | null;
+  capturedAtIso?: string;
+}): Promise<{ dutyLog: DriverDutyLogRecord; cabAddress: string | null }> {
+  const capturedAtIso = params.capturedAtIso || new Date().toISOString();
+  if (params.driver && params.vehicle) {
+    const res = await executeDriverDutyComplete({
+      actorUid: params.actorUid,
+      driver: params.driver,
+      vehicle: params.vehicle,
+      dutyLog: params.dutyLog,
+      activeTrip: params.activeTrip ?? null,
+      sites: params.sites ?? [],
+      zones: params.zones ?? [],
+      lat: params.lat ?? null,
+      lng: params.lng ?? null,
+      capturedAtIso,
+      dutyDate: params.dutyLog.dutyDate || getTodayIso(),
+    });
+    return {
+      dutyLog: {
+        ...params.dutyLog,
+        status: 'DUTY_COMPLETE',
+        dutyCompletedAt: capturedAtIso,
+      },
+      cabAddress: res.cabAddress,
+    };
+  }
+
   await updateDoc(doc(db, 'driverDutyLogs', params.dutyLog.id), {
     status: 'DUTY_COMPLETE',
-    dutyCompletedAt: nowIso,
+    dutyCompletedAt: capturedAtIso,
     ...buildUpdateAuditFields(params.actorUid),
   });
   return {
-    ...params.dutyLog,
-    status: 'DUTY_COMPLETE',
-    dutyCompletedAt: nowIso,
+    dutyLog: {
+      ...params.dutyLog,
+      status: 'DUTY_COMPLETE',
+      dutyCompletedAt: capturedAtIso,
+    },
+    cabAddress: null,
   };
 }
 
@@ -1047,10 +1165,22 @@ export async function executeEndDuty(params: {
   actorUid: string;
   driver: DriverRecord;
   dutyLog: DriverDutyLogRecord;
+  vehicle?: VehicleRecord | null;
   endOdometer?: number | null;
   endOdometerPhotoDataUrl?: string | null;
+  lat?: number | null;
+  lng?: number | null;
 }): Promise<DriverDutyLogRecord> {
-  const { actorUid, driver, dutyLog, endOdometer, endOdometerPhotoDataUrl } = params;
+  const {
+    actorUid,
+    driver,
+    dutyLog,
+    vehicle = null,
+    endOdometer,
+    endOdometerPhotoDataUrl,
+    lat = null,
+    lng = null,
+  } = params;
   const nowIso = new Date().toISOString();
   const totalDutyMinutes = Math.max(
     1,
@@ -1065,40 +1195,27 @@ export async function executeEndDuty(params: {
     );
   }
 
-  await updateDoc(doc(db, 'driverDutyLogs', dutyLog.id), {
-    status: 'OFF_DUTY',
-    checkOutAt: nowIso,
-    totalDutyMinutes,
+  await executeDriverGoOffDuty({
+    actorUid,
+    driver,
+    vehicle:
+      vehicle ??
+      (dutyLog.vehicleId
+        ? {
+            id: dutyLog.vehicleId,
+            regNo: dutyLog.vehicleRegNo,
+            vehicleTypeId: '',
+            seatingCapacity: 4,
+            ownerVendorId: dutyLog.ownerVendorId,
+            parentVendorId: dutyLog.parentVendorId ?? null,
+            assignedClientIds: [],
+          } as unknown as VehicleRecord
+        : null),
+    dutyLog,
+    lat,
+    lng,
     endOdometer: typeof endOdometer === 'number' ? endOdometer : null,
     endOdometerPhotoUrl: photoUrl,
-    ...buildUpdateAuditFields(actorUid),
-  });
-
-  await updateDoc(doc(db, 'drivers', driver.id), {
-    currentDutyVehicleId: null,
-    currentDutyDate: null,
-    ...buildUpdateAuditFields(actorUid),
-  });
-
-  if (dutyLog.vehicleId) {
-    try {
-      await updateDoc(doc(db, 'vehicles', dutyLog.vehicleId), {
-        currentDutyDriverId: null,
-        currentDutyDate: null,
-        currentDutyCheckInAt: null,
-        ...buildUpdateAuditFields(actorUid),
-      });
-    } catch {
-      // Vehicle may already be reassigned
-    }
-  }
-
-  await writeAuditLog({
-    userId: actorUid,
-    action: 'DRIVER_DUTY_ENDED',
-    entity: 'driverDutyLogs',
-    entityId: dutyLog.id,
-    after: { driverId: driver.id, totalDutyMinutes },
   });
 
   return {
@@ -1170,34 +1287,24 @@ export async function executeRejectTrip(params: {
   driver: DriverRecord;
   trip: TripRecord;
   reason: string;
+  vehicle?: VehicleRecord | null;
+  dutyLog?: DriverDutyLogRecord | null;
+  sites?: SiteRecord[];
+  zones?: ZoneRecord[];
 }): Promise<void> {
-  const { actorUid, driver, trip, reason } = params;
-  const nowIso = new Date().toISOString();
+  const { actorUid, driver, trip, reason, vehicle = null, dutyLog = null, sites = [], zones = [] } =
+    params;
   const cleanReason = reason.trim().slice(0, 280);
 
-  await updateDoc(doc(db, 'trips', trip.id), {
-    status: 'Vendor Assigned',
-    dispatchStatus: 'PENDING_ALLOCATION',
-    driverAppStatus: 'OFFLINE',
-    driverId: null,
-    driverName: null,
-    driverPhone: null,
-    vehicleId: null,
-    vehicleRegNo: null,
-    driverRejectedAt: nowIso,
-    driverRejectedReason: cleanReason,
-    driverEvents: appendTripDriverEvent(trip.driverEvents, {
-      type: 'REJECT_TRIP',
-      label: `Rejected by ${driver.name}: ${cleanReason}`,
-    }),
-    statusHistory: appendTripHistory(
-      trip.statusHistory,
-      'Vendor Assigned',
-      actorUid,
-      driver.name,
-      `Driver rejected trip: ${cleanReason}`
-    ),
-    ...buildUpdateAuditFields(actorUid),
+  await handleTripRejectedOrExpiredToFreeCab({
+    actorUid,
+    trip,
+    driver,
+    vehicle,
+    dutyLog,
+    sites,
+    zones,
+    reason: cleanReason,
   });
 
   await createDriverOperationalAlert({
@@ -1353,6 +1460,47 @@ export async function executeStartTrip(params: {
     photoUrl: startOdoPhotoUrl,
     note: typeof startOdometer === 'number' ? `Odometer: ${startOdometer}` : null,
   });
+
+  if (trip.vehicleId) {
+    try {
+      await closeActiveFreeCabEventsForVehicle({
+        vehicleId: trip.vehicleId,
+        actorUid,
+        actorName: driver.name,
+        resolutionAction: 'ALLOCATED',
+        allocatedTripId: trip.id,
+        allocatedTripCode: trip.routeCode ?? trip.id,
+      });
+      await upsertCabStatusSnapshot({
+        vehicle: {
+          id: trip.vehicleId,
+          regNo: trip.vehicleRegNo || 'CAB',
+          vehicleTypeId: trip.vehicleTypeId,
+          seatingCapacity: trip.seatsUsed || 4,
+          ownerVendorId: trip.subVendorId ?? trip.vendorId ?? driver.ownerVendorId,
+          parentVendorId: trip.subVendorId ? trip.vendorId ?? null : driver.parentVendorId ?? null,
+          assignedClientIds: [trip.clientId],
+        },
+        status: 'ON_TRIP',
+        driverId: driver.id,
+        driverName: driver.name,
+        driverPhone: driver.phone,
+        tripId: trip.id,
+        tripCode: trip.routeCode ?? trip.id,
+        clientId: trip.clientId,
+        clientIds: [trip.clientId],
+        lat: typeof lat === 'number' ? lat : undefined,
+        lng: typeof lng === 'number' ? lng : undefined,
+        freeSince: null,
+        freeSinceMs: null,
+        supervisorDirective: 'NONE',
+        supervisorDirectiveNote: null,
+        actorUid,
+      });
+    } catch {
+      // Non-blocking cabStatus sync
+    }
+  }
 
   if ((trip.guard?.required || trip.escortNeeded) && !guardBoarded) {
     await createDriverOperationalAlert({
@@ -1556,6 +1704,57 @@ export async function executeStopNoShow(params: {
   });
 }
 
+export async function executeStopDropped(params: {
+  actorUid: string;
+  driver: DriverRecord;
+  trip: TripRecord;
+  stopSequence: number;
+  lat?: number | null;
+  lng?: number | null;
+}): Promise<void> {
+  const { actorUid, driver, trip, stopSequence, lat, lng } = params;
+  const nowIso = new Date().toISOString();
+  const actualTime = formatHHmmNow();
+  const targetStop = trip.stops.find((s) => s.sequence === stopSequence);
+
+  const nextStops: RosterStop[] = trip.stops.map((s) =>
+    s.sequence === stopSequence
+      ? {
+          ...s,
+          boardingStatus: 'Dropped',
+          dropped: true,
+          droppedAt: nowIso,
+          actualTime: s.actualTime || actualTime,
+        }
+      : s
+  );
+
+  await updateDoc(doc(db, 'trips', trip.id), {
+    stops: nextStops,
+    driverAppStatus: 'IN_PROGRESS',
+    driverEvents: appendTripDriverEvent(trip.driverEvents, {
+      type: 'REACHED_DROP',
+      label: `Dropped #${stopSequence} ${targetStop?.employeeName || ''} @ ${actualTime}`,
+      lat: lat ?? undefined,
+      lng: lng ?? undefined,
+    }),
+    ...buildUpdateAuditFields(actorUid),
+  });
+
+  await writeTripSubEvent({
+    tripId: trip.id,
+    driverId: driver.id,
+    actorUid,
+    type: 'REACHED_DROP',
+    label: `Dropped ${targetStop?.employeeName || 'Employee'}`,
+    stopSequence,
+    employeeDocId: targetStop?.employeeDocId ?? null,
+    employeeName: targetStop?.employeeName ?? null,
+    lat,
+    lng,
+  });
+}
+
 export async function executeReachedDrop(params: {
   actorUid: string;
   driver: DriverRecord;
@@ -1564,7 +1763,21 @@ export async function executeReachedDrop(params: {
   lng?: number | null;
 }): Promise<void> {
   const { actorUid, driver, trip, lat, lng } = params;
+  const nowIso = new Date().toISOString();
+  const nextStops: RosterStop[] = trip.stops.map((s) => {
+    if (s.boardingStatus === 'Boarded' && !s.dropped) {
+      return {
+        ...s,
+        boardingStatus: 'Dropped',
+        dropped: true,
+        droppedAt: nowIso,
+      };
+    }
+    return s;
+  });
+
   await updateDoc(doc(db, 'trips', trip.id), {
+    stops: nextStops,
     driverAppStatus: 'EN_ROUTE',
     driverEvents: appendTripDriverEvent(trip.driverEvents, {
       type: 'REACHED_DROP',
@@ -1580,7 +1793,7 @@ export async function executeReachedDrop(params: {
     driverId: driver.id,
     actorUid,
     type: 'REACHED_DROP',
-    label: 'Reached drop destination',
+    label: 'Reached drop destination & dropped boarded employees',
     lat,
     lng,
   });
@@ -1739,6 +1952,22 @@ export async function pushDriverLiveGps(params: {
     } catch {
       // Ignore transient offline GPS errors
     }
+    try {
+      await setDoc(
+        doc(db, 'cabStatus', params.vehicleId),
+        {
+          lat: params.lat,
+          lng: params.lng,
+          lastUpdated: nowIso,
+          lastUpdatedMs: Date.now(),
+          updatedBy: params.actorUid,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } catch {
+      // Ignore if cabStatus doc not yet initialized
+    }
   }
 }
 
@@ -1796,6 +2025,26 @@ export async function executeTriggerSos(params: {
       lng,
       note: note || null,
     });
+  }
+
+  const activeVehId = trip?.vehicleId ?? driver.currentDutyVehicleId;
+  if (activeVehId) {
+    try {
+      await setDoc(
+        doc(db, 'cabStatus', activeVehId),
+        {
+          status: 'SOS',
+          ...(typeof lat === 'number' && typeof lng === 'number' ? { lat, lng } : {}),
+          lastUpdated: nowIso,
+          lastUpdatedMs: Date.now(),
+          updatedBy: actorUid,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } catch {
+      // Non-blocking SOS cabStatus sync
+    }
   }
 }
 
@@ -1985,17 +2234,33 @@ export async function flushDriverMutationQueue(driverId?: string): Promise<numbe
           lng: (p.lng as number | null) ?? null,
         });
       } else if (item.kind === 'COMPLETE_DUTY') {
+        let freshTrip: TripRecord | null = (p.activeTrip as TripRecord | null) ?? null;
+        if (freshTrip?.id) {
+          const tSnap = await getDoc(doc(db, 'trips', freshTrip.id));
+          if (tSnap.exists()) freshTrip = tSnap.data() as TripRecord;
+        }
         await executeCompleteDutyCycle({
           actorUid: item.actorUid,
           dutyLog: p.dutyLog as DriverDutyLogRecord,
+          driver: p.driver as DriverRecord | undefined,
+          vehicle: (p.vehicle as VehicleRecord | null) ?? null,
+          activeTrip: freshTrip,
+          sites: (p.sites as SiteRecord[] | undefined) ?? [],
+          zones: (p.zones as ZoneRecord[] | undefined) ?? [],
+          lat: (p.lat as number | null) ?? null,
+          lng: (p.lng as number | null) ?? null,
+          capturedAtIso: (p.capturedAtIso as string | undefined) ?? item.createdAt,
         });
       } else if (item.kind === 'END_DUTY') {
         await executeEndDuty({
           actorUid: item.actorUid,
           driver: p.driver as DriverRecord,
           dutyLog: p.dutyLog as DriverDutyLogRecord,
+          vehicle: (p.vehicle as VehicleRecord | null) ?? null,
           endOdometer: (p.endOdometer as number | null) ?? null,
           endOdometerPhotoDataUrl: (p.endOdometerPhotoDataUrl as string | null) ?? null,
+          lat: (p.lat as number | null) ?? null,
+          lng: (p.lng as number | null) ?? null,
         });
       } else if (item.kind === 'ACCEPT_TRIP') {
         const snap = await getDoc(doc(db, 'trips', String(p.tripId)));
@@ -2016,6 +2281,22 @@ export async function flushDriverMutationQueue(driverId?: string): Promise<numbe
             driver: p.driver as DriverRecord,
             trip: snap.data() as TripRecord,
             reason: String(p.reason || 'Unavailable'),
+            vehicle: (p.vehicle as VehicleRecord | null) ?? null,
+            dutyLog: (p.dutyLog as DriverDutyLogRecord | null) ?? null,
+            sites: (p.sites as SiteRecord[] | undefined) ?? [],
+            zones: (p.zones as ZoneRecord[] | undefined) ?? [],
+          });
+        }
+      } else if (item.kind === 'DROPPED_STOP') {
+        const snap = await getDoc(doc(db, 'trips', String(p.tripId)));
+        if (snap.exists()) {
+          await executeStopDropped({
+            actorUid: item.actorUid,
+            driver: p.driver as DriverRecord,
+            trip: snap.data() as TripRecord,
+            stopSequence: Number(p.stopSequence),
+            lat: (p.lat as number | null) ?? null,
+            lng: (p.lng as number | null) ?? null,
           });
         }
       } else if (item.kind === 'START_TRIP') {

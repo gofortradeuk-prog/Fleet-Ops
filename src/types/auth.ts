@@ -3,6 +3,7 @@ import type { Timestamp } from 'firebase/firestore';
 export type UserRole =
   | 'SUPER_ADMIN'
   | 'ADMIN'
+  | 'SUPERVISOR_DISPATCHER'
   | 'ROSTER_PLANNER'
   | 'BILLING_MANAGER'
   | 'COMPLIANCE_MANAGER'
@@ -28,6 +29,8 @@ export type AppModule =
   | 'employees'
   | 'roster'
   | 'trips'
+  | 'controlDesk'
+  | 'taxi'
   | 'billing'
   | 'reports'
   | 'users'
@@ -57,6 +60,8 @@ export interface UserRecord extends AuditFields {
   orgId: string;
   orgName: string;
   parentVendorId: string | null;
+  assignedClientIds?: string[];
+  assignedVendorIds?: string[];
   permissions: PermissionsMatrix;
   status: 'active' | 'inactive';
   photoUrl?: string | null;

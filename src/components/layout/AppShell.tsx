@@ -16,6 +16,7 @@ import {
   LogOut,
   MapPin,
   Menu,
+  MonitorDot,
   Navigation,
   Route as RouteIcon,
   Settings,
@@ -36,6 +37,7 @@ import {
 } from '../../services/compliance.service';
 import { listUserNotifications, markNotificationRead } from '../../services/users.service';
 import type { AppModule, NotificationRecord } from '../../types/auth';
+import { SupervisorAlertHost } from '../controlDesk/SupervisorAlertHost';
 
 const MODULE_ICONS: Record<AppModule, React.ComponentType<{ className?: string }>> = {
   dashboard: LayoutDashboard,
@@ -51,6 +53,8 @@ const MODULE_ICONS: Record<AppModule, React.ComponentType<{ className?: string }
   employees: Users,
   roster: CalendarClock,
   trips: RouteIcon,
+  controlDesk: MonitorDot,
+  taxi: Car,
   billing: ClipboardCheck,
   reports: FileBarChart2,
   users: Users,
@@ -420,6 +424,9 @@ export const AppShell: React.FC = () => {
             </div>
           </div>
         </header>
+
+        {/* Global Supervisor Alert & Sound Bar + Instant Cab Free Popup */}
+        <SupervisorAlertHost />
 
         {/* Main Viewport */}
         <main className="flex-1 p-4 sm:p-6">

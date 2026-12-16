@@ -32,6 +32,8 @@ export interface SaveUserInput {
   orgId: string;
   orgName: string;
   parentVendorId: string | null;
+  assignedClientIds?: string[];
+  assignedVendorIds?: string[];
   permissions: PermissionsMatrix;
   status: 'active' | 'inactive';
 }
@@ -115,6 +117,8 @@ export async function createInvitedUser(
       orgId: input.orgId,
       orgName: input.orgName.trim(),
       parentVendorId: input.parentVendorId || null,
+      assignedClientIds: input.assignedClientIds ?? [],
+      assignedVendorIds: input.assignedVendorIds ?? [],
       permissions: input.permissions,
       status: input.status,
       ...buildCreateAuditFields(actorUid),
@@ -158,6 +162,8 @@ export async function updateUserAccount(
       orgId: input.orgId,
       orgName: input.orgName.trim(),
       parentVendorId: input.parentVendorId || null,
+      assignedClientIds: input.assignedClientIds ?? [],
+      assignedVendorIds: input.assignedVendorIds ?? [],
       permissions: input.permissions,
       status: input.status,
       isActive: input.status === 'active',

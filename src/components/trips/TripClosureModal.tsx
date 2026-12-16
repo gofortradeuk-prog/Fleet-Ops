@@ -20,6 +20,8 @@ interface TripClosureModalProps {
   shift?: ShiftRecord | null;
   guardRules: GuardRulesConfig;
   requireApproval: boolean;
+  billDeadKmPerRateCard?: boolean;
+  billClientUsingTaxiVehicleType?: boolean;
   canEditTrips: boolean;
   canApproveTrips: boolean;
   onClose: () => void;
@@ -33,6 +35,8 @@ export const TripClosureModal: React.FC<TripClosureModalProps> = ({
   shift,
   guardRules,
   requireApproval,
+  billDeadKmPerRateCard = false,
+  billClientUsingTaxiVehicleType = false,
   canEditTrips,
   canApproveTrips,
   onClose,
@@ -65,7 +69,10 @@ export const TripClosureModal: React.FC<TripClosureModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const isGpsMissing = trip.gpsStatus === 'GPS_NOT_AVAILABLE';
+  const isTaxiGpsExempt = Boolean(
+    trip.gpsExempt || trip.status === 'Taxi Deployed' || trip.taxiDetails?.isExternalTaxi
+  );
+  const isGpsMissing = trip.gpsStatus === 'GPS_NOT_AVAILABLE' && !isTaxiGpsExempt;
   const odometerKm =
     typeof trip.startOdometer === 'number' &&
     typeof trip.endOdometer === 'number' &&
@@ -88,6 +95,8 @@ export const TripClosureModal: React.FC<TripClosureModalProps> = ({
       rateCards,
       shift,
       guardRules,
+      billDeadKmPerRateCard,
+      billClientUsingTaxiVehicleType,
       lockedBy: currentUser.name || currentUser.email,
     });
   }, [
@@ -100,6 +109,8 @@ export const TripClosureModal: React.FC<TripClosureModalProps> = ({
     rateCards,
     shift,
     guardRules,
+    billDeadKmPerRateCard,
+    billClientUsingTaxiVehicleType,
     currentUser,
   ]);
 
@@ -140,6 +151,8 @@ export const TripClosureModal: React.FC<TripClosureModalProps> = ({
         shift,
         guardRules,
         requireApproval,
+        billDeadKmPerRateCard,
+        billClientUsingTaxiVehicleType,
       });
       await onSaved(
         res.autoApproved
@@ -181,6 +194,8 @@ export const TripClosureModal: React.FC<TripClosureModalProps> = ({
         rateCards,
         shift,
         guardRules,
+        billDeadKmPerRateCard,
+        billClientUsingTaxiVehicleType,
         gpsApprovalReason: gpsApprovalReason.trim() || undefined,
       });
       await onSaved('Trip closure approved: Billable & rates permanently locked.');
@@ -276,7 +291,11 @@ export const TripClosureModal: React.FC<TripClosureModalProps> = ({
           >
             <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-slate-900">
               <span>Distance Telemetry Audit (Planned vs GPS vs Odometer)</span>
-              {isGpsMissing ? (
+              {isTaxiGpsExempt ? (
+                <span className="rounded bg-amber-600 px-2 py-0.5 text-[11px] text-white">
+                  External Taxi — GPS Exempt
+                </span>
+              ) : isGpsMissing ? (
                 <span className="rounded bg-rose-600 px-2 py-0.5 text-[11px] text-white">
                   GPS Not Available — Manual Reason Required
                 </span>
@@ -445,7 +464,14 @@ export const TripClosureModal: React.FC<TripClosureModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               {showClientRates && (
                 <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-1 font-mono tabular-nums">
-                  <div className="font-sans font-semibold text-slate-800">Client Billable</div>
+                  <div className="font-sans font-semibold text-slate-800 flex items-center justify-between gap-1">
+                    <span>Client Billable</span>
+                    {previewSnapshot.servedByTaxi && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px]">
+                        {previewSnapshot.annexureNote || 'Served by taxi'}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex justify-between text-slate-600">
                     <span>Base</span>
                     <span>₹{previewSnapshot.clientBaseRate.toFixed(0)}</span>
@@ -467,6 +493,16 @@ export const TripClosureModal: React.FC<TripClosureModalProps> = ({
                       ).toFixed(0)}
                     </span>
                   </div>
+                  {Number(trip.deadKm ?? 0) > 0 && (
+                    <div className="flex justify-between text-slate-600">
+                      <span>Dead Km ({Number(trip.deadKm).toFixed(1)} km)</span>
+                      <span>
+                        {previewSnapshot.deadKmBilled
+                          ? `₹${Number(previewSnapshot.clientDeadKmAmount ?? 0).toFixed(0)}`
+                          : 'Unbilled'}
+                      </span>
+                    </div>
+                  )}
                   {previewSnapshot.clientPenaltyAmount > 0 && (
                     <div className="flex justify-between text-rose-600">
                       <span>Penalty</span>
@@ -482,7 +518,14 @@ export const TripClosureModal: React.FC<TripClosureModalProps> = ({
 
               {showVendorRates && (
                 <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-1 font-mono tabular-nums">
-                  <div className="font-sans font-semibold text-slate-800">Vendor Payable</div>
+                  <div className="font-sans font-semibold text-slate-800 flex items-center justify-between gap-1">
+                    <span>Vendor Payable</span>
+                    {previewSnapshot.vendorPayableNote && (
+                      <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-800 text-[10px]">
+                        {previewSnapshot.vendorPayableNote}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex justify-between text-slate-600">
                     <span>Base</span>
                     <span>₹{previewSnapshot.vendorBaseRate.toFixed(0)}</span>
@@ -504,6 +547,16 @@ export const TripClosureModal: React.FC<TripClosureModalProps> = ({
                       ).toFixed(0)}
                     </span>
                   </div>
+                  {Number(trip.deadKm ?? 0) > 0 && (
+                    <div className="flex justify-between text-slate-600">
+                      <span>Dead Km ({Number(trip.deadKm).toFixed(1)} km)</span>
+                      <span>
+                        {previewSnapshot.deadKmBilled
+                          ? `₹${Number(previewSnapshot.vendorDeadKmAmount ?? 0).toFixed(0)}`
+                          : 'Unbilled'}
+                      </span>
+                    </div>
+                  )}
                   {previewSnapshot.vendorPenaltyAmount > 0 && (
                     <div className="flex justify-between text-rose-600">
                       <span>Penalty</span>

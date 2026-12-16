@@ -73,6 +73,7 @@ export const PHASE9_TRIP_STATUSES: TripStatus[] = [
   'Vehicle & Driver Assigned',
   'Dispatched',
   'In Progress',
+  'Taxi Deployed',
   'Completed',
   'Cancelled',
   'No-show',
@@ -1393,6 +1394,8 @@ export function buildTripRateSnapshot(params: {
   rateCards: RateCardRecord[];
   shift?: ShiftRecord | null;
   guardRules?: Partial<GuardRulesConfig>;
+  billDeadKmPerRateCard?: boolean;
+  billClientUsingTaxiVehicleType?: boolean;
   lockedBy: string;
 }): TripRateSnapshot {
   const {
@@ -1405,17 +1408,26 @@ export function buildTripRateSnapshot(params: {
     rateCards,
     shift,
     guardRules,
+    billDeadKmPerRateCard = false,
+    billClientUsingTaxiVehicleType = false,
     lockedBy,
   } = params;
 
   const zoneId = trip.originalZoneIds?.[0] ?? trip.stops[0]?.zoneId ?? '';
   const shiftArg = shift ?? (trip.nightShift ? 'NIGHT' : 'DAY');
+  const isTaxiServed = Boolean(trip.taxiDetails?.isExternalTaxi);
+  const clientVehicleTypeId =
+    isTaxiServed &&
+    billClientUsingTaxiVehicleType &&
+    trip.taxiDetails?.vehicleTypeId
+      ? trip.taxiDetails.vehicleTypeId
+      : trip.vehicleTypeId;
 
   const clientRate = zoneId
     ? getRate(
         { type: 'CLIENT', partyId: trip.clientId, clientId: trip.clientId },
         zoneId,
-        trip.vehicleTypeId,
+        clientVehicleTypeId,
         trip.direction,
         shiftArg,
         trip.date,
@@ -1497,6 +1509,22 @@ export function buildTripRateSnapshot(params: {
         subVendorGuardAmount: 0,
       };
 
+  const deadKm = Math.max(0, Number(trip.deadKm ?? 0));
+  const deadKmBilled = Boolean(billDeadKmPerRateCard && deadKm > 0);
+  const cExtraRate = clientRate?.rateCardId
+    ? Number(rateCards.find((rc) => rc.id === clientRate.rateCardId)?.extraPerKm ?? 0)
+    : 0;
+  const vExtraRate = vendorRate?.rateCardId
+    ? Number(rateCards.find((rc) => rc.id === vendorRate.rateCardId)?.extraPerKm ?? 0)
+    : 0;
+  const sExtraRate = subVendorRate?.rateCardId
+    ? Number(rateCards.find((rc) => rc.id === subVendorRate.rateCardId)?.extraPerKm ?? 0)
+    : 0;
+
+  const clientDeadKmAmount = deadKmBilled ? Number((deadKm * cExtraRate).toFixed(2)) : 0;
+  const vendorDeadKmAmount = deadKmBilled ? Number((deadKm * vExtraRate).toFixed(2)) : 0;
+  const subVendorDeadKmAmount = deadKmBilled ? Number((deadKm * sExtraRate).toFixed(2)) : 0;
+
   const cBase = Number(clientRate?.baseRate ?? 0);
   const cGuard = Number(guardBilling.clientGuardAmount ?? 0);
   const cNight = Number(clientRate?.nightCharge ?? 0);
@@ -1505,32 +1533,68 @@ export function buildTripRateSnapshot(params: {
   const cPark = Number(parkingAmount || 0);
   const cPen = Number(penaltyAmount || 0);
   const cTotal = Number(
-    Math.max(0, cBase + cGuard + cNight + cWait + cToll + cPark - cPen).toFixed(2)
+    Math.max(0, cBase + cGuard + cNight + cWait + cToll + cPark + clientDeadKmAmount - cPen).toFixed(2)
   );
 
-  const vBase = trip.taxiDetails?.isExternalTaxi && typeof trip.taxiDetails.fixedAmount === 'number'
-    ? Number(trip.taxiDetails.fixedAmount)
-    : Number(vendorRate?.baseRate ?? 0);
-  const vGuard = Number(guardBilling.vendorGuardAmount ?? 0);
-  const vNight = Number(vendorRate?.nightCharge ?? 0);
-  const vWait = Number(vendorRate?.waitingCharge ?? 0);
-  const vToll = vendorRate?.found ? Number(vendorRate.tollCharge ?? 0) : Number(tollAmount || 0);
-  const vPark = Number(parkingAmount || 0);
-  const vPen = Number(penaltyAmount || 0);
-  const vTotal = Number(
-    Math.max(0, vBase + vGuard + vNight + vWait + vToll + vPark - vPen).toFixed(2)
+  const payableMode = isTaxiServed
+    ? trip.originalTripPayableMode ?? trip.taxiDetails?.originalTripPayableMode ?? 'NOT_PAYABLE'
+    : 'PAYABLE';
+
+  let vBase = Number(vendorRate?.baseRate ?? 0);
+  let vGuard = Number(guardBilling.vendorGuardAmount ?? 0);
+  let vNight = Number(vendorRate?.nightCharge ?? 0);
+  let vWait = Number(vendorRate?.waitingCharge ?? 0);
+  let vToll = vendorRate?.found ? Number(vendorRate.tollCharge ?? 0) : Number(tollAmount || 0);
+  let vPark = Number(parkingAmount || 0);
+  let vPen = Number(penaltyAmount || 0);
+  let vTotal = Number(
+    Math.max(0, vBase + vGuard + vNight + vWait + vToll + vPark + vendorDeadKmAmount - vPen).toFixed(2)
   );
 
-  const sBase = Number(subVendorRate?.baseRate ?? 0);
-  const sGuard = Number(guardBilling.subVendorGuardAmount ?? 0);
-  const sNight = Number(subVendorRate?.nightCharge ?? 0);
-  const sWait = Number(subVendorRate?.waitingCharge ?? 0);
-  const sToll = subVendorRate?.found ? Number(subVendorRate.tollCharge ?? 0) : Number(tollAmount || 0);
-  const sPark = Number(parkingAmount || 0);
-  const sPen = Number(penaltyAmount || 0);
-  const sTotal = Number(
-    Math.max(0, sBase + sGuard + sNight + sWait + sToll + sPark - sPen).toFixed(2)
+  let sBase = Number(subVendorRate?.baseRate ?? 0);
+  let sGuard = Number(guardBilling.subVendorGuardAmount ?? 0);
+  let sNight = Number(subVendorRate?.nightCharge ?? 0);
+  let sWait = Number(subVendorRate?.waitingCharge ?? 0);
+  let sToll = subVendorRate?.found ? Number(subVendorRate.tollCharge ?? 0) : Number(tollAmount || 0);
+  let sPark = Number(parkingAmount || 0);
+  let sPen = Number(penaltyAmount || 0);
+  let sTotal = Number(
+    Math.max(0, sBase + sGuard + sNight + sWait + sToll + sPark + subVendorDeadKmAmount - sPen).toFixed(2)
   );
+
+  let vendorPayableNote: string | null = null;
+  if (isTaxiServed) {
+    if (payableMode === 'NOT_PAYABLE') {
+      vBase = 0;
+      vGuard = 0;
+      vNight = 0;
+      vWait = 0;
+      vToll = 0;
+      vPark = 0;
+      vPen = 0;
+      vTotal = 0;
+      sBase = 0;
+      sGuard = 0;
+      sNight = 0;
+      sWait = 0;
+      sToll = 0;
+      sPark = 0;
+      sPen = 0;
+      sTotal = 0;
+      vendorPayableNote = 'Taxi deployed – not payable';
+    } else if (payableMode === 'PARTIAL') {
+      const partialAmt = Number(
+        trip.originalTripPayableAmount ?? trip.taxiDetails?.originalTripPayableAmount ?? 0
+      );
+      vBase = partialAmt;
+      vTotal = partialAmt;
+      sBase = trip.subVendorId ? partialAmt : 0;
+      sTotal = trip.subVendorId ? partialAmt : 0;
+      vendorPayableNote = `Partial payable (₹${partialAmt})`;
+    } else {
+      vendorPayableNote = 'Payable (taxi cost deducted separately)';
+    }
+  }
 
   return {
     lockedAt: new Date().toISOString(),
@@ -1563,6 +1627,15 @@ export function buildTripRateSnapshot(params: {
     subVendorParkingAmount: sPark,
     subVendorPenaltyAmount: sPen,
     subVendorTotalPayable: sTotal,
+    deadKm,
+    deadKmBilled,
+    clientDeadKmAmount,
+    vendorDeadKmAmount,
+    subVendorDeadKmAmount,
+    servedByTaxi: isTaxiServed,
+    annexureNote: isTaxiServed ? 'Served by taxi' : null,
+    taxiVehicleTypeUsed: isTaxiServed ? clientVehicleTypeId : null,
+    vendorPayableNote,
   };
 }
 
@@ -1586,9 +1659,20 @@ export async function submitTripClosure(params: {
   shift?: ShiftRecord | null;
   guardRules?: Partial<GuardRulesConfig>;
   requireApproval: boolean;
+  billDeadKmPerRateCard?: boolean;
+  billClientUsingTaxiVehicleType?: boolean;
 }): Promise<{ autoApproved: boolean }> {
-  const { currentUser, trip, closureInput, rateCards, shift, guardRules, requireApproval } =
-    params;
+  const {
+    currentUser,
+    trip,
+    closureInput,
+    rateCards,
+    shift,
+    guardRules,
+    requireApproval,
+    billDeadKmPerRateCard = false,
+    billClientUsingTaxiVehicleType = false,
+  } = params;
   if (trip.rateLocked) {
     throw new Error('This trip closure is already approved and its rates are locked.');
   }
@@ -1654,6 +1738,8 @@ export async function submitTripClosure(params: {
         rateCards,
         shift,
         guardRules,
+        billDeadKmPerRateCard,
+        billClientUsingTaxiVehicleType,
         lockedBy: currentUser.name || actorUid,
       });
 
@@ -1734,14 +1820,26 @@ export async function approveTripClosureAndLockRate(params: {
   rateCards: RateCardRecord[];
   shift?: ShiftRecord | null;
   guardRules?: Partial<GuardRulesConfig>;
+  billDeadKmPerRateCard?: boolean;
+  billClientUsingTaxiVehicleType?: boolean;
   gpsApprovalReason?: string;
 }): Promise<TripRateSnapshot> {
-  const { currentUser, trip, rateCards, shift, guardRules, gpsApprovalReason } = params;
+  const {
+    currentUser,
+    trip,
+    rateCards,
+    shift,
+    guardRules,
+    billDeadKmPerRateCard = false,
+    billClientUsingTaxiVehicleType = false,
+    gpsApprovalReason,
+  } = params;
   if (trip.rateLocked && trip.rateSnapshot) {
     return trip.rateSnapshot;
   }
   const cleanGpsReason = (gpsApprovalReason ?? trip.gpsApprovalReason ?? '').trim();
-  if (trip.gpsStatus === 'GPS_NOT_AVAILABLE' && cleanGpsReason.length < 4) {
+  const isTaxiGpsExempt = Boolean(trip.gpsExempt || trip.taxiDetails?.isExternalTaxi);
+  if (trip.gpsStatus === 'GPS_NOT_AVAILABLE' && !isTaxiGpsExempt && cleanGpsReason.length < 4) {
     throw new Error(
       'GPS Not Available on this trip. Please enter a manual approval reason before locking for billing.'
     );
@@ -1773,6 +1871,8 @@ export async function approveTripClosureAndLockRate(params: {
     rateCards,
     shift,
     guardRules,
+    billDeadKmPerRateCard,
+    billClientUsingTaxiVehicleType,
     lockedBy: currentUser.name || actorUid,
   });
 
@@ -2442,6 +2542,7 @@ export async function bulkUploadTripClosuresFromExcel(params: {
       shift,
       guardRules,
       requireApproval,
+      billDeadKmPerRateCard: Boolean(cfg?.billDeadKmPerRateCard),
     });
 
     updated++;

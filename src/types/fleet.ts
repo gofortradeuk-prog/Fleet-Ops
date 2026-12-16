@@ -224,3 +224,121 @@ export interface DriverSessionRecord {
   active: boolean;
   updatedAt: unknown;
 }
+
+export type CabOperationalStatus =
+  | 'OFF_DUTY'
+  | 'FREE'
+  | 'ALLOCATED'
+  | 'ON_TRIP'
+  | 'SOS'
+  | 'NO_SIGNAL';
+
+export type SupervisorDirective =
+  | 'NONE'
+  | 'STANDBY'
+  | 'RETURN_TO_BASE'
+  | 'RELEASE_OFF_DUTY';
+
+export interface CabStatusRecord {
+  id: string;
+  vehicleId: string;
+  regNo: string;
+  vehicleTypeId: string;
+  vehicleTypeName?: string | null;
+  usableSeats?: number | null;
+  status: CabOperationalStatus;
+  driverId: string | null;
+  driverName: string | null;
+  driverPhone?: string | null;
+  tripId: string | null;
+  tripCode?: string | null;
+  clientId?: string | null;
+  clientIds?: string[];
+  lat: number | null;
+  lng: number | null;
+  address?: string | null;
+  nearestSiteId?: string | null;
+  nearestSiteName?: string | null;
+  nearestZoneId?: string | null;
+  nearestZoneName?: string | null;
+  freeSince: string | null;
+  freeSinceMs?: number | null;
+  lastUpdated: string;
+  lastUpdatedMs: number;
+  vendorId: string;
+  subVendorId: string | null;
+  dutyStartAt?: string | null;
+  dutyDate?: string | null;
+  dutyLogId?: string | null;
+  lastTripId?: string | null;
+  lastTripSummary?: string | null;
+  supervisorDirective?: SupervisorDirective;
+  supervisorDirectiveNote?: string | null;
+  supervisorDirectiveAt?: string | null;
+  supervisorDirectiveBy?: string | null;
+  isSimulated?: boolean;
+  isActive: boolean;
+  isDeleted: boolean;
+  createdBy: string;
+  updatedBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type FreeCabResolutionAction =
+  | 'ALLOCATED'
+  | 'ACKNOWLEDGED'
+  | 'STANDBY'
+  | 'RETURN_BASE'
+  | 'RELEASED'
+  | 'OFF_DUTY';
+
+export interface FreeCabEventRecord extends AuditFields {
+  id: string;
+  vehicleId: string;
+  regNo: string;
+  vehicleTypeId: string;
+  vehicleTypeName?: string | null;
+  usableSeats?: number | null;
+  driverId: string;
+  driverName: string;
+  driverPhone?: string | null;
+  vendorId: string;
+  subVendorId: string | null;
+  clientIds?: string[];
+  lat: number | null;
+  lng: number | null;
+  address: string;
+  nearestSiteId?: string | null;
+  nearestSiteName?: string | null;
+  nearestZoneId?: string | null;
+  nearestZoneName?: string | null;
+  freeAt: string;
+  freeAtMs: number;
+  lastTripId?: string | null;
+  lastTripSummary?: string | null;
+  dutyDate?: string | null;
+  dutyStartAt?: string | null;
+  acknowledged: boolean;
+  acknowledgedBy?: string | null;
+  acknowledgedByName?: string | null;
+  acknowledgedAt?: string | null;
+  acknowledgedMs?: number | null;
+  snoozedUntilMs?: number | null;
+  allocatedTripId?: string | null;
+  allocatedTripCode?: string | null;
+  allocatedAt?: string | null;
+  allocatedAtMs?: number | null;
+  allocatedBy?: string | null;
+  allocatedByName?: string | null;
+  deadKm?: number | null;
+  idleMinutes?: number | null;
+  escalationLevel: number;
+  escalatedAt?: string | null;
+  resolutionAction?: FreeCabResolutionAction | null;
+  supervisorDirective?: SupervisorDirective | null;
+  supervisorDirectiveNote?: string | null;
+  active: boolean;
+  isSimulated?: boolean;
+}
+

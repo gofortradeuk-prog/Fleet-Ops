@@ -63,6 +63,22 @@ export interface RosterConfigRecord extends AuditFields {
   longStopAlertMin?: number;
   etaBufferAlertMin?: number;
   kmVarianceThresholdPct?: number;
+  alertRepeatIntervalSec?: number;
+  escalationMin?: number;
+  idleThresholdMin?: number;
+  maxDutyHours?: number;
+  snoozeDurationMin?: number;
+  defaultSoundVolumePct?: number;
+  allowDutyCompleteOnlyWhenAllDropped?: boolean;
+  billDeadKmPerRateCard?: boolean;
+  taxiAutoApproveLimit?: number;
+  taxiDisputeWindowDays?: number;
+  repeatDenialDelayAlertCount?: number;
+  defaultTripPayableByReason?: Record<string, 'NOT_PAYABLE' | 'PAYABLE' | 'PARTIAL'>;
+  billClientUsingTaxiVehicleType?: boolean;
+  deductTaxiFromParentVendorToo?: boolean;
+  deductTaxiBeforeGst?: boolean;
+  notifyEmployeesOnTaxiDeploy?: boolean;
   guardRules?: GuardRulesConfig;
   vendorAllocations: VendorAllocationRule[];
 }
@@ -114,7 +130,9 @@ export interface RosterStop {
   directMinToSite: number;
   escortRequired: boolean;
   specialNeeds: boolean;
-  boardingStatus?: 'Pending' | 'Boarded' | 'No-show' | 'Cancelled';
+  boardingStatus?: 'Pending' | 'Boarded' | 'Dropped' | 'No-show' | 'Cancelled';
+  dropped?: boolean;
+  droppedAt?: string | null;
   actualTime?: string | null;
   delayMin?: number | null;
   otp?: string | null;
@@ -275,6 +293,7 @@ export type TripStatus =
   | 'Vehicle & Driver Assigned'
   | 'Dispatched'
   | 'In Progress'
+  | 'Taxi Deployed'
   | 'Completed'
   | 'Cancelled'
   | 'No-show'
@@ -313,11 +332,27 @@ export interface TripStatusHistoryEntry {
 
 export interface TripTaxiDeployment {
   isExternalTaxi: boolean;
+  taxiDeploymentId?: string | null;
+  supplierId?: string | null;
   supplierName?: string;
   cabRegNo?: string;
   driverName?: string;
   driverPhone?: string;
+  vehicleTypeId?: string | null;
+  vehicleTypeName?: string | null;
+  reason?: string | null;
+  delayMinutes?: number | null;
   fixedAmount?: number | null;
+  deductionAmount?: number | null;
+  deductionId?: string | null;
+  originalTripPayableMode?: 'NOT_PAYABLE' | 'PAYABLE' | 'PARTIAL';
+  originalTripPayableAmount?: number | null;
+  shareToken?: string | null;
+  trackingUrl?: string | null;
+  evidenceUrl?: string | null;
+  deployedAt?: string | null;
+  deployedBy?: string | null;
+  gpsExempt?: boolean;
   notes?: string;
 }
 
@@ -369,6 +404,15 @@ export interface TripRateSnapshot {
   subVendorParkingAmount: number;
   subVendorPenaltyAmount: number;
   subVendorTotalPayable: number;
+  deadKm?: number;
+  deadKmBilled?: boolean;
+  clientDeadKmAmount?: number;
+  vendorDeadKmAmount?: number;
+  subVendorDeadKmAmount?: number;
+  servedByTaxi?: boolean;
+  annexureNote?: string | null;
+  taxiVehicleTypeUsed?: string | null;
+  vendorPayableNote?: string | null;
 }
 
 export interface TripDisputeComment {
@@ -518,6 +562,22 @@ export interface TripRecord extends AuditFields {
   gpsApprovalReason?: string | null;
   geofenceSuggestions?: TripGeofenceSuggestion[];
   activeShareToken?: string | null;
+  deadKm?: number | null;
+  idleMinutesBeforeStart?: number | null;
+  supervisorAckAt?: string | null;
+  supervisorAllocAt?: string | null;
+  supervisorAllocatedBy?: string | null;
+  freeCabEventId?: string | null;
+  originalVehicleId?: string | null;
+  originalVehicleRegNo?: string | null;
+  originalDriverId?: string | null;
+  originalDriverName?: string | null;
+  originalVendorId?: string | null;
+  originalSubVendorId?: string | null;
+  reassignedToTaxiAt?: string | null;
+  gpsExempt?: boolean;
+  originalTripPayableMode?: 'NOT_PAYABLE' | 'PAYABLE' | 'PARTIAL' | null;
+  originalTripPayableAmount?: number | null;
 }
 
 export interface TripGeofenceSuggestion {

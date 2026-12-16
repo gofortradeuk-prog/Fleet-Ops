@@ -21,7 +21,9 @@ export const APP_MODULES: { key: AppModule; label: string; description: string }
   { key: 'employees', label: 'Employees', description: 'Client employee master & Excel upload' },
   { key: 'roster', label: 'Roster', description: 'Shift rostering and route clubbing' },
   { key: 'trips', label: 'Trips', description: 'Live dispatch, tracking, and playback' },
-  { key: 'billing', label: 'Billing', description: 'Monthly invoices and cab-wise statements' },
+  { key: 'controlDesk', label: 'Control Desk', description: 'Supervisor live cab tracker, Cab Free alerts, and roster allocation' },
+  { key: 'taxi', label: 'Taxi & Deductions', description: 'Deploy replacement taxis, approve cab deductions, and resolve disputes' },
+  { key: 'billing', label: 'Billing & Statements', description: 'Monthly invoices and cab-wise statements' },
   { key: 'reports', label: 'Reports', description: 'Operational, SLA, and billing exports' },
   { key: 'users', label: 'Users', description: 'User invites and permission overrides' },
   { key: 'settings', label: 'Settings', description: 'System configuration and audit logs' },
@@ -49,6 +51,11 @@ export const ROLE_META: Record<
     label: 'Admin / Transport Manager',
     orgType: 'platform',
     description: 'Day-to-day multi-client transport operations',
+  },
+  SUPERVISOR_DISPATCHER: {
+    label: 'Supervisor / Dispatcher',
+    orgType: 'platform',
+    description: 'Real-time Control Desk monitoring, Cab Free alerts, and instant dispatch',
   },
   ROSTER_PLANNER: {
     label: 'Roster Planner',
@@ -183,10 +190,29 @@ export function getDefaultPermissionsForRole(role: UserRole): PermissionsMatrix 
         employees: FULL,
         roster: FULL,
         trips: FULL,
+        controlDesk: FULL,
+        taxi: FULL,
         billing: { view: true, create: true, edit: true, approve: true, export: true },
         reports: VIEW_EXPORT,
         users: CRUD_NO_APPROVE,
         settings: { view: true, edit: true },
+      });
+
+    case 'SUPERVISOR_DISPATCHER':
+      return buildMatrix({
+        dashboard: VIEW_EXPORT,
+        clients: VIEW_ONLY,
+        sitesZones: VIEW_ONLY,
+        vendors: VIEW_ONLY,
+        subVendors: VIEW_ONLY,
+        vehicles: VIEW_ONLY,
+        drivers: VIEW_ONLY,
+        guards: VIEW_ONLY,
+        roster: { view: true, edit: true, export: true },
+        trips: FULL,
+        controlDesk: FULL,
+        taxi: { view: true, create: true, edit: true, export: true },
+        reports: VIEW_EXPORT,
       });
 
     case 'ROSTER_PLANNER':
@@ -202,6 +228,7 @@ export function getDefaultPermissionsForRole(role: UserRole): PermissionsMatrix 
         employees: CRUD_NO_APPROVE,
         roster: FULL,
         trips: { view: true, create: true, edit: true, export: true },
+        controlDesk: { view: true, edit: true },
         reports: VIEW_EXPORT,
       });
 
@@ -214,6 +241,7 @@ export function getDefaultPermissionsForRole(role: UserRole): PermissionsMatrix 
         subVendors: VIEW_ONLY,
         rateCards: FULL,
         trips: { view: true, approve: true, export: true },
+        taxi: { view: true, approve: true, export: true },
         billing: FULL,
         reports: VIEW_EXPORT,
       });
@@ -238,6 +266,7 @@ export function getDefaultPermissionsForRole(role: UserRole): PermissionsMatrix 
         employees: { view: true, create: true, edit: true, export: true },
         roster: { view: true, approve: true, export: true },
         trips: VIEW_EXPORT,
+        controlDesk: VIEW_ONLY,
         billing: VIEW_EXPORT,
         reports: VIEW_EXPORT,
       });
@@ -253,6 +282,8 @@ export function getDefaultPermissionsForRole(role: UserRole): PermissionsMatrix 
         compliance: { view: true, create: true, edit: true, export: true },
         roster: { view: true, approve: true },
         trips: { view: true, edit: true, export: true },
+        controlDesk: { view: true, edit: true },
+        taxi: VIEW_EXPORT,
         billing: VIEW_EXPORT,
         reports: VIEW_EXPORT,
         users: { view: true, create: true, edit: true, delete: true },
@@ -268,6 +299,7 @@ export function getDefaultPermissionsForRole(role: UserRole): PermissionsMatrix 
         compliance: { view: true, create: true, edit: true },
         roster: VIEW_ONLY,
         trips: { view: true, edit: true },
+        taxi: VIEW_ONLY,
         reports: VIEW_ONLY,
       });
 
@@ -281,6 +313,7 @@ export function getDefaultPermissionsForRole(role: UserRole): PermissionsMatrix 
         compliance: { view: true, create: true, edit: true },
         roster: VIEW_ONLY,
         trips: { view: true, edit: true },
+        taxi: VIEW_EXPORT,
         billing: VIEW_EXPORT,
         reports: VIEW_ONLY,
         users: { view: true, create: true, edit: true, delete: true },
@@ -295,6 +328,7 @@ export function getDefaultPermissionsForRole(role: UserRole): PermissionsMatrix 
         compliance: { view: true, create: true },
         roster: VIEW_ONLY,
         trips: VIEW_ONLY,
+        taxi: VIEW_ONLY,
       });
   }
 }

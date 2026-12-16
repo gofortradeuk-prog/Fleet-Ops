@@ -67,6 +67,8 @@ export interface VendorScorecard {
   fleetCount: number;
   driverCount: number;
   subVendorCount: number;
+  taxiDenialsDelaysCount?: number;
+  repeatOffenderVehiclesCount?: number;
   overallRating: number;
 }
 

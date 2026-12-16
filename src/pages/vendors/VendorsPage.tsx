@@ -267,6 +267,7 @@ export const VendorsPage: React.FC<VendorsPageProps> = ({ mode }) => {
           'Compliance %': sc?.compliancePct ?? 0,
           'Trip Count': sc?.tripCount ?? 0,
           'On-Time %': sc?.onTimePct ?? 'N/A',
+          'Taxi Denials / Delays': sc?.taxiDenialsDelaysCount ?? 0,
           'Overall Rating': sc?.overallRating ?? 0,
           Status: normalizeVendorStatus(v.status),
         };
@@ -688,6 +689,7 @@ export const VendorsPage: React.FC<VendorsPageProps> = ({ mode }) => {
                   <th className="px-3 py-3 text-right">Cancellations</th>
                   <th className="px-3 py-3 text-right">No-Shows</th>
                   <th className="px-3 py-3 text-right">Complaints</th>
+                  <th className="px-3 py-3 text-right">Denials / Delays</th>
                   <th className="px-3 py-3 text-right">Fleet / Drivers</th>
                   <th className="px-3 py-3 text-right">
                     <button
@@ -712,6 +714,7 @@ export const VendorsPage: React.FC<VendorsPageProps> = ({ mode }) => {
               <tbody className="divide-y divide-slate-100 text-sm">
                 {paginated.map((v) => {
                   const sc = scorecards[v.id];
+                  const denialCount = sc?.taxiDenialsDelaysCount ?? 0;
                   return (
                     <tr key={v.id} className="hover:bg-slate-50/70">
                       <td className="py-3 pl-5 pr-3">
@@ -742,6 +745,19 @@ export const VendorsPage: React.FC<VendorsPageProps> = ({ mode }) => {
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums text-slate-800">
                         {sc?.complaints ?? 0}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums">
+                        <span
+                          className={
+                            denialCount >= 3
+                              ? 'inline-flex items-center px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-xs'
+                              : denialCount > 0
+                              ? 'text-amber-700 font-semibold'
+                              : 'text-slate-600'
+                          }
+                        >
+                          {denialCount}
+                        </span>
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums text-xs text-slate-600">
                         {sc?.fleetCount ?? 0} veh · {sc?.driverCount ?? 0} drv

@@ -61,15 +61,21 @@ export interface DualMapViewportProps {
 export function statusMarkerHex(status: string): string {
   switch (status) {
     case 'On time':
+    case 'FREE':
       return '#059669'; // emerald-600
+    case 'ON_TRIP':
+      return '#2563eb'; // blue-600
     case 'Delayed':
+    case 'ALLOCATED':
       return '#d97706'; // amber-600
     case 'SOS':
       return '#dc2626'; // red-600
     case 'No signal':
+    case 'NO_SIGNAL':
       return '#e11d48'; // rose-600
+    case 'OFF_DUTY':
     default:
-      return '#475569'; // slate-600 (Not started)
+      return '#475569'; // slate-600
   }
 }
 
@@ -311,14 +317,22 @@ const LeafletViewport: React.FC<{
     cabMarkers.forEach((cab) => {
       const color = statusMarkerHex(cab.status);
       const isSelected = selectedMarkerId === cab.id;
-      const ring = isSelected ? 'outline:3px solid #0f172a;' : '';
+      const isFree = cab.status === 'FREE';
+      const isSos = cab.status === 'SOS';
+      const ring = isSelected
+        ? 'outline:3px solid #0f172a;'
+        : isFree
+        ? 'box-shadow:0 0 0 5px rgba(16,185,129,0.35),0 2px 8px rgba(0,0,0,0.35);'
+        : isSos
+        ? 'box-shadow:0 0 0 5px rgba(220,38,38,0.4),0 2px 8px rgba(0,0,0,0.35);'
+        : '';
       const safeReg = cab.regNo.replace(/</g, '&lt;');
       const safeDriver = (cab.driverName || '').split(' ')[0].replace(/</g, '&lt;');
       const icon = L.divIcon({
         className: 'fleetops-leaflet-cab',
-        html: `<div style="background:${color};color:#fff;padding:3px 7px;border-radius:6px;font-size:10px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.35);white-space:nowrap;${ring}">${safeReg}${
-          safeDriver ? ` · ${safeDriver}` : ''
-        }</div>`,
+        html: `<div style="background:${color};color:#fff;padding:3px 7px;border-radius:6px;font-size:10px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.35);white-space:nowrap;${ring}">${
+          isFree ? '● ' : ''
+        }${safeReg}${safeDriver ? ` · ${safeDriver}` : ''}</div>`,
         iconAnchor: [34, 14],
       });
       const marker = L.marker([cab.lat, cab.lng], { icon }).addTo(group);
@@ -502,6 +516,8 @@ export const DualMapViewport: React.FC<DualMapViewportProps> = ({
             {cabMarkers.map((cab) => {
               const color = statusMarkerHex(cab.status);
               const isSelected = selectedMarkerId === cab.id;
+              const isFree = cab.status === 'FREE';
+              const isSos = cab.status === 'SOS';
               return (
                 <AdvancedMarker
                   key={cab.id}
@@ -509,14 +525,23 @@ export const DualMapViewport: React.FC<DualMapViewportProps> = ({
                   title={`${cab.regNo} (${cab.status})`}
                   onClick={() => onSelectMarker?.(cab.id)}
                 >
-                  <div
-                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold text-white shadow-md border-2 border-white whitespace-nowrap cursor-pointer ${
-                      isSelected ? 'ring-2 ring-slate-900 scale-105' : ''
-                    }`}
-                    style={{ backgroundColor: color }}
-                  >
-                    {cab.regNo}
-                    {cab.driverName ? ` · ${cab.driverName.split(' ')[0]}` : ''}
+                  <div className="relative inline-flex items-center">
+                    {(isFree || isSos) && (
+                      <span
+                        className={`absolute -inset-1 rounded-md animate-ping opacity-45 ${
+                          isSos ? 'bg-red-500' : 'bg-emerald-400'
+                        }`}
+                      />
+                    )}
+                    <div
+                      className={`relative rounded-md px-2 py-0.5 text-[10px] font-bold text-white shadow-md border-2 border-white whitespace-nowrap cursor-pointer ${
+                        isSelected ? 'ring-2 ring-slate-900 scale-105' : ''
+                      }`}
+                      style={{ backgroundColor: color }}
+                    >
+                      {cab.regNo}
+                      {cab.driverName ? ` · ${cab.driverName.split(' ')[0]}` : ''}
+                    </div>
                   </div>
                 </AdvancedMarker>
               );
