@@ -271,6 +271,8 @@ export async function upsertEmployee(
       preferredDropPoint: input.preferredDropPoint?.trim() || null,
       specialNeeds: Boolean(input.specialNeeds),
       escortRequired: Boolean(input.escortRequired),
+      preferredLanguage: input.preferredLanguage === 'hi' ? ('hi' as const) : ('en' as const),
+      doNotMessage: Boolean(input.doNotMessage),
       status: input.status,
     };
 

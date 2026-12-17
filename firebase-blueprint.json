@@ -702,6 +702,8 @@
         "preferredDropPoint": { "type": "string", "maxLength": 200 },
         "specialNeeds": { "type": "boolean" },
         "escortRequired": { "type": "boolean" },
+        "preferredLanguage": { "type": "string", "enum": ["en", "hi"] },
+        "doNotMessage": { "type": "boolean" },
         "status": { "type": "string", "enum": ["Active", "Inactive"] },
         "isActive": { "type": "boolean" },
         "isDeleted": { "type": "boolean" },
@@ -788,6 +790,20 @@
         "deductTaxiFromParentVendorToo": { "type": "boolean" },
         "deductTaxiBeforeGst": { "type": "boolean" },
         "notifyEmployeesOnTaxiDeploy": { "type": "boolean" },
+        "messagingCountryCode": { "type": "string", "maxLength": 8 },
+        "includeDriverPhoneInEmpMsg": { "type": "boolean" },
+        "includeEmpPhoneInDriverMsg": { "type": "boolean" },
+        "arrivalAlertMin": { "type": "number" },
+        "arrivalAlertDistanceM": { "type": "number" },
+        "delayBufferMin": { "type": "number" },
+        "pickupReminderLeadMin": { "type": "number" },
+        "autoPrepareOnPublish": { "type": "boolean" },
+        "autoPrepareOnDriverChange": { "type": "boolean" },
+        "autoPrepareOnTaxiDeploy": { "type": "boolean" },
+        "autoPrepareOnCancel": { "type": "boolean" },
+        "quietHoursEnabled": { "type": "boolean" },
+        "quietHoursStart": { "type": "string", "maxLength": 8 },
+        "quietHoursEnd": { "type": "string", "maxLength": 8 },
         "guardRules": { "type": "object" },
         "vendorAllocations": { "type": "array" },
         "isActive": { "type": "boolean" },
@@ -1518,6 +1534,128 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "deploymentId", "tripIds", "date", "billingMonth", "clientId", "taxiCost", "amount", "status", "isActive", "isDeleted", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "MessageTemplate": {
+      "title": "MessageTemplate",
+      "description": "Zero-cost messaging template per client, message type, and language.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "messageType": {
+          "type": "string",
+          "enum": ["DRIVER_ROSTER", "DRIVER_UPDATE", "DRIVER_CANCELLED", "EMP_BOOKING", "EMP_CAB_CHANGE", "EMP_ARRIVING", "EMP_DELAY", "EMP_CANCELLED"]
+        },
+        "language": { "type": "string", "enum": ["en", "hi"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 1600 },
+        "isDefault": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "clientId", "messageType", "language", "name", "body", "isDefault", "isActive", "isDeleted", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Prepared or sent zero-cost notification log for drivers and employees.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tripId": { "type": "string", "maxLength": 128 },
+        "rosterId": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "siteId": { "type": "string", "maxLength": 128 },
+        "shiftId": { "type": "string", "maxLength": 128 },
+        "vendorId": { "type": "string", "maxLength": 128 },
+        "subVendorId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 32 },
+        "routeCode": { "type": "string", "maxLength": 64 },
+        "messageType": {
+          "type": "string",
+          "enum": ["DRIVER_ROSTER", "DRIVER_UPDATE", "DRIVER_CANCELLED", "EMP_BOOKING", "EMP_CAB_CHANGE", "EMP_ARRIVING", "EMP_DELAY", "EMP_CANCELLED"]
+        },
+        "trigger": { "type": "string", "maxLength": 48 },
+        "recipientType": { "type": "string", "enum": ["DRIVER", "EMPLOYEE"] },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "recipientName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "phoneValid": { "type": "boolean" },
+        "phoneError": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 160 },
+        "language": { "type": "string", "enum": ["en", "hi"] },
+        "channel": { "type": "string", "enum": ["whatsapp", "sms", "copy", "share", "email", "inApp"] },
+        "templateId": { "type": "string", "maxLength": 128 },
+        "finalText": { "type": "string", "maxLength": 1800 },
+        "trackingUrl": { "type": "string", "maxLength": 512 },
+        "status": { "type": "string", "enum": ["Prepared", "Opened", "Sent", "Skipped"] },
+        "skipReason": { "type": "string", "maxLength": 200 },
+        "sentBy": { "type": "string", "maxLength": 128 },
+        "sentByName": { "type": "string", "maxLength": 120 },
+        "sentAt": { "type": "string", "maxLength": 64 },
+        "openedAt": { "type": "string", "maxLength": 64 },
+        "readByRecipient": { "type": "boolean" },
+        "readAt": { "type": "string", "maxLength": 64 },
+        "etaMin": { "type": "number" },
+        "delayMin": { "type": "number" },
+        "plannedTime": { "type": "string", "maxLength": 16 },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tripId", "clientId", "date", "messageType", "trigger", "recipientType", "recipientId", "recipientName", "phone", "phoneValid", "language", "channel", "templateId", "finalText", "status", "readByRecipient", "isActive", "isDeleted", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "InvoiceSequence": {
+      "title": "Invoice Sequence",
+      "type": "object",
+      "description": "Gap-free FY invoice sequence counter.",
+      "properties": {
+        "id": { "type": "string" },
+        "seriesKey": { "type": "string" },
+        "prefix": { "type": "string" },
+        "financialYear": { "type": "string" },
+        "lastSeq": { "type": "number" }
+      },
+      "required": ["id", "seriesKey", "lastSeq"]
+    },
+    "Invoice": {
+      "title": "Invoice / Payable Statement",
+      "type": "object",
+      "description": "Monthly client tax invoice or vendor/sub-vendor payable statement with cab-grouped annexure, Indian GST/TDS, payments, and disputes.",
+      "properties": {
+        "id": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "invoiceType": { "type": "string", "enum": ["CLIENT_INVOICE", "VENDOR_STATEMENT", "SUB_VENDOR_STATEMENT"] },
+        "billingMonth": { "type": "string" },
+        "partyId": { "type": "string" },
+        "partyName": { "type": "string" },
+        "status": { "type": "string", "enum": ["Draft", "Under Review", "Approved", "Sent", "Partially Paid", "Paid", "Cancelled"] },
+        "grandTotal": { "type": "number" },
+        "netPayableAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "outstandingAmount": { "type": "number" }
+      },
+      "required": ["id", "invoiceNumber", "invoiceType", "billingMonth", "partyId", "partyName", "status", "grandTotal", "netPayableAmount", "paidAmount", "outstandingAmount"]
+    },
+    "CreditDebitNote": {
+      "title": "Credit / Debit Note",
+      "type": "object",
+      "description": "Immutable GST-aware post-approval adjustment against an invoice or payable statement.",
+      "properties": {
+        "id": { "type": "string" },
+        "noteNumber": { "type": "string" },
+        "kind": { "type": "string", "enum": ["CREDIT_NOTE", "DEBIT_NOTE"] },
+        "invoiceId": { "type": "string" },
+        "baseAmount": { "type": "number" },
+        "totalAmount": { "type": "number" }
+      },
+      "required": ["id", "noteNumber", "kind", "invoiceId", "baseAmount", "totalAmount"]
     }
   },
   "firestore": {
@@ -1660,6 +1798,26 @@
     "/cabDeductions/{deductionId}": {
       "schema": { "$ref": "#/entities/CabDeduction" },
       "description": "Cab-wise billing deductions with approval, vendor dispute, and month-end invoice locking."
+    },
+    "/messageTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/MessageTemplate" },
+      "description": "Client-customizable zero-cost WhatsApp/SMS/Email message templates in English and Hindi."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Prepared and sent zero-cost driver and employee trip messages and delivery logs."
+    },
+    "/invoiceSequences/{seriesKey}": {
+      "schema": { "$ref": "#/entities/InvoiceSequence" },
+      "description": "Atomic gap-free financial-year invoice sequence counters."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Client tax invoices and vendor/sub-vendor payable statements with cab-grouped annexures, payments, and disputes."
+    },
+    "/creditDebitNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/CreditDebitNote" },
+      "description": "Immutable post-approval credit and debit notes."
     }
   }
 }

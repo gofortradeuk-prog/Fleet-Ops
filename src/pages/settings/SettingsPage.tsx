@@ -11,6 +11,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import { CompanyBillingSettingsCard } from '../../components/billing/CompanyBillingSettingsCard';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { usePermission } from '../../hooks/usePermission';
@@ -22,7 +23,12 @@ import { listScopedVendors } from '../../services/vendors.service';
 import type { ClientRecord, VendorRecord } from '../../types/auth';
 import { DEFAULT_GUARD_RULES, type GuardBillingMode, type GuardRulesConfig } from '../../types/guard';
 import type { ShiftRecord, SiteRecord, ZoneRecord } from '../../types/masters';
-import type { RosterConfigInput, VendorAllocationRule } from '../../types/roster';
+import {
+  DEFAULT_CAB_BILLING_RULES,
+  type CabBillingRulesConfig,
+  type RosterConfigInput,
+  type VendorAllocationRule,
+} from '../../types/roster';
 
 const MAPS_KEY_CONFIGURED = Boolean(
   (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim()
@@ -172,7 +178,25 @@ export const SettingsPage: React.FC = () => {
           taxiDisputeWindowDays: Number(cfg.taxiDisputeWindowDays) || 7,
           repeatDenialDelayAlertCount: Number(cfg.repeatDenialDelayAlertCount) || 3,
           notifyEmployeesOnTaxiDeploy: cfg.notifyEmployeesOnTaxiDeploy !== false,
+          messagingCountryCode: cfg.messagingCountryCode || '+91',
+          includeDriverPhoneInEmpMsg: cfg.includeDriverPhoneInEmpMsg !== false,
+          includeEmpPhoneInDriverMsg: Boolean(cfg.includeEmpPhoneInDriverMsg),
+          arrivalAlertMin: Number(cfg.arrivalAlertMin) || 10,
+          arrivalAlertDistanceM: Number(cfg.arrivalAlertDistanceM) || 1500,
+          delayBufferMin: Number(cfg.delayBufferMin) || 10,
+          pickupReminderLeadMin: Number(cfg.pickupReminderLeadMin) || 45,
+          autoPrepareOnPublish: cfg.autoPrepareOnPublish !== false,
+          autoPrepareOnDriverChange: cfg.autoPrepareOnDriverChange !== false,
+          autoPrepareOnTaxiDeploy: cfg.autoPrepareOnTaxiDeploy !== false,
+          autoPrepareOnCancel: cfg.autoPrepareOnCancel !== false,
+          quietHoursEnabled: Boolean(cfg.quietHoursEnabled),
+          quietHoursStart: cfg.quietHoursStart || '22:00',
+          quietHoursEnd: cfg.quietHoursEnd || '06:00',
           guardRules: { ...DEFAULT_GUARD_RULES, ...(cfg.guardRules ?? {}) },
+          cabBillingRules: {
+            ...DEFAULT_CAB_BILLING_RULES,
+            ...(cfg.cabBillingRules ?? {}),
+          },
           vendorAllocations: cfg.vendorAllocations ?? [],
         });
       } catch (err) {
@@ -208,6 +232,19 @@ export const SettingsPage: React.FC = () => {
       guardRules: {
         ...DEFAULT_GUARD_RULES,
         ...(prev.guardRules ?? {}),
+        ...patch,
+      },
+    }));
+  };
+
+  const cabBillingRules: CabBillingRulesConfig =
+    form.cabBillingRules ?? DEFAULT_CAB_BILLING_RULES;
+  const updateCabBillingRules = (patch: Partial<CabBillingRulesConfig>) => {
+    setForm((prev) => ({
+      ...prev,
+      cabBillingRules: {
+        ...DEFAULT_CAB_BILLING_RULES,
+        ...(prev.cabBillingRules ?? {}),
         ...patch,
       },
     }));
@@ -1564,6 +1601,365 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Messaging Centre Rules (Phase 9E) */}
+          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="border-b border-slate-100 pb-3">
+              <h2 className="text-base font-semibold text-slate-900">
+                Messaging Centre Rules (Zero-Cost WhatsApp / SMS / Email)
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Configure country code, phone privacy rules, arrival/delay reminder thresholds,
+                auto-prepare triggers, and quiet hours.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-5 text-sm">
+              <label className="block text-xs font-medium text-slate-700">
+                Default Country Code
+                <input
+                  type="text"
+                  maxLength={8}
+                  value={form.messagingCountryCode ?? '+91'}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, messagingCountryCode: e.target.value || '+91' }))
+                  }
+                  placeholder="+91"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Pickup Reminder Lead (min)
+                <input
+                  type="number"
+                  min={5}
+                  max={240}
+                  value={form.pickupReminderLeadMin ?? 45}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      pickupReminderLeadMin: Math.max(5, Math.min(240, Number(e.target.value) || 45)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Cab Arriving Alert (min)
+                <input
+                  type="number"
+                  min={2}
+                  max={45}
+                  value={form.arrivalAlertMin ?? 10}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      arrivalAlertMin: Math.max(2, Math.min(45, Number(e.target.value) || 10)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Arrival Proximity (meters)
+                <input
+                  type="number"
+                  min={200}
+                  max={10000}
+                  value={form.arrivalAlertDistanceM ?? 1500}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      arrivalAlertDistanceM: Math.max(
+                        200,
+                        Math.min(10000, Number(e.target.value) || 1500)
+                      ),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Delay Alert Buffer (min)
+                <input
+                  type="number"
+                  min={2}
+                  max={60}
+                  value={form.delayBufferMin ?? 10}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      delayBufferMin: Math.max(2, Math.min(60, Number(e.target.value) || 10)),
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 text-sm">
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  checked={form.includeDriverPhoneInEmpMsg !== false}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, includeDriverPhoneInEmpMsg: e.target.checked }))
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span>
+                  <strong className="block text-slate-800">
+                    Include Driver Phone in Employee Messages
+                  </strong>
+                  <span className="text-xs text-slate-500">
+                    On by default: lets employees coordinate with their assigned driver/taxi.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.includeEmpPhoneInDriverMsg)}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, includeEmpPhoneInDriverMsg: e.target.checked }))
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span>
+                  <strong className="block text-slate-800">
+                    Include Employee Phones in Driver Messages
+                  </strong>
+                  <span className="text-xs text-slate-500">
+                    Off by default for employee privacy: drivers view masked contact or call inside Driver App.
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+              <label className="flex items-center gap-2 rounded-lg border border-slate-200 p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.autoPrepareOnPublish !== false}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, autoPrepareOnPublish: e.target.checked }))
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span className="font-medium text-slate-700">Auto-prepare on Roster Publish</span>
+              </label>
+              <label className="flex items-center gap-2 rounded-lg border border-slate-200 p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.autoPrepareOnDriverChange !== false}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, autoPrepareOnDriverChange: e.target.checked }))
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span className="font-medium text-slate-700">Auto-prepare on Cab/Driver Change</span>
+              </label>
+              <label className="flex items-center gap-2 rounded-lg border border-slate-200 p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.autoPrepareOnTaxiDeploy !== false}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, autoPrepareOnTaxiDeploy: e.target.checked }))
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span className="font-medium text-slate-700">Auto-prepare on Taxi Deploy</span>
+              </label>
+              <label className="flex items-center gap-2 rounded-lg border border-slate-200 p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.autoPrepareOnCancel !== false}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, autoPrepareOnCancel: e.target.checked }))
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span className="font-medium text-slate-700">Auto-prepare on Cancellation</span>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs">
+              <label className="flex items-center gap-2 cursor-pointer font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.quietHoursEnabled)}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, quietHoursEnabled: e.target.checked }))
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                Enable Quiet Hours (suppress Due Now urgent alerts overnight)
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-slate-600">From</span>
+                <input
+                  type="time"
+                  value={form.quietHoursStart ?? '22:00'}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, quietHoursStart: e.target.value || '22:00' }))
+                  }
+                  className="rounded border border-slate-300 bg-white px-2 py-1 font-mono"
+                />
+                <span className="text-slate-600">To</span>
+                <input
+                  type="time"
+                  value={form.quietHoursEnd ?? '06:00'}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, quietHoursEnd: e.target.value || '06:00' }))
+                  }
+                  className="rounded border border-slate-300 bg-white px-2 py-1 font-mono"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Cab-Wise Monthly Billing & Eligibility Rules (Phase 10A) */}
+          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="border-b border-slate-100 pb-3">
+              <h2 className="text-base font-semibold text-slate-900">
+                Cab-Wise Monthly Billing &amp; Eligibility Rules
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Control GPS exception billing policy, driver/employee no-show billing treatment, post-dispatch cancellation charges, and roster/driver-event gating.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 text-sm">
+              <label className="block text-xs font-medium text-slate-700">
+                GPS Exception Billing Policy
+                <select
+                  value={cabBillingRules.gpsExceptionBillingPolicy}
+                  onChange={(e) =>
+                    updateCabBillingRules({
+                      gpsExceptionBillingPolicy: e.target.value as CabBillingRulesConfig['gpsExceptionBillingPolicy'],
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="BLOCK_UNTIL_APPROVED">Block until manually approved</option>
+                  <option value="BILL_BUT_FLAG">Bill automatically &amp; flag exception</option>
+                </select>
+                <span className="mt-1 block text-[11px] text-slate-400">
+                  Manual GPS approvals require an audit reason in Cab Reconciliation.
+                </span>
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Driver No-Show / Vehicle Not Provided
+                <select
+                  value={cabBillingRules.driverNoShowRule}
+                  onChange={(e) =>
+                    updateCabBillingRules({
+                      driverNoShowRule: e.target.value as CabBillingRulesConfig['driverNoShowRule'],
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="NO_BILL">No Bill (₹0 payable)</option>
+                  <option value="PENALTY">No Bill + Apply Penalty</option>
+                </select>
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Driver No-Show Penalty (₹)
+                <input
+                  type="number"
+                  min={0}
+                  max={25000}
+                  disabled={cabBillingRules.driverNoShowRule !== 'PENALTY'}
+                  value={cabBillingRules.driverNoShowPenaltyAmount}
+                  onChange={(e) =>
+                    updateCabBillingRules({
+                      driverNoShowPenaltyAmount: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums disabled:bg-slate-50 disabled:text-slate-400"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Cancelled After Dispatch Charge (₹)
+                <input
+                  type="number"
+                  min={0}
+                  max={25000}
+                  value={cabBillingRules.cancelledAfterDispatchCharge}
+                  onChange={(e) =>
+                    updateCabBillingRules({
+                      cancelledAfterDispatchCharge: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                />
+                <span className="mt-1 block text-[11px] text-slate-400">
+                  Minimum cancellation payout when cab is cancelled after dispatch.
+                </span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3 text-sm pt-1">
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  checked={cabBillingRules.employeeNoShowBillable !== false}
+                  onChange={(e) =>
+                    updateCabBillingRules({ employeeNoShowBillable: e.target.checked })
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span>
+                  <strong className="block text-slate-800">Employee No-Show is Billable</strong>
+                  <span className="text-xs text-slate-500">
+                    When checked, cab is still paid if driver arrived and employees did not board.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  checked={cabBillingRules.requirePublishedRosterForBilling !== false}
+                  onChange={(e) =>
+                    updateCabBillingRules({ requirePublishedRosterForBilling: e.target.checked })
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span>
+                  <strong className="block text-slate-800">Require Published Roster</strong>
+                  <span className="text-xs text-slate-500">
+                    Unallocated / ad-hoc trips require explicit Admin approval before cab payout.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  checked={cabBillingRules.requireDriverEventsForBilling !== false}
+                  onChange={(e) =>
+                    updateCabBillingRules({ requireDriverEventsForBilling: e.target.checked })
+                  }
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span>
+                  <strong className="block text-slate-800">Require Driver App Events</strong>
+                  <span className="text-xs text-slate-500">
+                    Blocks cab billing if no Driver App trip events or completion logs are present.
+                  </span>
+                </span>
+              </label>
+            </div>
+          </div>
+
           {/* Vendor Allocation Share % & Priority Rules */}
           <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
             <div className="flex flex-col gap-3 border-b border-slate-100 pb-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1720,6 +2116,15 @@ export const SettingsPage: React.FC = () => {
               </div>
             )}
           </div>
+
+          {userProfile?.orgType === 'platform' && (
+            <div className="lg:col-span-2">
+              <CompanyBillingSettingsCard
+                currentUser={userProfile}
+                canEdit={canEditSettings}
+              />
+            </div>
+          )}
         </div>
       )}
     </div>

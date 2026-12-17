@@ -8,6 +8,7 @@ import { NAV_ITEMS } from './config/navigation';
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { LoginPage } from './pages/auth/LoginPage';
+import { BillingPage } from './pages/billing/BillingPage';
 import { CabStatementsPage } from './pages/billing/CabStatementsPage';
 import { CompliancePage } from './pages/compliance/CompliancePage';
 import { ControlDeskPage } from './pages/controlDesk/ControlDeskPage';
@@ -21,6 +22,7 @@ import { VehiclesPage } from './pages/fleet/VehiclesPage';
 import { GuardsPage } from './pages/guards/GuardsPage';
 import { ClientsPage } from './pages/masters/ClientsPage';
 import { SitesZonesPage } from './pages/masters/SitesZonesPage';
+import { MessagingPage } from './pages/messaging/MessagingPage';
 import { PlaceholderModulePage } from './pages/PlaceholderModulePage';
 import { RateCardsPage } from './pages/rateCards/RateCardsPage';
 import { ReportsPage } from './pages/reports/ReportsPage';
@@ -61,6 +63,7 @@ export default function App() {
       item.module !== 'roster' &&
       item.module !== 'trips' &&
       item.module !== 'taxi' &&
+      item.module !== 'messaging' &&
       item.module !== 'billing' &&
       item.module !== 'controlDesk' &&
       item.module !== 'reports' &&
@@ -227,7 +230,23 @@ export default function App() {
             }
           />
           <Route
+            path="/messaging"
+            element={
+              <ProtectedRoute module="messaging" action="view">
+                <MessagingPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/billing"
+            element={
+              <ProtectedRoute module="billing" action="view">
+                <BillingPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/billing/cab-statements"
             element={
               <ProtectedRoute module="billing" action="view">
                 <CabStatementsPage />

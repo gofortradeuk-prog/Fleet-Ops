@@ -79,9 +79,44 @@ export interface RosterConfigRecord extends AuditFields {
   deductTaxiFromParentVendorToo?: boolean;
   deductTaxiBeforeGst?: boolean;
   notifyEmployeesOnTaxiDeploy?: boolean;
+  messagingCountryCode?: string;
+  includeDriverPhoneInEmpMsg?: boolean;
+  includeEmpPhoneInDriverMsg?: boolean;
+  arrivalAlertMin?: number;
+  arrivalAlertDistanceM?: number;
+  delayBufferMin?: number;
+  pickupReminderLeadMin?: number;
+  autoPrepareOnPublish?: boolean;
+  autoPrepareOnDriverChange?: boolean;
+  autoPrepareOnTaxiDeploy?: boolean;
+  autoPrepareOnCancel?: boolean;
+  quietHoursEnabled?: boolean;
+  quietHoursStart?: string;
+  quietHoursEnd?: string;
   guardRules?: GuardRulesConfig;
+  cabBillingRules?: CabBillingRulesConfig;
   vendorAllocations: VendorAllocationRule[];
 }
+
+export interface CabBillingRulesConfig {
+  gpsExceptionBillingPolicy: 'BLOCK_UNTIL_APPROVED' | 'BILL_BUT_FLAG';
+  driverNoShowRule: 'NO_BILL' | 'PENALTY';
+  driverNoShowPenaltyAmount: number;
+  employeeNoShowBillable: boolean;
+  cancelledAfterDispatchCharge: number;
+  requirePublishedRosterForBilling: boolean;
+  requireDriverEventsForBilling: boolean;
+}
+
+export const DEFAULT_CAB_BILLING_RULES: CabBillingRulesConfig = {
+  gpsExceptionBillingPolicy: 'BLOCK_UNTIL_APPROVED',
+  driverNoShowRule: 'NO_BILL',
+  driverNoShowPenaltyAmount: 500,
+  employeeNoShowBillable: true,
+  cancelledAfterDispatchCharge: 250,
+  requirePublishedRosterForBilling: true,
+  requireDriverEventsForBilling: true,
+};
 
 export type RosterConfigInput = Omit<
   RosterConfigRecord,
@@ -308,7 +343,7 @@ export type TripDispatchStatus =
   | 'ACTIVE'
   | 'COMPLETED';
 
-export type TripBillingStatus = 'Pending' | 'Billable' | 'Billed' | 'Disputed';
+export type TripBillingStatus = 'Pending' | 'Billable' | 'Billed' | 'Disputed' | 'Rate Missing';
 
 export type TripClosureStatus = 'Open' | 'Pending Approval' | 'Approved' | 'Rejected';
 
@@ -413,6 +448,13 @@ export interface TripRateSnapshot {
   annexureNote?: string | null;
   taxiVehicleTypeUsed?: string | null;
   vendorPayableNote?: string | null;
+  clubbingModeUsed?: 'EACH_EMPLOYEE_ZONE' | 'HIGHEST_ZONE_ONCE' | 'FLAT_CLUBBED_ROUTE' | null;
+  clientMargin?: number;
+  vendorMargin?: number;
+  clientRateMissing?: boolean;
+  vendorRateMissing?: boolean;
+  subVendorRateMissing?: boolean;
+  ratingMissingReason?: string | null;
 }
 
 export interface TripDisputeComment {
@@ -530,6 +572,10 @@ export interface TripRecord extends AuditFields {
   otpEnabled?: boolean;
   closure?: TripClosureDetails | null;
   billingStatus?: TripBillingStatus;
+  ratingMissingReason?: string | null;
+  billedClientInvoiceId?: string | null;
+  billedVendorInvoiceId?: string | null;
+  billedSubVendorInvoiceId?: string | null;
   rateLocked?: boolean;
   rateLockedAt?: string | null;
   rateLockedBy?: string | null;
@@ -578,6 +624,18 @@ export interface TripRecord extends AuditFields {
   gpsExempt?: boolean;
   originalTripPayableMode?: 'NOT_PAYABLE' | 'PAYABLE' | 'PARTIAL' | null;
   originalTripPayableAmount?: number | null;
+  billingOverride?: TripBillingOverride | null;
+}
+
+export interface TripBillingOverride {
+  gpsManualApproved?: boolean;
+  unauthorizedDecision?: 'APPROVED' | 'REJECTED' | 'PENDING';
+  cancelledAfterDispatch?: boolean;
+  cancellationCharge?: number | null;
+  reason?: string | null;
+  actorUid?: string | null;
+  actorName?: string | null;
+  timestamp?: string | null;
 }
 
 export interface TripGeofenceSuggestion {

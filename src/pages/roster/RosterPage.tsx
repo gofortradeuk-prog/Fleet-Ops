@@ -13,6 +13,8 @@ import {
   GripVertical,
   Lock,
   Map as MapIcon,
+  MessageCircle,
+  MessageSquare,
   Play,
   RefreshCw,
   Send,
@@ -26,6 +28,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { SendQueueModal } from '../../components/messaging/SendQueueModal';
 import { RosterAllocationPanel } from '../../components/roster/RosterAllocationPanel';
 import { RosterClubbingModal } from '../../components/roster/RosterClubbingModal';
 import { RosterCreateModal } from '../../components/roster/RosterCreateModal';
@@ -80,6 +83,10 @@ import {
   listScopedClientsSitesZones,
   listScopedVendors,
 } from '../../services/vendors.service';
+import {
+  prepareMessagesForTrips,
+  sendMessage,
+} from '../../services/messaging.service';
 import type { ClientRecord, VendorRecord } from '../../types/auth';
 import type { EmployeeRecord } from '../../types/employee';
 import type {
@@ -94,6 +101,7 @@ import type {
   VehicleTypeRecord,
   ZoneRecord,
 } from '../../types/masters';
+import type { MessageRecord } from '../../types/messaging';
 import type { RateCardRecord } from '../../types/rateCard';
 import type {
   DistanceMatrixLookup,
@@ -196,6 +204,20 @@ export const RosterPage: React.FC = () => {
   } | null>(null);
   const [empSearch, setEmpSearch] = useState('');
   const [manualEmpAddId, setManualEmpAddId] = useState('');
+
+  // Messaging Centre Integration
+  const [publishMsgReady, setPublishMsgReady] = useState<{
+    rosterId: string;
+    driverCount: number;
+    employeeCount: number;
+  } | null>(null);
+  const [msgQueueModal, setMsgQueueModal] = useState<{
+    title: string;
+    subtitle?: string;
+    messages: MessageRecord[];
+    trips: TripRecord[];
+    loading: boolean;
+  } | null>(null);
 
   const loadWorkspace = useCallback(async () => {
     if (!userProfile) return;
@@ -1354,6 +1376,169 @@ export const RosterPage: React.FC = () => {
     });
   };
 
+  const buildSyntheticTripForRoute = useCallback(
+    (route: RosterRoute): TripRecord | null => {
+      if (!activeRoster || !userProfile) return null;
+      const existing = sameDateTrips.find(
+        (t) =>
+          !t.isDeleted &&
+          (t.rosterId === activeRoster.id || t.date === activeRoster.date) &&
+          t.routeId === route.id
+      );
+      if (existing) return existing;
+      const vt = vehicleTypes.find((v) => v.id === route.vehicleTypeId);
+      const shiftTime = activeShift
+        ? activeRoster.direction === 'PICKUP'
+          ? activeShift.loginTime
+          : activeShift.logoutTime
+        : '';
+      return {
+        id: `${activeRoster.id}_${route.id}`,
+        rosterId: activeRoster.id,
+        routeId: route.id,
+        routeCode: route.code,
+        date: activeRoster.date,
+        clientId: activeRoster.clientId,
+        siteId: activeRoster.siteId,
+        shiftId: activeRoster.shiftId,
+        shiftTime,
+        direction: activeRoster.direction,
+        vehicleTypeId: route.vehicleTypeId,
+        vehicleTypeName: vt?.name ?? route.vehicleTypeName ?? route.vehicleTypeId,
+        vendorId: route.vendorId ?? null,
+        subVendorId: route.subVendorId ?? null,
+        vehicleId: route.vehicleId ?? null,
+        vehicleRegNo: route.vehicleRegNo ?? null,
+        driverId: route.driverId ?? null,
+        driverName: route.driverName ?? null,
+        driverPhone: route.driverPhone ?? null,
+        guardId: route.guard?.guardId ?? null,
+        guard: route.guard,
+        escortNeeded: Boolean(route.guard?.required || route.escortNeeded),
+        isClubbed: route.isClubbed,
+        originalZoneIds: route.originalZoneIds ?? [],
+        stops: route.stops,
+        employeeIds: route.stops.map((s) => s.employeeDocId),
+        totalKm: route.totalKm,
+        totalDurationMin: route.totalDurationMin,
+        status: activeRoster.status === 'Published' ? 'Planned' : 'Planned',
+        isActive: true,
+        isDeleted: false,
+        createdBy: userProfile.uid ?? userProfile.email,
+        updatedBy: userProfile.uid ?? userProfile.email,
+        createdAt: null,
+        updatedAt: null,
+      };
+    },
+    [activeRoster, activeShift, sameDateTrips, userProfile, vehicleTypes]
+  );
+
+  const openMessagingForRoutes = useCallback(
+    async (
+      targetRoutes: RosterRoute[],
+      opts: {
+        includeDriver: boolean;
+        includeEmployees: boolean;
+        onlyEmployeeDocIds?: Set<string>;
+        title: string;
+        subtitle?: string;
+        quickSingleWhatsApp?: boolean;
+      }
+    ) => {
+      if (!activeRoster || !userProfile) return;
+      const targetTrips = targetRoutes
+        .map((r) => buildSyntheticTripForRoute(r))
+        .filter((t): t is TripRecord => Boolean(t));
+      if (targetTrips.length === 0) return;
+
+      const hasPersistedTrips = targetTrips.some((t) =>
+        sameDateTrips.some((st) => st.id === t.id)
+      );
+
+      if (!opts.quickSingleWhatsApp) {
+        setMsgQueueModal({
+          title: opts.title,
+          subtitle: opts.subtitle,
+          messages: [],
+          trips: targetTrips,
+          loading: true,
+        });
+      }
+
+      try {
+        const res = await prepareMessagesForTrips({
+          currentUser: userProfile,
+          trips: targetTrips,
+          includeDriver: opts.includeDriver,
+          includeEmployees: isVendorPortal ? false : opts.includeEmployees,
+          trigger: activeRoster.status === 'Published' ? 'ROSTER_PUBLISH' : 'MANUAL',
+          sitesById: new Map(sites.map((s) => [s.id, s])),
+          shiftsById: new Map(shifts.map((s) => [s.id, s])),
+          employeesById: employeesByDocId,
+          guardsById: new Map(guards.map((g) => [g.id, g])),
+          configByClientId: new Map([[activeRoster.clientId, activeConfig]]),
+          onlyEmployeeDocIds: opts.onlyEmployeeDocIds,
+          persistToFirestore: hasPersistedTrips,
+        });
+
+        if (opts.quickSingleWhatsApp && res.messages.length === 1) {
+          const single = res.messages[0];
+          if (single.phoneValid && single.status !== 'Skipped') {
+            const sendRes = await sendMessage('whatsapp', single.phone, single.finalText, {
+              countryCode: activeConfig.messagingCountryCode || '+91',
+            });
+            if (sendRes.ok) {
+              showToast({
+                title: `WhatsApp opened for ${single.recipientName}`,
+                description: single.trackingUrl
+                  ? 'Includes zero-PII live tracking link.'
+                  : undefined,
+                variant: 'success',
+              });
+              return;
+            }
+          }
+          setMsgQueueModal({
+            title: opts.title,
+            subtitle: opts.subtitle,
+            messages: res.messages,
+            trips: targetTrips,
+            loading: false,
+          });
+          return;
+        }
+
+        setMsgQueueModal({
+          title: opts.title,
+          subtitle: opts.subtitle,
+          messages: res.messages,
+          trips: targetTrips,
+          loading: false,
+        });
+      } catch (err) {
+        setMsgQueueModal(null);
+        showToast({
+          title: 'Failed to prepare messages',
+          description: err instanceof Error ? err.message : 'Unable to prepare messages.',
+          variant: 'error',
+        });
+      }
+    },
+    [
+      activeConfig,
+      activeRoster,
+      buildSyntheticTripForRoute,
+      employeesByDocId,
+      guards,
+      isVendorPortal,
+      sameDateTrips,
+      shifts,
+      showToast,
+      sites,
+      userProfile,
+    ]
+  );
+
   // 8E Publish
   const handlePublishRoster = async () => {
     if (!activeRoster || !activeSite || !activeShift || !userProfile?.uid) return;
@@ -1361,6 +1546,7 @@ export const RosterPage: React.FC = () => {
     try {
       const res = await publishRoster({
         actorUid: userProfile.uid,
+        currentUser: userProfile,
         roster: activeRoster,
         site: activeSite,
         shift: activeShift,
@@ -1372,9 +1558,21 @@ export const RosterPage: React.FC = () => {
         publishedBy: userProfile.uid,
       });
       setPublishConfirmOpen(false);
+      setPublishMsgReady({
+        rosterId: activeRoster.id,
+        driverCount:
+          res.preparedDriverCount ??
+          activeRoster.routes.filter((r) => Boolean(r.driverId || r.driverName)).length,
+        employeeCount:
+          res.preparedEmployeeCount ??
+          activeRoster.routes.reduce((sum, r) => sum + (r.stops?.length ?? 0), 0),
+      });
+      void listTripsForDate(userProfile, activeRoster.date)
+        .then(setSameDateTrips)
+        .catch(() => undefined);
       showToast({
         title: `Roster published & ${res.tripCount} trip(s) created`,
-        description: 'Assigned vendors have been notified and trips are ready for dispatch.',
+        description: 'Messages prepared for drivers & employees. Use Send Messages banner below.',
         variant: 'success',
       });
     } catch (err) {
@@ -1721,6 +1919,46 @@ export const RosterPage: React.FC = () => {
               )}
             </div>
           </div>
+
+          {publishMsgReady && publishMsgReady.rosterId === activeRoster.id && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-950">
+              <div className="flex items-center gap-2.5">
+                <MessageSquare className="h-4 w-4 text-emerald-700 shrink-0" />
+                <span>
+                  Messages ready: <strong>Drivers ({publishMsgReady.driverCount})</strong>
+                  {!isVendorPortal && (
+                    <>
+                      , <strong>Employees ({publishMsgReady.employeeCount})</strong>
+                    </>
+                  )}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void openMessagingForRoutes(activeRoster.routes, {
+                      includeDriver: true,
+                      includeEmployees: !isVendorPortal,
+                      title: `Send Roster Messages — ${activeRoster.date}`,
+                      subtitle: `${activeClient?.name ?? activeRoster.clientId} · ${activeShift?.name ?? activeRoster.shiftId} (${activeRoster.direction})`,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-800"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  SEND MESSAGES
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPublishMsgReady(null)}
+                  className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Workspace Sub-tabs */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200">
@@ -2096,44 +2334,80 @@ export const RosterPage: React.FC = () => {
                             </span>
                           </div>
 
-                          {!isVendorPortal && canMutateRoutes && (
-                            <div className="flex items-center gap-2">
-                              <select
-                                value={route.vehicleTypeId}
-                                disabled={route.locked}
-                                onChange={(e) =>
-                                  handleChangeRouteVehicleType(route.id, e.target.value)
-                                }
-                                className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700 disabled:opacity-50"
-                              >
-                                {vehicleTypes.map((vt) => (
-                                  <option key={vt.id} value={vt.id}>
-                                    {vt.name} ({vt.usableSeats} seats)
-                                  </option>
-                                ))}
-                              </select>
-
+                          <div className="flex flex-wrap items-center gap-2">
+                            {route.driverId && (
                               <button
                                 type="button"
-                                onClick={() => handleToggleRouteLock(route.id)}
-                                className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium ${
-                                  route.locked
-                                    ? 'border-amber-400 bg-amber-50 text-amber-800'
-                                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                                }`}
+                                onClick={() =>
+                                  void openMessagingForRoutes([route], {
+                                    includeDriver: true,
+                                    includeEmployees: false,
+                                    title: `Message Driver — ${route.code}`,
+                                    subtitle: `${route.driverName || 'Driver'} · ${route.vehicleRegNo || 'Unassigned'}`,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
                               >
-                                {route.locked ? (
-                                  <>
-                                    <Lock className="h-3.5 w-3.5" /> Locked
-                                  </>
-                                ) : (
-                                  <>
-                                    <Unlock className="h-3.5 w-3.5" /> Lock
-                                  </>
-                                )}
+                                <MessageCircle className="h-3.5 w-3.5" />
+                                Msg Driver
                               </button>
-                            </div>
-                          )}
+                            )}
+                            {!isVendorPortal && route.stops.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void openMessagingForRoutes([route], {
+                                    includeDriver: false,
+                                    includeEmployees: true,
+                                    title: `Message Employees — ${route.code}`,
+                                    subtitle: `${route.stops.length} passenger(s) · ${route.vehicleRegNo || 'Cab pending'}`,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-800 hover:bg-indigo-100"
+                              >
+                                <MessageSquare className="h-3.5 w-3.5" />
+                                Msg Employees
+                              </button>
+                            )}
+                            {!isVendorPortal && canMutateRoutes && (
+                              <>
+                                <select
+                                  value={route.vehicleTypeId}
+                                  disabled={route.locked}
+                                  onChange={(e) =>
+                                    handleChangeRouteVehicleType(route.id, e.target.value)
+                                  }
+                                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-700 disabled:opacity-50"
+                                >
+                                  {vehicleTypes.map((vt) => (
+                                    <option key={vt.id} value={vt.id}>
+                                      {vt.name} ({vt.usableSeats} seats)
+                                    </option>
+                                  ))}
+                                </select>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleRouteLock(route.id)}
+                                  className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium ${
+                                    route.locked
+                                      ? 'border-amber-400 bg-amber-50 text-amber-800'
+                                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {route.locked ? (
+                                    <>
+                                      <Lock className="h-3.5 w-3.5" /> Locked
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Unlock className="h-3.5 w-3.5" /> Lock
+                                    </>
+                                  )}
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </div>
 
                         {/* Capacity Exceeded Banner with 1-click Upsize or Move Employee */}
@@ -2440,10 +2714,31 @@ export const RosterPage: React.FC = () => {
                                     {stop.plannedTime}
                                   </td>
                                   <td className="py-2 pr-3">
-                                    <span className="font-medium text-slate-900">
-                                      {stop.employeeName}
-                                    </span>{' '}
-                                    <span className="text-slate-400">({stop.employeeId})</span>
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="font-medium text-slate-900">
+                                        {stop.employeeName}
+                                      </span>
+                                      <span className="text-slate-400">({stop.employeeId})</span>
+                                      {!isVendorPortal && (
+                                        <button
+                                          type="button"
+                                          title={`Send WhatsApp cab details to ${stop.employeeName}`}
+                                          onClick={() =>
+                                            void openMessagingForRoutes([route], {
+                                              includeDriver: false,
+                                              includeEmployees: true,
+                                              onlyEmployeeDocIds: new Set([stop.employeeDocId]),
+                                              title: `Message ${stop.employeeName}`,
+                                              subtitle: `${route.code} · Stop #${stop.sequence} (${stop.plannedTime})`,
+                                              quickSingleWhatsApp: true,
+                                            })
+                                          }
+                                          className="inline-flex items-center rounded border border-emerald-200 bg-emerald-50 p-1 text-emerald-700 hover:bg-emerald-100"
+                                        >
+                                          <MessageCircle className="h-3 w-3" />
+                                        </button>
+                                      )}
+                                    </div>
                                   </td>
                                   <td className="py-2 pr-3 text-slate-600">{stop.gender}</td>
                                   <td className="py-2 pr-3 text-slate-700">{stop.zoneName}</td>
@@ -2873,6 +3168,25 @@ export const RosterPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {msgQueueModal && userProfile && (
+        <SendQueueModal
+          isOpen={Boolean(msgQueueModal)}
+          onClose={() => setMsgQueueModal(null)}
+          title={msgQueueModal.title}
+          subtitle={msgQueueModal.subtitle}
+          messages={msgQueueModal.messages}
+          currentUser={userProfile}
+          tripsForCoverage={msgQueueModal.trips}
+          countryCode={activeConfig.messagingCountryCode || '+91'}
+          loading={msgQueueModal.loading}
+          onMessagesChange={(updater) =>
+            setMsgQueueModal((prev) =>
+              prev ? { ...prev, messages: updater(prev.messages) } : null
+            )
+          }
+        />
       )}
     </div>
   );

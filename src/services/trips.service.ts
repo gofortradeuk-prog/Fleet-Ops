@@ -18,8 +18,9 @@ import {
   writeAuditLog,
 } from '../lib/auditFields';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
-import { computeTripGuardAmounts, getRate } from '../lib/rateResolver';
+import { computeTripGuardAmounts, resolvePartyTripRateWithClubbing } from '../lib/rateResolver';
 import { buildDefaultRosterConfig, parseTimeToMinutes } from '../lib/rosterEngine';
+import { prepareMessagesForTrips } from './messaging.service';
 import type { ClientRecord, UserRecord, VendorRecord } from '../types/auth';
 import type { EmployeeRecord } from '../types/employee';
 import type { DriverRecord, VehicleRecord } from '../types/fleet';
@@ -1095,6 +1096,29 @@ export async function assignCompliantCabAndDriver(params: {
         isExternalTaxi: isTaxi,
       },
     });
+
+    void prepareMessagesForTrips({
+      currentUser,
+      trips: [
+        {
+          ...trip,
+          vendorId: resolvedVendorId ?? null,
+          subVendorId: resolvedSubVendorId ?? null,
+          vehicleId: isTaxi ? null : vehicle!.id,
+          vehicleRegNo: regNo,
+          driverId: isTaxi ? null : driver!.id,
+          driverName,
+          driverPhone,
+          taxiDetails: cleanTaxi,
+          status: nextStatus,
+        },
+      ],
+      includeDriver: true,
+      includeEmployees: currentUser.orgType === 'platform' || currentUser.orgType === 'client',
+      driverMessageType: trip.driverId ? 'DRIVER_UPDATE' : 'DRIVER_ROSTER',
+      employeeMessageType: trip.driverId ? 'EMP_CAB_CHANGE' : 'EMP_BOOKING',
+      trigger: 'DRIVER_ASSIGNED',
+    }).catch(() => undefined);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `trips/${trip.id}`);
   }
@@ -1159,6 +1183,18 @@ export async function assignVendorOrUpdateStatus(params: {
       before: { status: trip.status, vendorId: trip.vendorId },
       after: { status: nextStatus, vendorId: vendorId ?? trip.vendorId, remark: remark ?? null },
     });
+
+    if (nextStatus === 'Cancelled') {
+      void prepareMessagesForTrips({
+        currentUser,
+        trips: [{ ...trip, status: 'Cancelled' }],
+        includeDriver: Boolean(trip.driverId || trip.taxiDetails?.isExternalTaxi),
+        includeEmployees: currentUser.orgType === 'platform' || currentUser.orgType === 'client',
+        driverMessageType: 'DRIVER_CANCELLED',
+        employeeMessageType: 'EMP_CANCELLED',
+        trigger: 'TRIP_CANCELLED',
+      }).catch(() => undefined);
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `trips/${trip.id}`);
   }
@@ -1305,6 +1341,31 @@ export async function reallocateTripAssets(params: {
         reason: trimmedReason,
       },
     });
+
+    if (regNo || dName) {
+      void prepareMessagesForTrips({
+        currentUser,
+        trips: [
+          {
+            ...trip,
+            vendorId: vendorId ?? null,
+            subVendorId: subVendorId ?? null,
+            vehicleId: isTaxi ? null : vehicle?.id ?? null,
+            vehicleRegNo: regNo,
+            driverId: isTaxi ? null : driver?.id ?? null,
+            driverName: dName,
+            driverPhone: dPhone,
+            taxiDetails: cleanTaxi,
+            status: nextStatus,
+          },
+        ],
+        includeDriver: true,
+        includeEmployees: currentUser.orgType === 'platform' || currentUser.orgType === 'client',
+        driverMessageType: 'DRIVER_UPDATE',
+        employeeMessageType: 'EMP_CAB_CHANGE',
+        trigger: 'REALLOCATION',
+      }).catch(() => undefined);
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `trips/${trip.id}`);
   }
@@ -1414,6 +1475,20 @@ export function buildTripRateSnapshot(params: {
   } = params;
 
   const zoneId = trip.originalZoneIds?.[0] ?? trip.stops[0]?.zoneId ?? '';
+  const allZoneIds = Array.from(
+    new Set(
+      [
+        ...(trip.originalZoneIds ?? []),
+        ...(trip.stops ?? []).map((s) => s.zoneId),
+        zoneId,
+      ].filter((z): z is string => Boolean(z))
+    )
+  );
+  const activeStopZones = (trip.stops ?? [])
+    .filter((s) => s.boardingStatus !== 'Cancelled')
+    .map((s) => s.zoneId)
+    .filter((z): z is string => Boolean(z));
+  const isClubbed = Boolean(trip.isClubbed || allZoneIds.length > 1);
   const shiftArg = shift ?? (trip.nightShift ? 'NIGHT' : 'DAY');
   const isTaxiServed = Boolean(trip.taxiDetails?.isExternalTaxi);
   const clientVehicleTypeId =
@@ -1424,62 +1499,71 @@ export function buildTripRateSnapshot(params: {
       : trip.vehicleTypeId;
 
   const clientRate = zoneId
-    ? getRate(
-        { type: 'CLIENT', partyId: trip.clientId, clientId: trip.clientId },
-        zoneId,
-        clientVehicleTypeId,
-        trip.direction,
-        shiftArg,
-        trip.date,
-        {
+    ? resolvePartyTripRateWithClubbing({
+        party: { type: 'CLIENT', partyId: trip.clientId, clientId: trip.clientId },
+        isClubbed,
+        primaryZoneId: zoneId,
+        zoneIds: allZoneIds,
+        employeeStopZones: activeStopZones,
+        vehicleTypeId: clientVehicleTypeId,
+        tripType: trip.direction,
+        shift: shiftArg,
+        tripDate: trip.date,
+        options: {
           rateCards,
           siteId: trip.siteId,
           distanceKm: actualKm,
           escortRequired: false,
           waitingMinutes,
           actualToll: tollAmount,
-        }
-      )
+        },
+      })
     : null;
 
   const vendorRate =
     zoneId && trip.vendorId
-      ? getRate(
-          { type: 'VENDOR', partyId: trip.vendorId, clientId: trip.clientId },
-          zoneId,
-          trip.vehicleTypeId,
-          trip.direction,
-          shiftArg,
-          trip.date,
-          {
+      ? resolvePartyTripRateWithClubbing({
+          party: { type: 'VENDOR', partyId: trip.vendorId, clientId: trip.clientId },
+          isClubbed,
+          primaryZoneId: zoneId,
+          zoneIds: allZoneIds,
+          employeeStopZones: activeStopZones,
+          vehicleTypeId: trip.vehicleTypeId,
+          tripType: trip.direction,
+          shift: shiftArg,
+          tripDate: trip.date,
+          options: {
             rateCards,
             siteId: trip.siteId,
             distanceKm: actualKm,
             escortRequired: false,
             waitingMinutes,
             actualToll: tollAmount,
-          }
-        )
+          },
+        })
       : null;
 
   const subVendorRate =
     zoneId && trip.subVendorId
-      ? getRate(
-          { type: 'SUB_VENDOR', partyId: trip.subVendorId, clientId: trip.clientId },
-          zoneId,
-          trip.vehicleTypeId,
-          trip.direction,
-          shiftArg,
-          trip.date,
-          {
+      ? resolvePartyTripRateWithClubbing({
+          party: { type: 'SUB_VENDOR', partyId: trip.subVendorId, clientId: trip.clientId },
+          isClubbed,
+          primaryZoneId: zoneId,
+          zoneIds: allZoneIds,
+          employeeStopZones: activeStopZones,
+          vehicleTypeId: trip.vehicleTypeId,
+          tripType: trip.direction,
+          shift: shiftArg,
+          tripDate: trip.date,
+          options: {
             rateCards,
             siteId: trip.siteId,
             distanceKm: actualKm,
             escortRequired: false,
             waitingMinutes,
             actualToll: tollAmount,
-          }
-        )
+          },
+        })
       : null;
 
   const guardBilling = zoneId
@@ -1596,10 +1680,32 @@ export function buildTripRateSnapshot(params: {
     }
   }
 
+  const clientRateMissing = !clientRate?.found;
+  const vendorPayableExpected = Boolean(trip.vendorId) && (!isTaxiServed || payableMode === 'PAYABLE');
+  const vendorRateMissing = vendorPayableExpected && !vendorRate?.found;
+  const subVendorPayableExpected =
+    Boolean(trip.subVendorId) && (!isTaxiServed || payableMode === 'PAYABLE');
+  const subVendorRateMissing = subVendorPayableExpected && !subVendorRate?.found;
+
+  const missingParts: string[] = [];
+  if (clientRateMissing) {
+    missingParts.push(
+      `Client: ${clientRate?.reason || (!zoneId ? 'No zone on trip' : 'Missing client rate card/slab')}`
+    );
+  }
+  if (vendorRateMissing) {
+    missingParts.push(`Vendor: ${vendorRate?.reason || 'Missing vendor rate card/slab'}`);
+  }
+  if (subVendorRateMissing) {
+    missingParts.push(
+      `Sub-vendor: ${subVendorRate?.reason || 'Missing sub-vendor rate card/slab'}`
+    );
+  }
+
   return {
     lockedAt: new Date().toISOString(),
     lockedBy,
-    zoneId,
+    zoneId: clientRate?.zoneUsed || zoneId,
     clientRateCardId: clientRate?.rateCardId ?? null,
     vendorRateCardId: vendorRate?.rateCardId ?? null,
     subVendorRateCardId: subVendorRate?.rateCardId ?? null,
@@ -1636,6 +1742,13 @@ export function buildTripRateSnapshot(params: {
     annexureNote: isTaxiServed ? 'Served by taxi' : null,
     taxiVehicleTypeUsed: isTaxiServed ? clientVehicleTypeId : null,
     vendorPayableNote,
+    clubbingModeUsed: clientRate?.clubbingAppliedMode ?? null,
+    clientMargin: Number((cTotal - vTotal).toFixed(2)),
+    vendorMargin: trip.subVendorId ? Number((vTotal - sTotal).toFixed(2)) : 0,
+    clientRateMissing,
+    vendorRateMissing,
+    subVendorRateMissing,
+    ratingMissingReason: missingParts.length > 0 ? missingParts.join(' | ').slice(0, 300) : null,
   };
 }
 
@@ -1743,6 +1856,9 @@ export async function submitTripClosure(params: {
         lockedBy: currentUser.name || actorUid,
       });
 
+      const anyMissingRate = Boolean(
+        snapshot.clientRateMissing || snapshot.vendorRateMissing || snapshot.subVendorRateMissing
+      );
       await updateDoc(doc(db, 'trips', trip.id), {
         actualKm: cleanKm,
         actualDurationMin: cleanMin,
@@ -1754,10 +1870,11 @@ export async function submitTripClosure(params: {
         dispatchStatus: 'COMPLETED',
         driverAppStatus: 'COMPLETED',
         completedAt: trip.completedAt ?? nowIso,
-        billingStatus: 'Billable',
-        rateLocked: true,
-        rateLockedAt: nowIso,
-        rateLockedBy: currentUser.name || actorUid,
+        billingStatus: anyMissingRate ? 'Rate Missing' : 'Billable',
+        ratingMissingReason: snapshot.ratingMissingReason ?? null,
+        rateLocked: !anyMissingRate,
+        rateLockedAt: anyMissingRate ? null : nowIso,
+        rateLockedBy: anyMissingRate ? null : currentUser.name || actorUid,
         rateSnapshot: snapshot,
         statusHistory: nextHistory,
         ...buildUpdateAuditFields(actorUid),
@@ -1897,6 +2014,10 @@ export async function approveTripClosureAndLockRate(params: {
           'Closure approved & rates locked'
         );
 
+  const anyMissingRate = Boolean(
+    snapshot.clientRateMissing || snapshot.vendorRateMissing || snapshot.subVendorRateMissing
+  );
+
   try {
     await updateDoc(doc(db, 'trips', trip.id), {
       actualKm: c.actualKm,
@@ -1907,10 +2028,11 @@ export async function approveTripClosureAndLockRate(params: {
       dispatchStatus: 'COMPLETED',
       driverAppStatus: 'COMPLETED',
       completedAt: trip.completedAt ?? nowIso,
-      billingStatus: 'Billable',
-      rateLocked: true,
-      rateLockedAt: nowIso,
-      rateLockedBy: currentUser.name || actorUid,
+      billingStatus: anyMissingRate ? 'Rate Missing' : 'Billable',
+      ratingMissingReason: snapshot.ratingMissingReason ?? null,
+      rateLocked: !anyMissingRate,
+      rateLockedAt: anyMissingRate ? null : nowIso,
+      rateLockedBy: anyMissingRate ? null : currentUser.name || actorUid,
       rateSnapshot: snapshot,
       statusHistory: nextHistory,
       ...buildUpdateAuditFields(actorUid),

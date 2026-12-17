@@ -23,6 +23,8 @@ export interface EmployeeRecord extends AuditFields {
   preferredDropPoint?: string | null;
   specialNeeds: boolean;
   escortRequired: boolean;
+  preferredLanguage?: 'en' | 'hi';
+  doNotMessage?: boolean;
   status: EmployeeStatus;
 }
 
@@ -45,6 +47,8 @@ export interface EmployeeInput {
   preferredDropPoint?: string;
   specialNeeds: boolean;
   escortRequired: boolean;
+  preferredLanguage?: 'en' | 'hi';
+  doNotMessage?: boolean;
   status: EmployeeStatus;
 }
 

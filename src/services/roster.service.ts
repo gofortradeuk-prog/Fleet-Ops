@@ -19,23 +19,26 @@ import {
 } from '../lib/auditFields';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
 import { buildDefaultRosterConfig } from '../lib/rosterEngine';
+import { prepareMessagesForTrips } from './messaging.service';
 import type { UserRecord } from '../types/auth';
 import type { EmployeeRecord } from '../types/employee';
 import { DEFAULT_GUARD_RULES, type GuardRulesConfig } from '../types/guard';
 import type { ShiftRecord, SiteRecord, VehicleTypeRecord } from '../types/masters';
-import type {
-  RecurrenceRule,
-  RosterConfigInput,
-  RosterConfigRecord,
-  RosterDirection,
-  RosterEmployeeSource,
-  RosterRecord,
-  RosterRoute,
-  RosterStatus,
-  TripDispatchStatus,
-  TripRecord,
-  TripStatus,
-  UploadedRosterRow,
+import {
+  DEFAULT_CAB_BILLING_RULES,
+  type CabBillingRulesConfig,
+  type RecurrenceRule,
+  type RosterConfigInput,
+  type RosterConfigRecord,
+  type RosterDirection,
+  type RosterEmployeeSource,
+  type RosterRecord,
+  type RosterRoute,
+  type RosterStatus,
+  type TripDispatchStatus,
+  type TripRecord,
+  type TripStatus,
+  type UploadedRosterRow,
 } from '../types/roster';
 
 function makeDocId(prefix: string, seed: string): string {
@@ -135,6 +138,10 @@ export async function getRosterConfig(clientId: string): Promise<RosterConfigRec
             ? data.guardRules!.mandateShiftIds
             : [],
         },
+        cabBillingRules: {
+          ...DEFAULT_CAB_BILLING_RULES,
+          ...(data.cabBillingRules ?? {}),
+        },
       };
     }
     return {
@@ -166,6 +173,26 @@ export async function saveRosterConfig(
       sharePct: Math.max(0, Math.min(100, Number(a.sharePct) || 0)),
       priority: Math.max(1, Number(a.priority) || 1),
     }));
+
+    const rawCabBilling = input.cabBillingRules ?? DEFAULT_CAB_BILLING_RULES;
+    const cleanCabBillingRules: CabBillingRulesConfig = {
+      gpsExceptionBillingPolicy:
+        rawCabBilling.gpsExceptionBillingPolicy === 'BILL_BUT_FLAG'
+          ? 'BILL_BUT_FLAG'
+          : 'BLOCK_UNTIL_APPROVED',
+      driverNoShowRule: rawCabBilling.driverNoShowRule === 'PENALTY' ? 'PENALTY' : 'NO_BILL',
+      driverNoShowPenaltyAmount: Math.max(
+        0,
+        Math.min(100000, Number(rawCabBilling.driverNoShowPenaltyAmount ?? 500))
+      ),
+      employeeNoShowBillable: rawCabBilling.employeeNoShowBillable !== false,
+      cancelledAfterDispatchCharge: Math.max(
+        0,
+        Math.min(100000, Number(rawCabBilling.cancelledAfterDispatchCharge ?? 250))
+      ),
+      requirePublishedRosterForBilling: rawCabBilling.requirePublishedRosterForBilling !== false,
+      requireDriverEventsForBilling: rawCabBilling.requireDriverEventsForBilling !== false,
+    };
 
     const rawGuard = input.guardRules ?? DEFAULT_GUARD_RULES;
     const cleanGuardRules: GuardRulesConfig = {
@@ -271,6 +298,7 @@ export async function saveRosterConfig(
       deductTaxiBeforeGst: Boolean(input.deductTaxiBeforeGst),
       notifyEmployeesOnTaxiDeploy: input.notifyEmployeesOnTaxiDeploy !== false,
       guardRules: cleanGuardRules,
+      cabBillingRules: cleanCabBillingRules,
       vendorAllocations: cleanAllocations,
     };
 
@@ -890,28 +918,34 @@ async function notifyAssignedVendorUsers(params: {
 
 export async function publishRoster(params: {
   actorUid: string;
+  currentUser?: UserRecord;
   roster: RosterRecord;
   site: SiteRecord;
   shift: ShiftRecord;
   vehicleTypes: VehicleTypeRecord[];
-}): Promise<{ tripCount: number }> {
-  const { actorUid, roster, site, shift, vehicleTypes } = params;
+}): Promise<{ tripCount: number; preparedDriverCount: number; preparedEmployeeCount: number }> {
+  const { actorUid, currentUser, roster, site, shift, vehicleTypes } = params;
   const vtMap = new Map(vehicleTypes.map((vt) => [vt.id, vt]));
   const assignedVendorIds = extractAssignedVendorIds(roster.routes);
   const nowIso = new Date().toISOString();
 
   let otpEnabled = false;
   let driverAcceptTimeoutMin = 30;
+  let autoPrepareOnPublish = true;
+  let cfgLoaded: RosterConfigRecord | null = null;
   try {
     const cfg = await getRosterConfig(roster.clientId);
+    cfgLoaded = cfg;
     otpEnabled = Boolean(cfg.enableTripOtp);
     driverAcceptTimeoutMin = Number(cfg.driverAcceptTimeoutMin) || 30;
+    autoPrepareOnPublish = cfg.autoPrepareOnPublish !== false;
   } catch {
     otpEnabled = false;
   }
 
   try {
     const batch = writeBatch(db);
+    const createdTrips: TripRecord[] = [];
     for (const route of roster.routes) {
       const tripPayload = buildTripPayloadFromRoute({
         actorUid,
@@ -923,6 +957,7 @@ export async function publishRoster(params: {
         driverAcceptTimeoutMin,
       });
       batch.set(doc(db, 'trips', tripPayload.id), tripPayload);
+      createdTrips.push({ ...tripPayload, createdAt: null, updatedAt: null } as unknown as TripRecord);
     }
 
     batch.update(doc(db, 'rosters', roster.id), {
@@ -955,7 +990,34 @@ export async function publishRoster(params: {
       },
     });
 
-    return { tripCount: roster.routes.length };
+    let preparedDriverCount = 0;
+    let preparedEmployeeCount = 0;
+    if (autoPrepareOnPublish && currentUser && createdTrips.length > 0) {
+      try {
+        const res = await prepareMessagesForTrips({
+          currentUser,
+          trips: createdTrips,
+          includeDriver: true,
+          includeEmployees: true,
+          driverMessageType: 'DRIVER_ROSTER',
+          employeeMessageType: 'EMP_BOOKING',
+          trigger: 'ROSTER_PUBLISH',
+          sitesById: new Map([[site.id, site]]),
+          shiftsById: new Map([[shift.id, shift]]),
+          configByClientId: cfgLoaded ? new Map([[roster.clientId, cfgLoaded]]) : undefined,
+        });
+        preparedDriverCount = res.driverCount;
+        preparedEmployeeCount = res.employeeCount;
+      } catch (prepErr) {
+        console.warn('Auto-prepare messages on publish warning:', prepErr);
+      }
+    }
+
+    return {
+      tripCount: roster.routes.length,
+      preparedDriverCount,
+      preparedEmployeeCount,
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `rosters/${roster.id}`);
   }

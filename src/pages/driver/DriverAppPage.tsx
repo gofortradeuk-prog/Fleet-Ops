@@ -4,16 +4,19 @@ import {
   AlertTriangle,
   Bell,
   CalendarDays,
+  CheckCheck,
   ChevronRight,
   Clock,
   LocateFixed,
   LogOut,
+  MessageSquare,
   Navigation,
   RefreshCw,
   ShieldCheck,
   UserCircle2,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
@@ -71,6 +74,10 @@ import {
   type DriverMasterLookups,
 } from '../../services/driverApp.service';
 import { handleTripRejectedOrExpiredToFreeCab } from '../../services/controlDesk.service';
+import {
+  markDriverMessageRead,
+  subscribeDriverMessages,
+} from '../../services/messaging.service';
 import { subscribeDriverTaxiReassignments } from '../../services/taxi.service';
 import { playTripAssignedPing } from '../../lib/soundAlerts';
 import {
@@ -94,6 +101,7 @@ import type {
   TripRecord,
 } from '../../types/roster';
 import type { TaxiDeploymentRecord } from '../../types/taxi';
+import type { MessageRecord } from '../../types/messaging';
 import type { VendorDocumentRecord } from '../../types/vendor';
 
 type DriverBottomTab = 'today' | 'upcoming' | 'active' | 'profile';
@@ -153,8 +161,11 @@ export const DriverAppPage: React.FC = () => {
   const [taxiReassignments, setTaxiReassignments] = useState<TaxiDeploymentRecord[]>([]);
   const [simulatingGps, setSimulatingGps] = useState(false);
   const [savingConsent, setSavingConsent] = useState(false);
+  const [driverMessages, setDriverMessages] = useState<MessageRecord[]>([]);
+  const [messagesOpen, setMessagesOpen] = useState(false);
 
   const seenTripIdsRef = useRef<Set<string> | null>(null);
+  const seenMsgIdsRef = useRef<Set<string> | null>(null);
   const lastDirectiveRef = useRef<string>('NONE');
   const lastGpsPushMsRef = useRef<number>(0);
   const lastPushCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
@@ -414,6 +425,34 @@ export const DriverAppPage: React.FC = () => {
     });
     return () => unsub();
   }, [activeDutyLog?.vehicleId, driver?.currentDutyVehicleId]);
+
+  // Real-time in-app Messaging Centre messages for Driver (zero-cost in-app alert)
+  useEffect(() => {
+    if (!driver?.id) {
+      setDriverMessages([]);
+      return;
+    }
+    const unsub = subscribeDriverMessages(driver.id, (rows) => {
+      setDriverMessages(rows);
+      const unreadIds = new Set(rows.filter((r) => !r.readByRecipient).map((r) => r.id));
+      if (seenMsgIdsRef.current !== null) {
+        const fresh = rows.find((r) => !r.readByRecipient && !seenMsgIdsRef.current!.has(r.id));
+        if (fresh) {
+          playNewTripChime();
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate([180, 90, 180]);
+          }
+          setNewTripAlertBanner(
+            `Message (${fresh.routeCode || fresh.tripId}): ${fresh.finalText.slice(0, 80)}${
+              fresh.finalText.length > 80 ? '...' : ''
+            }`
+          );
+        }
+      }
+      seenMsgIdsRef.current = unreadIds;
+    });
+    return () => unsub();
+  }, [driver?.id]);
 
   // Active & filtered trip lists
   const todayTrips = useMemo(
@@ -1583,6 +1622,20 @@ export const DriverAppPage: React.FC = () => {
 
             <button
               type="button"
+              onClick={() => setMessagesOpen(true)}
+              aria-label="Open driver messages"
+              className="relative min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 bg-white text-slate-700 flex items-center justify-center hover:bg-slate-50"
+            >
+              <MessageSquare className="w-4 h-4" />
+              {driverMessages.filter((m) => !m.readByRecipient).length > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center">
+                  {driverMessages.filter((m) => !m.readByRecipient).length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSosModalOpen(true)}
               className={`min-h-[40px] px-3 rounded-xl text-xs font-extrabold tracking-wide inline-flex items-center gap-1.5 text-white ${
                 sosActive ? 'bg-rose-700 animate-pulse' : 'bg-rose-600 hover:bg-rose-700'
@@ -1938,6 +1991,102 @@ export const DriverAppPage: React.FC = () => {
         onTriggerSos={handleTriggerSos}
         onClose={() => setSosModalOpen(false)}
       />
+
+      {messagesOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white w-full max-w-lg rounded-t-2xl sm:rounded-2xl border border-slate-200 shadow-2xl max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="w-5 h-5 text-emerald-600" />
+                <div>
+                  <h2 className="text-sm font-extrabold text-slate-900">Supervisor Messages</h2>
+                  <p className="text-[11px] text-slate-500">
+                    Roster dispatches, cab changes &amp; cancellations
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {driverMessages.some((m) => !m.readByRecipient) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const unread = driverMessages.filter((m) => !m.readByRecipient);
+                      unread.forEach((m) => void markDriverMessageRead(actorUid, m.id));
+                      setDriverMessages((prev) =>
+                        prev.map((m) => ({
+                          ...m,
+                          readByRecipient: true,
+                          readAt: m.readAt || new Date().toISOString(),
+                        }))
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" />
+                    Mark All Read
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMessagesOpen(false)}
+                  className="p-2 rounded-lg text-slate-400 hover:bg-slate-100"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-3">
+              {driverMessages.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-500">
+                  No supervisor messages yet. Dispatches will appear here automatically.
+                </div>
+              ) : (
+                driverMessages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    className={`rounded-xl border p-3.5 space-y-2 ${
+                      msg.readByRecipient
+                        ? 'border-slate-200 bg-slate-50'
+                        : 'border-emerald-300 bg-emerald-50/70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-bold text-slate-900">
+                        {msg.routeCode || msg.tripId} · {msg.date}
+                      </span>
+                      <span className="text-slate-500">
+                        {msg.readByRecipient ? 'Read' : 'New'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
+                      {msg.finalText}
+                    </p>
+                    {!msg.readByRecipient && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void markDriverMessageRead(actorUid, msg.id);
+                          setDriverMessages((prev) =>
+                            prev.map((m) =>
+                              m.id === msg.id
+                                ? { ...m, readByRecipient: true, readAt: new Date().toISOString() }
+                                : m
+                            )
+                          );
+                        }}
+                        className="min-h-[36px] w-full rounded-lg bg-slate-900 text-white text-xs font-bold"
+                      >
+                        Mark as Read
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

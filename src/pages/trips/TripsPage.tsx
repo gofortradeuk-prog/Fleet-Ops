@@ -11,6 +11,7 @@ import {
   Lock,
   MapPin,
   MessageCircle,
+  MessageSquare,
   Navigation,
   Play,
   Plus,
@@ -30,6 +31,7 @@ import {
 import { Link } from 'react-router-dom';
 import { CompleteTaxiTripModal } from '../../components/taxi/CompleteTaxiTripModal';
 import { DeployTaxiModal } from '../../components/taxi/DeployTaxiModal';
+import { SendQueueModal } from '../../components/messaging/SendQueueModal';
 import { TripClosureModal } from '../../components/trips/TripClosureModal';
 import { TripCreateModal } from '../../components/trips/TripCreateModal';
 import { TripDispatchModal } from '../../components/trips/TripDispatchModal';
@@ -70,6 +72,7 @@ import {
   supervisorOverrideTripGuard,
 } from '../../services/trips.service';
 import { buildDriverWhatsAppTripUrl } from '../../services/driverApp.service';
+import { prepareMessagesForTrips } from '../../services/messaging.service';
 import {
   listScopedClientsSitesZones,
   listScopedVendors,
@@ -93,6 +96,7 @@ import type {
   ZoneRecord,
 } from '../../types/masters';
 import type { RateCardRecord } from '../../types/rateCard';
+import type { MessageRecord } from '../../types/messaging';
 import type { RosterConfigRecord, TripRecord, TripStatus } from '../../types/roster';
 
 const KANBAN_COLUMNS: Array<{
@@ -300,6 +304,82 @@ export const TripsPage: React.FC = () => {
   const zoneMap = useMemo(() => new Map(zones.map((z) => [z.id, z])), [zones]);
   const shiftMap = useMemo(() => new Map(shifts.map((s) => [s.id, s])), [shifts]);
   const vendorMap = useMemo(() => new Map(vendors.map((v) => [v.id, v])), [vendors]);
+
+  // Messaging Centre Integration
+  const isVendorScoped =
+    userProfile?.orgType === 'vendor' || userProfile?.orgType === 'subvendor';
+  const [updatedDetailsBanner, setUpdatedDetailsBanner] = useState<{
+    trip: TripRecord;
+    label: string;
+  } | null>(null);
+  const [msgModal, setMsgModal] = useState<{
+    title: string;
+    subtitle?: string;
+    messages: MessageRecord[];
+    trips: TripRecord[];
+    loading: boolean;
+  } | null>(null);
+
+  const openTripMessaging = useCallback(
+    async (
+      trip: TripRecord,
+      opts: { includeDriver: boolean; includeEmployees: boolean; updated?: boolean }
+    ) => {
+      if (!userProfile) return;
+      const isTaxi = Boolean(trip.taxiDetails?.isExternalTaxi);
+      const isCancelled = normalizePhase9TripStatus(trip.status) === 'Cancelled';
+      setMsgModal({
+        title: opts.updated
+          ? `Send Updated Details — ${trip.routeCode ?? trip.routeId}`
+          : `Message Trip — ${trip.routeCode ?? trip.routeId}`,
+        subtitle: `${trip.date} · ${trip.vehicleRegNo || 'Cab pending'} · ${siteMap.get(trip.siteId)?.name ?? trip.siteId}`,
+        messages: [],
+        trips: [trip],
+        loading: true,
+      });
+      try {
+        const res = await prepareMessagesForTrips({
+          currentUser: userProfile,
+          trips: [trip],
+          includeDriver: opts.includeDriver,
+          includeEmployees: isVendorScoped ? false : opts.includeEmployees,
+          driverMessageType: isCancelled
+            ? 'DRIVER_CANCELLED'
+            : opts.updated || isTaxi
+            ? 'DRIVER_UPDATE'
+            : 'DRIVER_ROSTER',
+          employeeMessageType: isCancelled
+            ? 'EMP_CANCELLED'
+            : opts.updated || isTaxi
+            ? 'EMP_CAB_CHANGE'
+            : 'EMP_BOOKING',
+          trigger: isTaxi ? 'TAXI_DEPLOYED' : opts.updated ? 'REALLOCATION' : 'MANUAL',
+          sitesById: siteMap,
+          shiftsById: shiftMap,
+          employeesById: new Map(employees.map((e) => [e.id, e])),
+          guardsById: new Map(guards.map((g) => [g.id, g])),
+          configByClientId: configsMap,
+        });
+        setMsgModal({
+          title: opts.updated
+            ? `Send Updated Details — ${trip.routeCode ?? trip.routeId}`
+            : `Message Trip — ${trip.routeCode ?? trip.routeId}`,
+          subtitle: `${trip.date} · ${trip.vehicleRegNo || 'Cab pending'} · ${siteMap.get(trip.siteId)?.name ?? trip.siteId}`,
+          messages: res.messages,
+          trips: [trip],
+          loading: false,
+        });
+      } catch (err) {
+        setMsgModal(null);
+        showToast({
+          title: 'Failed to prepare messages',
+          description: extractFriendlyErrorMessage(err),
+          variant: 'error',
+        });
+      }
+    },
+    [configsMap, employees, guards, isVendorScoped, shiftMap, showToast, siteMap, userProfile]
+  );
 
   const primaryVendors = useMemo(
     () => vendors.filter((v) => !v.isDeleted && v.level === 'vendor'),
@@ -737,6 +817,39 @@ export const TripsPage: React.FC = () => {
         </div>
       </div>
 
+      {updatedDetailsBanner && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs text-emerald-950">
+          <div className="flex items-center gap-2 font-medium">
+            <MessageSquare className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>{updatedDetailsBanner.label}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const target = updatedDetailsBanner.trip;
+                setUpdatedDetailsBanner(null);
+                void openTripMessaging(target, {
+                  includeDriver: true,
+                  includeEmployees: !isVendorScoped,
+                  updated: true,
+                });
+              }}
+              className="rounded-lg bg-emerald-700 px-3 py-1.5 font-bold text-white hover:bg-emerald-800"
+            >
+              Send updated details
+            </button>
+            <button
+              type="button"
+              onClick={() => setUpdatedDetailsBanner(null)}
+              className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 font-medium text-emerald-800 hover:bg-emerald-100"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* KPI & Today's Alert Strip */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         <div className="bg-white border border-slate-200 rounded-xl p-3.5">
@@ -1170,6 +1283,21 @@ export const TripsPage: React.FC = () => {
                               Sim
                             </Link>
                           )}
+                          {(trip.driverId || (!isVendorScoped && trip.stops.length > 0)) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void openTripMessaging(trip, {
+                                  includeDriver: Boolean(trip.driverId || trip.taxiDetails?.isExternalTaxi),
+                                  includeEmployees: !isVendorScoped && trip.stops.length > 0,
+                                })
+                              }
+                              className="px-2 py-1 rounded border border-emerald-200 bg-emerald-50 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100 inline-flex items-center gap-1"
+                            >
+                              <MessageSquare className="w-3 h-3" />
+                              Message
+                            </button>
+                          )}
                           {trip.driverId && (
                             <a
                               href={buildDriverWhatsAppTripUrl(
@@ -1516,6 +1644,25 @@ export const TripsPage: React.FC = () => {
                             Dispute
                           </button>
 
+                          {(canEditTrips || canApproveTrips) &&
+                            (trip.driverId || trip.taxiDetails?.isExternalTaxi || (!isVendorScoped && trip.stops.length > 0)) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void openTripMessaging(trip, {
+                                    includeDriver: Boolean(
+                                      trip.driverId || trip.taxiDetails?.isExternalTaxi
+                                    ),
+                                    includeEmployees: !isVendorScoped && trip.stops.length > 0,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                              >
+                                <MessageSquare className="w-3 h-3" />
+                                Message
+                              </button>
+                            )}
+
                           {trip.driverId && (canEditTrips || canApproveTrips) && (
                             <>
                               <Link
@@ -1564,8 +1711,13 @@ export const TripsPage: React.FC = () => {
           initialMode={dispatchTripTarget.mode}
           onClose={() => setDispatchTripTarget(null)}
           onSaved={async (msg) => {
+            const updatedTripSnapshot = dispatchTripTarget.trip;
             showToast({ title: 'Dispatch Updated', description: msg, variant: 'success' });
             await loadWorkspace();
+            setUpdatedDetailsBanner({
+              trip: updatedTripSnapshot,
+              label: `Dispatch updated on ${updatedTripSnapshot.routeCode ?? updatedTripSnapshot.routeId} — ready to notify driver & employees.`,
+            });
           }}
         />
       )}
@@ -1728,12 +1880,31 @@ export const TripsPage: React.FC = () => {
           configsMap={configsMap}
           onClose={() => setTaxiModalTrip(null)}
           onDeployed={async (res) => {
+            const deployedTrip = taxiModalTrip;
             showToast({
               title: 'Replacement Taxi Deployed',
               description: `Taxi ${res.deployment.taxiRegNo} deployed; ₹${res.deduction.amount.toLocaleString()} deduction logged.`,
               variant: 'success',
             });
             await loadWorkspace();
+            setUpdatedDetailsBanner({
+              trip: {
+                ...deployedTrip,
+                vehicleRegNo: res.deployment.taxiRegNo,
+                driverName: res.deployment.taxiDriverName,
+                driverPhone: res.deployment.taxiDriverPhone,
+                taxiDetails: {
+                  isExternalTaxi: true,
+                  supplierName: res.deployment.supplierName,
+                  cabRegNo: res.deployment.taxiRegNo,
+                  driverName: res.deployment.taxiDriverName,
+                  driverPhone: res.deployment.taxiDriverPhone,
+                  reason: res.deployment.reason,
+                  notes: res.deployment.remarks,
+                },
+              },
+              label: `Replacement Taxi ${res.deployment.taxiRegNo} deployed for ${deployedTrip.routeCode ?? deployedTrip.routeId}.`,
+            });
           }}
         />
       )}
@@ -2093,6 +2264,24 @@ export const TripsPage: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+
+      {msgModal && userProfile && (
+        <SendQueueModal
+          isOpen={Boolean(msgModal)}
+          onClose={() => setMsgModal(null)}
+          title={msgModal.title}
+          subtitle={msgModal.subtitle}
+          messages={msgModal.messages}
+          currentUser={userProfile}
+          tripsForCoverage={msgModal.trips}
+          loading={msgModal.loading}
+          onMessagesChange={(updater) =>
+            setMsgModal((prev) =>
+              prev ? { ...prev, messages: updater(prev.messages) } : null
+            )
+          }
+        />
       )}
     </div>
   );

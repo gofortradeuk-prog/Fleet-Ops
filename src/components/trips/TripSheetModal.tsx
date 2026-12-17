@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
+import { prepareMessagesForTrips } from '../../services/messaging.service';
 import { buildEmployeeTaxiUpdateMessages } from '../../services/taxi.service';
 import {
   assignVendorOrUpdateStatus,
@@ -23,7 +24,9 @@ import {
   updateTripEmployeeBoarding,
 } from '../../services/trips.service';
 import type { UserRecord } from '../../types/auth';
+import type { MessageRecord } from '../../types/messaging';
 import type { RosterStop, TripRecord } from '../../types/roster';
+import { SendQueueModal } from '../messaging/SendQueueModal';
 
 interface TripSheetModalProps {
   trip: TripRecord;
@@ -64,10 +67,58 @@ export const TripSheetModal: React.FC<TripSheetModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedEmpId, setCopiedEmpId] = useState<string | null>(null);
+  const [msgModal, setMsgModal] = useState<{
+    title: string;
+    messages: MessageRecord[];
+    loading: boolean;
+  } | null>(null);
 
+  const isVendorScoped =
+    currentUser.orgType === 'vendor' || currentUser.orgType === 'subvendor';
   const phonesVisible = canShowFullPassengerPhones(currentUser, trip);
   const isFinalized =
     trip.status === 'Cancelled' || trip.status === 'No-show' || Boolean(trip.rateLocked);
+
+  const handleOpenMessaging = async (includeDriver: boolean, includeEmployees: boolean) => {
+    setMsgModal({
+      title: includeDriver && !includeEmployees
+        ? `Message Driver — ${trip.routeCode ?? trip.routeId}`
+        : `Message Employees — ${trip.routeCode ?? trip.routeId}`,
+      messages: [],
+      loading: true,
+    });
+    try {
+      const res = await prepareMessagesForTrips({
+        currentUser,
+        trips: [trip],
+        includeDriver,
+        includeEmployees: isVendorScoped ? false : includeEmployees,
+        driverMessageType:
+          trip.status === 'Cancelled'
+            ? 'DRIVER_CANCELLED'
+            : trip.taxiDetails?.isExternalTaxi
+            ? 'DRIVER_UPDATE'
+            : 'DRIVER_ROSTER',
+        employeeMessageType:
+          trip.status === 'Cancelled'
+            ? 'EMP_CANCELLED'
+            : trip.taxiDetails?.isExternalTaxi
+            ? 'EMP_CAB_CHANGE'
+            : 'EMP_BOOKING',
+        trigger: trip.taxiDetails?.isExternalTaxi ? 'TAXI_DEPLOYED' : 'MANUAL',
+      });
+      setMsgModal({
+        title: includeDriver && !includeEmployees
+          ? `Message Driver — ${trip.routeCode ?? trip.routeId}`
+          : `Message Employees — ${trip.routeCode ?? trip.routeId}`,
+        messages: res.messages,
+        loading: false,
+      });
+    } catch (err) {
+      setMsgModal(null);
+      setError(extractFriendlyErrorMessage(err));
+    }
+  };
 
   const taxiEmployeeMessages = useMemo(() => {
     if (!trip.taxiDetails?.isExternalTaxi) return [];
@@ -150,7 +201,27 @@ export const TripSheetModal: React.FC<TripSheetModalProps> = ({
               {trip.date} · {trip.direction} · {clientName} · {siteName} · {shiftName}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {(trip.driverId || trip.taxiDetails?.isExternalTaxi) && (
+              <button
+                type="button"
+                onClick={() => void handleOpenMessaging(true, false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                Message driver
+              </button>
+            )}
+            {!isVendorScoped && trip.stops.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleOpenMessaging(false, true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-xs font-medium text-indigo-800 hover:bg-indigo-100"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                Message employees of this trip
+              </button>
+            )}
             <button
               type="button"
               onClick={() => window.print()}
@@ -545,6 +616,24 @@ export const TripSheetModal: React.FC<TripSheetModalProps> = ({
           </div>
         </div>
       </div>
+
+      {msgModal && (
+        <SendQueueModal
+          isOpen={Boolean(msgModal)}
+          onClose={() => setMsgModal(null)}
+          title={msgModal.title}
+          subtitle={`${trip.date} · ${trip.vehicleRegNo || 'Cab pending'} · ${siteName}`}
+          messages={msgModal.messages}
+          currentUser={currentUser}
+          tripsForCoverage={[trip]}
+          loading={msgModal.loading}
+          onMessagesChange={(updater) =>
+            setMsgModal((prev) =>
+              prev ? { ...prev, messages: updater(prev.messages) } : null
+            )
+          }
+        />
+      )}
     </div>
   );
 };

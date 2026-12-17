@@ -24,8 +24,10 @@ import type { SiteRecord, VehicleTypeRecord, ZoneRecord } from '../../types/mast
 import type {
   ClubbingRuleMode,
   DistanceSlabLine,
+  MonthlyFixedPackageConfig,
   PenaltyCalcMode,
   PenaltyRuleType,
+  RateBillingModel,
   RateCardRecord,
   RateCardType,
   RatePenaltyRule,
@@ -84,6 +86,14 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
   const [effectiveTo, setEffectiveTo] = useState('');
   const [remarks, setRemarks] = useState('');
 
+  const [billingModel, setBillingModel] = useState<RateBillingModel>('PER_TRIP_ZONE');
+  const [monthlyPackage, setMonthlyPackage] = useState<MonthlyFixedPackageConfig>({
+    fee: 45000,
+    minGuaranteedKm: 2500,
+    minGuaranteedTrips: 80,
+    extraPerKm: 18,
+    extraPerTrip: 350,
+  });
   const [pricingMode, setPricingMode] = useState<RatePricingMode>('ZONE_FIXED');
   const [distanceSlabs, setDistanceSlabs] = useState<DistanceSlabLine[]>([]);
   const [extraPerKm, setExtraPerKm] = useState(18);
@@ -126,6 +136,16 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
       setEffectiveFrom(editingCard.effectiveFrom || todayIso);
       setEffectiveTo(editingCard.effectiveTo || '');
       setRemarks(editingCard.remarks || '');
+      setBillingModel(editingCard.billingModel || 'PER_TRIP_ZONE');
+      setMonthlyPackage(
+        editingCard.monthlyPackage ?? {
+          fee: 45000,
+          minGuaranteedKm: 2500,
+          minGuaranteedTrips: 80,
+          extraPerKm: 18,
+          extraPerTrip: 350,
+        }
+      );
       setPricingMode(editingCard.pricingMode || 'ZONE_FIXED');
       setDistanceSlabs(
         editingCard.distanceSlabs && editingCard.distanceSlabs.length > 0
@@ -165,6 +185,14 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
       setEffectiveFrom(todayIso);
       setEffectiveTo('');
       setRemarks('');
+      setBillingModel('PER_TRIP_ZONE');
+      setMonthlyPackage({
+        fee: 45000,
+        minGuaranteedKm: 2500,
+        minGuaranteedTrips: 80,
+        extraPerKm: 18,
+        extraPerTrip: 350,
+      });
       setPricingMode('ZONE_FIXED');
       setDistanceSlabs([
         { id: 'd1', label: 'Slab 1 (0–10 km)', minKm: 0, maxKm: 10, rate: 550 },
@@ -509,6 +537,8 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
           effectiveTo,
           status: targetStatus,
           remarks,
+          billingModel,
+          monthlyPackage: billingModel === 'MONTHLY_FIXED_PACKAGE' ? monthlyPackage : null,
           pricingMode,
           distanceSlabs,
           extraPerKm,
@@ -793,42 +823,160 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
             </div>
           </div>
 
-          {/* Section 2: Pricing Mode & Clubbing Rule */}
-          <div className="grid grid-cols-1 gap-4 border-t border-slate-200 pt-5 lg:grid-cols-2">
+          {/* Section 2: Cab Billing Model, Pricing Mode & Clubbing Rule */}
+          <div className="border-t border-slate-200 pt-5 space-y-4">
             <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-                  Pricing Mode
-                </h3>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-xs font-semibold text-slate-700">
+                    Monthly Cab Billing Model
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Choose whether month-end cab statements use per-trip zone/slab rates or a monthly fixed cab package.
+                  </p>
+                </div>
+                <div className="flex rounded-lg bg-slate-100 p-1">
+                  {(
+                    [
+                      { id: 'PER_TRIP_ZONE', label: 'Per-Trip Zone / Slab' },
+                      { id: 'MONTHLY_FIXED_PACKAGE', label: 'Monthly Fixed Cab Package' },
+                    ] as const
+                  ).map((bm) => (
+                    <button
+                      key={bm.id}
+                      type="button"
+                      disabled={isReadOnly}
+                      onClick={() => setBillingModel(bm.id)}
+                      className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        billingModel === bm.id
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {bm.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="flex gap-2">
-                {(
-                  [
-                    { id: 'ZONE_FIXED', label: 'Zone Fixed Per-Trip' },
-                    { id: 'DISTANCE_SLAB', label: 'Distance-Slab Mode' },
-                  ] as const
-                ).map((pm) => (
-                  <button
-                    key={pm.id}
-                    type="button"
-                    disabled={isReadOnly}
-                    onClick={() => setPricingMode(pm.id)}
-                    className={`flex-1 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
-                      pricingMode === pm.id
-                        ? 'border-blue-600 bg-blue-50 text-blue-800'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    {pm.label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[11px] text-slate-500">
-                {pricingMode === 'ZONE_FIXED'
-                  ? 'Trips are priced directly from Zone / Site-Zone + Vehicle Type + Trip Type.'
-                  : 'Base trip rate is resolved from distance brackets below (+ extra/km), while Zone slabs supply guard/night/waiting surcharges.'}
-              </p>
+
+              {billingModel === 'MONTHLY_FIXED_PACKAGE' && (
+                <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-5">
+                  <label className="block text-xs font-medium text-slate-700">
+                    Monthly Package Fee (₹/Cab)
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={isReadOnly}
+                      value={monthlyPackage.fee}
+                      onChange={(e) =>
+                        setMonthlyPackage((p) => ({ ...p, fee: Math.max(0, Number(e.target.value) || 0) }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono tabular-nums disabled:bg-slate-100"
+                    />
+                  </label>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Min Guaranteed Km / Month
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={isReadOnly}
+                      value={monthlyPackage.minGuaranteedKm}
+                      onChange={(e) =>
+                        setMonthlyPackage((p) => ({
+                          ...p,
+                          minGuaranteedKm: Math.max(0, Number(e.target.value) || 0),
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono tabular-nums disabled:bg-slate-100"
+                    />
+                  </label>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Min Guaranteed Trips / Month
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={isReadOnly}
+                      value={monthlyPackage.minGuaranteedTrips}
+                      onChange={(e) =>
+                        setMonthlyPackage((p) => ({
+                          ...p,
+                          minGuaranteedTrips: Math.max(0, Number(e.target.value) || 0),
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono tabular-nums disabled:bg-slate-100"
+                    />
+                  </label>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Extra Km Rate (₹/km)
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={isReadOnly}
+                      value={monthlyPackage.extraPerKm}
+                      onChange={(e) =>
+                        setMonthlyPackage((p) => ({
+                          ...p,
+                          extraPerKm: Math.max(0, Number(e.target.value) || 0),
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono tabular-nums disabled:bg-slate-100"
+                    />
+                  </label>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Extra Trip Rate (₹/trip)
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={isReadOnly}
+                      value={monthlyPackage.extraPerTrip}
+                      onChange={(e) =>
+                        setMonthlyPackage((p) => ({
+                          ...p,
+                          extraPerTrip: Math.max(0, Number(e.target.value) || 0),
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono tabular-nums disabled:bg-slate-100"
+                    />
+                  </label>
+                </div>
+              )}
             </div>
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                    Pricing Mode
+                  </h3>
+                </div>
+                <div className="flex gap-2">
+                  {(
+                    [
+                      { id: 'ZONE_FIXED', label: 'Zone Fixed Per-Trip' },
+                      { id: 'DISTANCE_SLAB', label: 'Distance-Slab Mode' },
+                    ] as const
+                  ).map((pm) => (
+                    <button
+                      key={pm.id}
+                      type="button"
+                      disabled={isReadOnly}
+                      onClick={() => setPricingMode(pm.id)}
+                      className={`flex-1 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                        pricingMode === pm.id
+                          ? 'border-blue-600 bg-blue-50 text-blue-800'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {pm.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  {pricingMode === 'ZONE_FIXED'
+                    ? 'Trips are priced directly from Zone / Site-Zone + Vehicle Type + Trip Type.'
+                    : 'Base trip rate is resolved from distance brackets below (+ extra/km), while Zone slabs supply guard/night/waiting surcharges.'}
+                </p>
+              </div>
 
             <div className="rounded-xl border border-slate-200 p-4 space-y-2.5">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
@@ -883,6 +1031,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                   <option value="PER_GUARD">Per Guard Assigned (max 1 per clubbed route)</option>
                 </select>
               </div>
+            </div>
             </div>
           </div>
 
@@ -1500,6 +1649,10 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
           setExtraPerKm(copiedExtra);
           setClubbingMode(sourceCard.clubbingRule?.mode ?? 'HIGHEST_ZONE_ONCE');
           setFlatClubbedRate(sourceCard.clubbingRule?.flatClubbedRate ?? 0);
+          setBillingModel(sourceCard.billingModel ?? 'PER_TRIP_ZONE');
+          if (sourceCard.monthlyPackage) {
+            setMonthlyPackage({ ...sourceCard.monthlyPackage });
+          }
           setPenalties((sourceCard.penalties ?? []).map((p) => ({ ...p })));
           showToast({
             variant: 'success',

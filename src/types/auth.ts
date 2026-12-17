@@ -31,6 +31,7 @@ export type AppModule =
   | 'trips'
   | 'controlDesk'
   | 'taxi'
+  | 'messaging'
   | 'billing'
   | 'reports'
   | 'users'

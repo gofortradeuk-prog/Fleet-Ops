@@ -469,7 +469,7 @@ service cloud.firestore {
       allow get: if isValidId(settingId)
         && (
           settingId == 'driverApp'
-          || (isVerifiedUser() && (settingId == 'bootstrap' || hasModulePermission('settings', 'view')))
+          || (isVerifiedUser() && (settingId == 'bootstrap' || hasModulePermission('settings', 'view') || (settingId == 'company' && hasModulePermission('billing', 'view'))))
         );
 
       allow list: if isCallerActive() && hasModulePermission('settings', 'view');
@@ -525,7 +525,7 @@ service cloud.firestore {
             ])
             && incoming().enableDriverPhoneOtp is bool
           )
-          || (settingId != 'bootstrap' && settingId != 'driverApp' && hasModulePermission('settings', 'edit'))
+          || (settingId != 'bootstrap' && settingId != 'driverApp' && (hasModulePermission('settings', 'edit') || (settingId == 'company' && (hasModulePermission('billing', 'edit') || hasModulePermission('billing', 'approve')))))
         );
 
       allow update: if isCallerActive()
@@ -533,6 +533,7 @@ service cloud.firestore {
         && settingId != 'bootstrap'
         && (
           hasModulePermission('settings', 'edit')
+          || (settingId == 'company' && (hasModulePermission('billing', 'edit') || hasModulePermission('billing', 'approve')))
           || (settingId == 'driverApp'
               && hasModulePermission('roster', 'edit')
               && incoming().keys().hasOnly([
@@ -1123,20 +1124,10 @@ service cloud.firestore {
     }
 
     match /vendors/{vendorId} {
-      allow get: if isCallerActive()
-        && isValidId(vendorId)
+      allow read: if isCallerActive()
         && (
           isPlatformAdmin()
-          || (callerDoc().orgType == 'platform' && (hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('users', 'view') || hasPerm('rateCards', 'view') || hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('settings', 'view')))
-          || (callerDoc().orgType == 'client' && (hasPerm('roster', 'view') || hasPerm('settings', 'view')) && 'clientIds' in existing() && callerDoc().orgId in existing().clientIds)
-          || callerDoc().orgId == vendorId
-          || (callerDoc().orgType == 'vendor' && existing().parentVendorId == callerDoc().orgId)
-        );
-
-      allow list: if isCallerActive()
-        && (
-          isPlatformAdmin()
-          || (callerDoc().orgType == 'platform' && (hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('users', 'view') || hasPerm('rateCards', 'view') || hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('settings', 'view')))
+          || (callerDoc().orgType == 'platform' && (hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('users', 'view') || hasPerm('rateCards', 'view') || hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('settings', 'view') || hasPerm('billing', 'view')))
           || (callerDoc().orgType == 'client' && (hasPerm('roster', 'view') || hasPerm('settings', 'view')) && 'clientIds' in existing() && callerDoc().orgId in existing().clientIds)
           || (callerDoc().orgType == 'vendor' && (existing().id == callerDoc().orgId || existing().parentVendorId == callerDoc().orgId))
           || (callerDoc().orgType == 'subvendor' && existing().id == callerDoc().orgId)
@@ -1458,17 +1449,7 @@ service cloud.firestore {
     }
 
     match /complianceDocTypes/{docTypeId} {
-      allow get: if isCallerActive()
-        && isValidId(docTypeId)
-        && (hasPerm('compliance', 'view')
-            || hasPerm('vendors', 'view')
-            || hasPerm('subVendors', 'view')
-            || hasPerm('vehicles', 'view')
-            || hasPerm('drivers', 'view')
-            || hasPerm('guards', 'view')
-            || hasPerm('settings', 'view'));
-
-      allow list: if isCallerActive()
+      allow read: if isCallerActive()
         && (hasPerm('compliance', 'view')
             || hasPerm('vendors', 'view')
             || hasPerm('subVendors', 'view')
@@ -1597,11 +1578,7 @@ service cloud.firestore {
     }
 
     match /rateCards/{rateCardId} {
-      allow get: if isCallerActive()
-        && isValidId(rateCardId)
-        && isRateCardReadable(existing());
-
-      allow list: if isCallerActive()
+      allow read: if isCallerActive()
         && isRateCardReadable(existing());
 
       allow create: if isCallerActive()
@@ -2138,12 +2115,7 @@ service cloud.firestore {
     }
 
     match /fleetAvailability/{availabilityId} {
-      allow get: if isCallerActive()
-        && isValidId(availabilityId)
-        && (isVendorAssetInScope(existing()) || (callerDoc().orgType == 'client' && existing().assetType == 'guard' && existing().ownerVendorId == callerDoc().orgId))
-        && (hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('guards', 'view') || hasPerm('roster', 'view'));
-
-      allow list: if isCallerActive()
+      allow read: if isCallerActive()
         && (isVendorAssetInScope(existing()) || (callerDoc().orgType == 'client' && existing().assetType == 'guard' && existing().ownerVendorId == callerDoc().orgId))
         && (hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('guards', 'view') || hasPerm('roster', 'view'));
 
@@ -2373,6 +2345,8 @@ service cloud.firestore {
           'preferredDropPoint',
           'specialNeeds',
           'escortRequired',
+          'preferredLanguage',
+          'doNotMessage',
           'status',
           'isActive',
           'isDeleted',
@@ -2400,6 +2374,8 @@ service cloud.firestore {
         && (!('preferredDropPoint' in data) || data.preferredDropPoint == null || (data.preferredDropPoint is string && data.preferredDropPoint.size() <= 200))
         && data.specialNeeds is bool
         && data.escortRequired is bool
+        && (!('preferredLanguage' in data) || data.preferredLanguage == null || data.preferredLanguage in ['en', 'hi'])
+        && (!('doNotMessage' in data) || data.doNotMessage is bool)
         && data.status in ['Active', 'Inactive']
         && data.isActive is bool
         && data.isDeleted is bool;
@@ -2521,6 +2497,20 @@ service cloud.firestore {
           'deductTaxiFromParentVendorToo',
           'deductTaxiBeforeGst',
           'notifyEmployeesOnTaxiDeploy',
+          'messagingCountryCode',
+          'includeDriverPhoneInEmpMsg',
+          'includeEmpPhoneInDriverMsg',
+          'arrivalAlertMin',
+          'arrivalAlertDistanceM',
+          'delayBufferMin',
+          'pickupReminderLeadMin',
+          'autoPrepareOnPublish',
+          'autoPrepareOnDriverChange',
+          'autoPrepareOnTaxiDeploy',
+          'autoPrepareOnCancel',
+          'quietHoursEnabled',
+          'quietHoursStart',
+          'quietHoursEnd',
           'guardRules',
           'vendorAllocations',
           'isActive',
@@ -2545,43 +2535,8 @@ service cloud.firestore {
         && data.femaleNotLastDropNight is bool
         && data.escortMandatoryNight is bool
         && data.allowSingleFemaleNight is bool
-        && (!('clubbingMaxShiftGapMin' in data) || (data.clubbingMaxShiftGapMin is number && data.clubbingMaxShiftGapMin >= 0 && data.clubbingMaxShiftGapMin <= 180))
-        && (!('adjacentZoneMaxKm' in data) || (data.adjacentZoneMaxKm is number && data.adjacentZoneMaxKm >= 1 && data.adjacentZoneMaxKm <= 100))
-        && (!('useGoogleDistanceMatrix' in data) || data.useGoogleDistanceMatrix is bool)
-        && (!('allowVehicleUpsizing' in data) || data.allowVehicleUpsizing is bool)
-        && (!('requireTripClosureApproval' in data) || data.requireTripClosureApproval is bool)
-        && (!('enableTripOtp' in data) || data.enableTripOtp is bool)
-        && (!('driverAcceptTimeoutMin' in data) || (data.driverAcceptTimeoutMin is number && data.driverAcceptTimeoutMin >= 5 && data.driverAcceptTimeoutMin <= 240))
-        && (!('enableDriverPhoneOtp' in data) || data.enableDriverPhoneOtp is bool)
         && (!('emergencyContactPhones' in data) || (data.emergencyContactPhones is list && data.emergencyContactPhones.size() <= 10))
-        && (!('trackingLeadMinBeforeStart' in data) || (data.trackingLeadMinBeforeStart is number && data.trackingLeadMinBeforeStart >= 0 && data.trackingLeadMinBeforeStart <= 60))
-        && (!('gpsUpdateIntervalSec' in data) || (data.gpsUpdateIntervalSec is number && data.gpsUpdateIntervalSec >= 5 && data.gpsUpdateIntervalSec <= 60))
-        && (!('gpsUpdateDistanceM' in data) || (data.gpsUpdateDistanceM is number && data.gpsUpdateDistanceM >= 10 && data.gpsUpdateDistanceM <= 500))
-        && (!('geofenceRadiusM' in data) || (data.geofenceRadiusM is number && data.geofenceRadiusM >= 25 && data.geofenceRadiusM <= 1000))
-        && (!('trackRetentionDays' in data) || (data.trackRetentionDays is number && data.trackRetentionDays >= 7 && data.trackRetentionDays <= 730))
-        && (!('lateStartAlertMin' in data) || (data.lateStartAlertMin is number && data.lateStartAlertMin >= 1 && data.lateStartAlertMin <= 120))
-        && (!('noSignalAlertMin' in data) || (data.noSignalAlertMin is number && data.noSignalAlertMin >= 1 && data.noSignalAlertMin <= 60))
-        && (!('routeDeviationMaxM' in data) || (data.routeDeviationMaxM is number && data.routeDeviationMaxM >= 100 && data.routeDeviationMaxM <= 10000))
-        && (!('overspeedLimitKmph' in data) || (data.overspeedLimitKmph is number && data.overspeedLimitKmph >= 30 && data.overspeedLimitKmph <= 160))
-        && (!('longStopAlertMin' in data) || (data.longStopAlertMin is number && data.longStopAlertMin >= 2 && data.longStopAlertMin <= 120))
-        && (!('etaBufferAlertMin' in data) || (data.etaBufferAlertMin is number && data.etaBufferAlertMin >= 1 && data.etaBufferAlertMin <= 60))
-        && (!('kmVarianceThresholdPct' in data) || (data.kmVarianceThresholdPct is number && data.kmVarianceThresholdPct >= 1 && data.kmVarianceThresholdPct <= 100))
-        && (!('alertRepeatIntervalSec' in data) || (data.alertRepeatIntervalSec is number && data.alertRepeatIntervalSec >= 5 && data.alertRepeatIntervalSec <= 300))
-        && (!('escalationMin' in data) || (data.escalationMin is number && data.escalationMin >= 1 && data.escalationMin <= 60))
-        && (!('idleThresholdMin' in data) || (data.idleThresholdMin is number && data.idleThresholdMin >= 5 && data.idleThresholdMin <= 360))
-        && (!('maxDutyHours' in data) || (data.maxDutyHours is number && data.maxDutyHours >= 4 && data.maxDutyHours <= 24))
-        && (!('snoozeDurationMin' in data) || (data.snoozeDurationMin is number && data.snoozeDurationMin >= 1 && data.snoozeDurationMin <= 60))
-        && (!('defaultSoundVolumePct' in data) || (data.defaultSoundVolumePct is number && data.defaultSoundVolumePct >= 0 && data.defaultSoundVolumePct <= 100))
-        && (!('allowDutyCompleteOnlyWhenAllDropped' in data) || data.allowDutyCompleteOnlyWhenAllDropped is bool)
-        && (!('billDeadKmPerRateCard' in data) || data.billDeadKmPerRateCard is bool)
-        && (!('taxiAutoApproveLimit' in data) || (data.taxiAutoApproveLimit is number && data.taxiAutoApproveLimit >= 0 && data.taxiAutoApproveLimit <= 100000))
-        && (!('taxiDisputeWindowDays' in data) || (data.taxiDisputeWindowDays is number && data.taxiDisputeWindowDays >= 1 && data.taxiDisputeWindowDays <= 60))
-        && (!('repeatDenialDelayAlertCount' in data) || (data.repeatDenialDelayAlertCount is number && data.repeatDenialDelayAlertCount >= 1 && data.repeatDenialDelayAlertCount <= 50))
         && (!('defaultTripPayableByReason' in data) || (data.defaultTripPayableByReason is map && data.defaultTripPayableByReason.size() <= 15))
-        && (!('billClientUsingTaxiVehicleType' in data) || data.billClientUsingTaxiVehicleType is bool)
-        && (!('deductTaxiFromParentVendorToo' in data) || data.deductTaxiFromParentVendorToo is bool)
-        && (!('deductTaxiBeforeGst' in data) || data.deductTaxiBeforeGst is bool)
-        && (!('notifyEmployeesOnTaxiDeploy' in data) || data.notifyEmployeesOnTaxiDeploy is bool)
         && (!('guardRules' in data) || (data.guardRules is map && data.guardRules.size() <= 15))
         && data.vendorAllocations is list && data.vendorAllocations.size() <= 100
         && data.isActive is bool
@@ -2592,11 +2547,11 @@ service cloud.firestore {
       allow get: if isValidId(clientId) && (
         isCompliantActiveDriver()
         || (isClientMasterReadable(clientId)
-            && (hasPerm('roster', 'view') || hasPerm('settings', 'view') || hasPerm('trips', 'view') || hasPerm('controlDesk', 'view') || hasPerm('taxi', 'view') || hasPerm('billing', 'view')))
+            && (hasPerm('roster', 'view') || hasPerm('settings', 'view') || hasPerm('trips', 'view') || hasPerm('controlDesk', 'view') || hasPerm('taxi', 'view') || hasPerm('billing', 'view') || hasPerm('messaging', 'view')))
       );
 
       allow list: if isClientMasterReadable(existing().clientId)
-        && (hasPerm('roster', 'view') || hasPerm('settings', 'view') || hasPerm('trips', 'view') || hasPerm('controlDesk', 'view') || hasPerm('taxi', 'view') || hasPerm('billing', 'view'));
+        && (hasPerm('roster', 'view') || hasPerm('settings', 'view') || hasPerm('trips', 'view') || hasPerm('controlDesk', 'view') || hasPerm('taxi', 'view') || hasPerm('billing', 'view') || hasPerm('messaging', 'view'));
 
       allow create: if isCallerActive()
         && isValidId(clientId)
@@ -2717,12 +2672,7 @@ service cloud.firestore {
     }
 
     match /rosters/{rosterId} {
-      allow get: if isCallerActive()
-        && isValidId(rosterId)
-        && isRosterInCallerScope(existing())
-        && hasPerm('roster', 'view');
-
-      allow list: if isCallerActive()
+      allow read: if isCallerActive()
         && isRosterInCallerScope(existing())
         && hasPerm('roster', 'view');
 
@@ -2841,6 +2791,10 @@ service cloud.firestore {
           'otpEnabled',
           'closure',
           'billingStatus',
+          'ratingMissingReason',
+          'billedClientInvoiceId',
+          'billedVendorInvoiceId',
+          'billedSubVendorInvoiceId',
           'rateLocked',
           'rateLockedAt',
           'rateLockedBy',
@@ -2932,9 +2886,9 @@ service cloud.firestore {
           'Driver Assigned'
         ]
         && (!('dispatchStatus' in data) || data.dispatchStatus in ['PENDING_VENDOR', 'PENDING_ALLOCATION', 'PUSHED_TO_DRIVER', 'ACTIVE', 'COMPLETED'])
-        && (!('billingStatus' in data) || data.billingStatus in ['Pending', 'Billable', 'Billed', 'Disputed'])
+        && (!('billingStatus' in data) || data.billingStatus in ['Pending', 'Billable', 'Billed', 'Disputed', 'Rate Missing'])
         && (!('rateLocked' in data) || data.rateLocked is bool)
-        && (!('rateSnapshot' in data) || data.rateSnapshot == null || (data.rateSnapshot is map && data.rateSnapshot.size() <= 45))
+        && (!('rateSnapshot' in data) || data.rateSnapshot == null || (data.rateSnapshot is map && data.rateSnapshot.size() <= 55))
         && (!('disputed' in data) || data.disputed is bool)
         && (!('disputeStatus' in data) || data.disputeStatus in ['None', 'Open', 'Under Review', 'Resolved'])
         && (!('driverAppStatus' in data) || data.driverAppStatus in ['OFFLINE', 'ON_DUTY', 'EN_ROUTE', 'AT_STOP', 'IN_PROGRESS', 'COMPLETED'])
@@ -2967,12 +2921,7 @@ service cloud.firestore {
     }
 
     match /trips/{tripId} {
-      allow get: if isValidId(tripId) && (
-        (isCompliantActiveDriver() && existing().driverId == activeDriverId())
-        || (isCallerActive() && isTripInCallerScope(existing()))
-      );
-
-      allow list: if (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+      allow read: if (isCompliantActiveDriver() && existing().driverId == activeDriverId())
         || (isCallerActive() && isTripInCallerScope(existing()));
 
       allow create: if isCallerActive()
@@ -3074,7 +3023,7 @@ service cloud.firestore {
                 && incoming().diff(existing()).affectedKeys().hasOnly(['disputed', 'disputeStatus', 'disputeComments', 'updatedAt', 'updatedBy'])
               )
               || (
-                (hasPerm('trips', 'edit') || hasPerm('roster', 'edit') || hasPerm('roster', 'approve') || hasPerm('controlDesk', 'edit') || hasPerm('trips', 'approve') || hasPerm('taxi', 'create') || hasPerm('taxi', 'approve'))
+                (hasPerm('trips', 'edit') || hasPerm('roster', 'edit') || hasPerm('roster', 'approve') || hasPerm('controlDesk', 'edit') || hasPerm('trips', 'approve') || hasPerm('taxi', 'create') || hasPerm('taxi', 'approve') || hasPerm('billing', 'create') || hasPerm('billing', 'edit') || hasPerm('billing', 'approve'))
                 && (
                   (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId))
                   || (
@@ -3195,11 +3144,7 @@ service cloud.firestore {
     }
 
     match /alerts/{alertId} {
-      allow get: if isCallerActive()
-        && isValidId(alertId)
-        && isAlertInCallerScope(existing());
-
-      allow list: if isCallerActive()
+      allow read: if isCallerActive()
         && isAlertInCallerScope(existing());
 
       allow create: if isValidId(alertId)
@@ -3410,11 +3355,7 @@ service cloud.firestore {
     // /auditLogs/{logId}
     // -------------------------------------------------------------------------
     match /auditLogs/{logId} {
-      allow get: if isCallerActive()
-        && isValidId(logId)
-        && (isPlatformAdmin() || hasPerm('settings', 'view') || existing().userId == request.auth.uid);
-
-      allow list: if isCallerActive()
+      allow read: if isCallerActive()
         && (isPlatformAdmin() || hasPerm('settings', 'view') || existing().userId == request.auth.uid);
 
       allow create: if (isVerifiedUser() || hasVerifiedDriverSession())
@@ -4532,6 +4473,277 @@ service cloud.firestore {
         );
 
       allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /messageTemplates/{templateId} — Phase 9E Zero-Cost Message Templates
+    // -------------------------------------------------------------------------
+    function isValidMessageTemplate(data, tplId) {
+      return data.keys().hasAll([
+          'id', 'clientId', 'messageType', 'language', 'name', 'body',
+          'isDefault', 'isActive', 'isDeleted', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'clientId', 'messageType', 'language', 'name', 'body',
+          'isDefault', 'isActive', 'isDeleted', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.id == tplId
+        && isValidId(data.clientId)
+        && data.messageType in [
+          'DRIVER_ROSTER', 'DRIVER_UPDATE', 'DRIVER_CANCELLED',
+          'EMP_BOOKING', 'EMP_CAB_CHANGE', 'EMP_ARRIVING', 'EMP_DELAY', 'EMP_CANCELLED'
+        ]
+        && data.language in ['en', 'hi']
+        && data.name is string && data.body is string
+        && data.isDefault is bool && data.isActive is bool && data.isDeleted is bool;
+    }
+
+    match /messageTemplates/{templateId} {
+      allow read: if isCallerActive()
+        && (hasPerm('messaging', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view') || hasPerm('taxi', 'view'))
+        && (resource == null || callerDoc().orgType != 'client' || existing().clientId in ['ALL', callerDoc().orgId]);
+
+      allow create: if isCallerActive()
+        && isValidId(templateId)
+        && isValidMessageTemplate(incoming(), templateId)
+        && hasPerm('messaging', 'edit')
+        && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && incoming().clientId == callerDoc().orgId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isCallerActive()
+        && isValidId(templateId)
+        && isValidMessageTemplate(incoming(), templateId)
+        && hasPerm('messaging', 'edit')
+        && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && existing().clientId == callerDoc().orgId && incoming().clientId == existing().clientId))
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /messages/{messageId} — Phase 9E Prepared & Sent Driver / Employee Messages
+    // -------------------------------------------------------------------------
+    function isMessageInCallerScope(data) {
+      return callerDoc().orgType == 'platform'
+        || (callerDoc().orgType == 'client' && data.clientId == callerDoc().orgId)
+        || (callerDoc().orgType == 'vendor' && data.vendorId == callerDoc().orgId && data.recipientType == 'DRIVER')
+        || (callerDoc().orgType == 'subvendor' && data.subVendorId == callerDoc().orgId && data.recipientType == 'DRIVER');
+    }
+
+    function canWriteMessages() {
+      return hasPerm('messaging', 'create')
+        || hasPerm('roster', 'approve')
+        || hasPerm('trips', 'edit')
+        || hasPerm('taxi', 'create')
+        || hasPerm('controlDesk', 'edit');
+    }
+
+    function isValidMessage(data, msgId) {
+      return data.keys().hasAll([
+          'id', 'tripId', 'clientId', 'date', 'messageType', 'trigger',
+          'recipientType', 'recipientId', 'recipientName', 'phone', 'phoneValid',
+          'language', 'channel', 'templateId', 'finalText', 'status',
+          'readByRecipient', 'isActive', 'isDeleted', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'tripId', 'rosterId', 'clientId', 'siteId', 'shiftId', 'vendorId', 'subVendorId',
+          'date', 'routeCode', 'messageType', 'trigger', 'recipientType', 'recipientId', 'recipientName',
+          'phone', 'phoneValid', 'phoneError', 'email', 'language', 'channel', 'templateId',
+          'finalText', 'trackingUrl', 'status', 'skipReason', 'sentBy', 'sentByName', 'sentAt',
+          'openedAt', 'readByRecipient', 'readAt', 'etaMin', 'delayMin', 'plannedTime',
+          'isActive', 'isDeleted', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.id == msgId
+        && isValidId(data.clientId)
+        && data.recipientType in ['DRIVER', 'EMPLOYEE']
+        && data.language in ['en', 'hi']
+        && data.channel in ['whatsapp', 'sms', 'copy', 'share', 'email', 'inApp']
+        && data.status in ['Prepared', 'Opened', 'Sent', 'Skipped']
+        && data.finalText is string && data.finalText.size() <= 2000
+        && data.phoneValid is bool
+        && data.readByRecipient is bool
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /messages/{messageId} {
+      allow read: if (
+        isCallerActive()
+        && hasPerm('messaging', 'view')
+        && (resource == null || isMessageInCallerScope(existing()))
+      ) || (
+        resource != null
+        && isCompliantActiveDriver()
+        && existing().recipientType == 'DRIVER'
+        && existing().recipientId == activeDriverId()
+      );
+
+      allow create: if isCallerActive()
+        && isValidId(messageId)
+        && isValidMessage(incoming(), messageId)
+        && canWriteMessages()
+        && isMessageInCallerScope(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isValidId(messageId) && (
+        (isCallerActive()
+          && isValidMessage(incoming(), messageId)
+          && canWriteMessages()
+          && isMessageInCallerScope(existing())
+          && isMessageInCallerScope(incoming())
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdBy == existing().createdBy
+          && incoming().updatedAt == request.time
+          && incoming().updatedBy == request.auth.uid)
+        || (isCompliantActiveDriver()
+            && existing().recipientType == 'DRIVER'
+            && existing().recipientId == activeDriverId()
+            && incoming().readByRecipient == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['readByRecipient', 'readAt', 'updatedAt', 'updatedBy'])
+            && incoming().updatedAt == request.time
+            && incoming().updatedBy == request.auth.uid)
+      );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /invoiceSequences/{seriesKey} — Gap-free FY Invoice Numbering
+    // -------------------------------------------------------------------------
+    match /invoiceSequences/{seriesKey} {
+      allow read: if isCallerActive()
+        && callerDoc().orgType == 'platform'
+        && (hasPerm('billing', 'view') || hasPerm('billing', 'create') || hasPerm('billing', 'approve'));
+
+      allow create, update: if isCallerActive()
+        && callerDoc().orgType == 'platform'
+        && (hasPerm('billing', 'create') || hasPerm('billing', 'approve'))
+        && isValidId(seriesKey)
+        && incoming().id == seriesKey
+        && incoming().lastSeq is number && incoming().lastSeq >= 1;
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /invoices/{invoiceId} — Phase 10 Tax Invoices & Vendor/Sub-vendor Statements
+    // -------------------------------------------------------------------------
+    function isInvoiceInCallerScope(data) {
+      return callerDoc().orgType == 'platform'
+        || (callerDoc().orgType == 'client' && data.invoiceType == 'CLIENT_INVOICE' && data.clientId == callerDoc().orgId)
+        || (callerDoc().orgType in ['vendor', 'subvendor'] && data.invoiceType != 'CLIENT_INVOICE' && data.partyId == callerDoc().orgId);
+    }
+
+    function isValidInvoice(data, invId) {
+      return data.keys().hasAll([
+          'id', 'invoiceNumber', 'invoiceType', 'billingMonth', 'invoiceDate', 'dueDate',
+          'partyId', 'partyName', 'status', 'groupedLines', 'tripIds', 'cabAnnexure',
+          'taxableSubtotal', 'grandTotal', 'netPayableAmount', 'paidAmount', 'outstandingAmount',
+          'isActive', 'isDeleted', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.id == invId
+        && data.invoiceType in ['CLIENT_INVOICE', 'VENDOR_STATEMENT', 'SUB_VENDOR_STATEMENT']
+        && data.status in ['Draft', 'Under Review', 'Approved', 'Sent', 'Partially Paid', 'Paid', 'Cancelled']
+        && data.groupedLines is list && data.groupedLines.size() <= 200
+        && data.tripIds is list && data.tripIds.size() <= 1000
+        && data.cabAnnexure is list && data.cabAnnexure.size() <= 250
+        && data.grandTotal is number && data.grandTotal >= 0
+        && data.paidAmount is number && data.paidAmount >= 0
+        && data.isActive is bool && data.isDeleted is bool;
+    }
+
+    match /invoices/{invoiceId} {
+      allow read: if isCallerActive()
+        && hasPerm('billing', 'view')
+        && (resource == null || isInvoiceInCallerScope(existing()));
+
+      allow create: if isCallerActive()
+        && callerDoc().orgType == 'platform'
+        && (hasPerm('billing', 'create') || hasPerm('billing', 'approve'))
+        && isValidId(invoiceId)
+        && isValidInvoice(incoming(), invoiceId)
+        && incoming().status == 'Draft'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update: if isCallerActive()
+        && isValidId(invoiceId)
+        && isValidInvoice(incoming(), invoiceId)
+        && incoming().id == existing().id
+        && incoming().invoiceNumber == existing().invoiceNumber
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid
+        && (
+          (
+            isInvoiceInCallerScope(existing())
+            && hasPerm('billing', 'view')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['disputes', 'hasOpenDispute', 'updatedAt', 'updatedBy'])
+          )
+          || (
+            callerDoc().orgType == 'platform'
+            && (hasPerm('billing', 'edit') || hasPerm('billing', 'approve'))
+            && (
+              (
+                existing().status in ['Draft', 'Under Review']
+                && (incoming().status != 'Approved' || hasPerm('billing', 'approve'))
+              )
+              || (
+                existing().status in ['Approved', 'Sent', 'Partially Paid', 'Paid']
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'sentAt', 'sentBy', 'cancelledAt', 'cancelledBy', 'cancellationReason',
+                  'payments', 'paidAmount', 'outstandingAmount',
+                  'creditDebitAdjustmentTotal', 'netPayableAmount',
+                  'disputes', 'hasOpenDispute', 'updatedAt', 'updatedBy'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /creditDebitNotes/{noteId} — Immutable Post-Approval Adjustments
+    // -------------------------------------------------------------------------
+    match /creditDebitNotes/{noteId} {
+      allow read: if isCallerActive()
+        && hasPerm('billing', 'view')
+        && (
+          resource == null
+          || callerDoc().orgType == 'platform'
+          || (callerDoc().orgType == 'client' && existing().invoiceType == 'CLIENT_INVOICE' && existing().clientId == callerDoc().orgId)
+          || (callerDoc().orgType in ['vendor', 'subvendor'] && existing().invoiceType != 'CLIENT_INVOICE' && existing().partyId == callerDoc().orgId)
+        );
+
+      allow create: if isCallerActive()
+        && callerDoc().orgType == 'platform'
+        && hasPerm('billing', 'approve')
+        && isValidId(noteId)
+        && incoming().id == noteId
+        && incoming().kind in ['CREDIT_NOTE', 'DEBIT_NOTE']
+        && incoming().baseAmount is number && incoming().baseAmount > 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+
+      allow update, delete: if false;
     }
   }
 }

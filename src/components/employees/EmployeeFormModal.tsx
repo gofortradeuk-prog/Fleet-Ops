@@ -64,6 +64,8 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
   const [preferredDropPoint, setPreferredDropPoint] = useState('');
   const [specialNeeds, setSpecialNeeds] = useState(false);
   const [escortRequired, setEscortRequired] = useState(false);
+  const [preferredLanguage, setPreferredLanguage] = useState<'en' | 'hi'>('en');
+  const [doNotMessage, setDoNotMessage] = useState(false);
   const [status, setStatus] = useState<EmployeeStatus>('Active');
   const [zoneAutoMatchedLabel, setZoneAutoMatchedLabel] = useState<string | null>(null);
 
@@ -106,6 +108,8 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
       setPreferredDropPoint(initialEmployee.preferredDropPoint ?? '');
       setSpecialNeeds(Boolean(initialEmployee.specialNeeds));
       setEscortRequired(Boolean(initialEmployee.escortRequired));
+      setPreferredLanguage(initialEmployee.preferredLanguage === 'hi' ? 'hi' : 'en');
+      setDoNotMessage(Boolean(initialEmployee.doNotMessage));
       setStatus(initialEmployee.status);
     } else {
       const cid = lockedClientId || clients[0]?.id || '';
@@ -129,6 +133,8 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
       setPreferredDropPoint('');
       setSpecialNeeds(false);
       setEscortRequired(false);
+      setPreferredLanguage('en');
+      setDoNotMessage(false);
       setStatus('Active');
     }
   }, [isOpen, mode, initialEmployee, lockedClientId, clients, sites, shifts]);
@@ -245,6 +251,8 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
           preferredDropPoint: preferredDropPoint.trim(),
           specialNeeds,
           escortRequired: computedEscort,
+          preferredLanguage,
+          doNotMessage,
           status,
         },
         mode === 'edit' ? initialEmployee?.id : undefined
@@ -601,6 +609,37 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
                   {isAutoEscortMandatory
                     ? 'Auto-enforced: Female employee on a night shift per site security policy.'
                     : 'Require a security guard on routes carrying this employee.'}
+                </p>
+              </div>
+            </label>
+          </div>
+
+          {/* Messaging Language & Opt-out */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Preferred Message Language
+              </label>
+              <select
+                value={preferredLanguage}
+                onChange={(e) => setPreferredLanguage(e.target.value === 'hi' ? 'hi' : 'en')}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              >
+                <option value="en">English</option>
+                <option value="hi">Hindi (हिन्दी)</option>
+              </select>
+            </div>
+            <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={doNotMessage}
+                onChange={(e) => setDoNotMessage(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+              />
+              <div>
+                <p className="text-xs font-semibold text-slate-900">Do Not Message (Opt-out)</p>
+                <p className="text-[11px] text-slate-500">
+                  Skip this employee in automated WhatsApp / SMS / Email queues.
                 </p>
               </div>
             </label>

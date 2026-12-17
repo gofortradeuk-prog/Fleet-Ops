@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Clock,
   MapPin,
+  MessageSquare,
   Phone,
   Radio,
   Siren,
@@ -51,13 +52,16 @@ import {
 } from '../../services/trips.service';
 import { listScopedUsers } from '../../services/users.service';
 import { listScopedClientsSitesZones, listScopedVendors } from '../../services/vendors.service';
+import { prepareMessagesForTrips } from '../../services/messaging.service';
 import type { UserRecord, VendorRecord } from '../../types/auth';
 import type { CabStatusRecord, FreeCabEventRecord } from '../../types/fleet';
 import type { AlertRecord } from '../../types/guard';
 import type { SiteRecord, VehicleTypeRecord } from '../../types/masters';
+import type { MessageRecord } from '../../types/messaging';
 import type { RosterConfigRecord, TripRecord } from '../../types/roster';
 import type { TaxiReasonCode } from '../../types/taxi';
 import { DualMapViewport } from '../maps/DualMapViewport';
+import { SendQueueModal } from '../messaging/SendQueueModal';
 import { DeployTaxiModal } from '../taxi/DeployTaxiModal';
 import { AllocateRosterDrawer } from './AllocateRosterDrawer';
 
@@ -119,6 +123,17 @@ export const SupervisorAlertHost: React.FC = () => {
     escalationMin: 3,
     snoozeDurationMin: 5,
   });
+  const [updatedDetailsPrompt, setUpdatedDetailsPrompt] = useState<{
+    trip: TripRecord;
+    headline: string;
+  } | null>(null);
+  const [msgModal, setMsgModal] = useState<{
+    title: string;
+    subtitle?: string;
+    messages: MessageRecord[];
+    trips: TripRecord[];
+    loading: boolean;
+  } | null>(null);
 
   const [queueIndex, setQueueIndex] = useState(0);
   const [urgentIndex, setUrgentIndex] = useState(0);
@@ -959,8 +974,108 @@ export const SupervisorAlertHost: React.FC = () => {
               title: `Taxi ${res.deployment.taxiRegNo} deployed`,
               description: `Deduction ₹${res.deduction.amount} (${res.deduction.status}) recorded.`,
             });
+            const matched = trips.find((t) => t.id === res.deployment.primaryTripId);
+            if (matched) {
+              const patchedTrip: TripRecord = {
+                ...matched,
+                vehicleRegNo: res.deployment.taxiRegNo,
+                driverName: res.deployment.taxiDriverName,
+                driverPhone: res.deployment.taxiDriverPhone,
+                taxiDetails: {
+                  isExternalTaxi: true,
+                  supplierName: res.deployment.supplierName,
+                  cabRegNo: res.deployment.taxiRegNo,
+                  driverName: res.deployment.taxiDriverName,
+                  driverPhone: res.deployment.taxiDriverPhone,
+                  reason: res.deployment.reason,
+                  notes: res.deployment.remarks,
+                },
+              };
+              setUpdatedDetailsPrompt({
+                trip: patchedTrip,
+                headline: `Taxi ${res.deployment.taxiRegNo} assigned to ${patchedTrip.routeCode || patchedTrip.routeId}`,
+              });
+            }
             setDeployTaxiAlert(null);
           }}
+        />
+      )}
+
+      {updatedDetailsPrompt && !msgModal && (
+        <div className="fixed bottom-4 right-4 z-[72] max-w-md rounded-xl border border-emerald-400 bg-white p-4 shadow-2xl">
+          <div className="flex items-start gap-3">
+            <MessageSquare className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="text-xs font-bold text-slate-900">
+                {updatedDetailsPrompt.headline}
+              </div>
+              <p className="text-xs text-slate-600">
+                Cab or driver changed — notify driver and employees now?
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const target = updatedDetailsPrompt.trip;
+                    setUpdatedDetailsPrompt(null);
+                    setMsgModal({
+                      title: `Send Updated Details — ${target.routeCode || target.routeId}`,
+                      subtitle: `${target.date} · Cab ${target.vehicleRegNo || 'Updated'}`,
+                      messages: [],
+                      trips: [target],
+                      loading: true,
+                    });
+                    const prep = await prepareMessagesForTrips({
+                      currentUser: userProfile,
+                      trips: [target],
+                      includeDriver: true,
+                      includeEmployees: true,
+                      driverMessageType: 'DRIVER_UPDATE',
+                      employeeMessageType: 'EMP_CAB_CHANGE',
+                      trigger: 'TAXI_DEPLOYED',
+                      sitesById: new Map(sites.map((s) => [s.id, s])),
+                      configByClientId: configsMap,
+                    });
+                    setMsgModal({
+                      title: `Send Updated Details — ${target.routeCode || target.routeId}`,
+                      subtitle: `${target.date} · Cab ${target.vehicleRegNo || 'Updated'}`,
+                      messages: prep.messages,
+                      trips: [target],
+                      loading: false,
+                    });
+                  }}
+                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                >
+                  Send updated details
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUpdatedDetailsPrompt(null)}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {msgModal && (
+        <SendQueueModal
+          isOpen={Boolean(msgModal)}
+          onClose={() => setMsgModal(null)}
+          title={msgModal.title}
+          subtitle={msgModal.subtitle}
+          messages={msgModal.messages}
+          currentUser={userProfile}
+          tripsForCoverage={msgModal.trips}
+          loading={msgModal.loading}
+          onMessagesChange={(updater) =>
+            setMsgModal((prev) =>
+              prev ? { ...prev, messages: updater(prev.messages) } : null
+            )
+          }
         />
       )}
     </>

@@ -9,6 +9,7 @@ import {
   FlaskConical,
   MapPin,
   Maximize2,
+  MessageSquare,
   Minimize2,
   Moon,
   Phone,
@@ -22,6 +23,7 @@ import {
 } from 'lucide-react';
 import { AllocateRosterDrawer } from '../../components/controlDesk/AllocateRosterDrawer';
 import { DualMapViewport, type DualMapCabMarker } from '../../components/maps/DualMapViewport';
+import { SendQueueModal } from '../../components/messaging/SendQueueModal';
 import { DeployTaxiModal } from '../../components/taxi/DeployTaxiModal';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -37,6 +39,7 @@ import {
 } from '../../services/controlDesk.service';
 import { listScopedDrivers, listScopedVehicles } from '../../services/fleet.service';
 import { listVehicleTypes } from '../../services/masters.service';
+import { prepareMessagesForTrips } from '../../services/messaging.service';
 import { simulateDriverDenialEvent } from '../../services/taxi.service';
 import { listScopedRosterConfigs, listScopedTrips } from '../../services/trips.service';
 import { listScopedOrganisations } from '../../services/users.service';
@@ -50,6 +53,7 @@ import type {
   VehicleRecord,
 } from '../../types/fleet';
 import type { SiteRecord, VehicleTypeRecord, ZoneRecord } from '../../types/masters';
+import type { MessageRecord } from '../../types/messaging';
 import type { RosterConfigRecord, TripRecord } from '../../types/roster';
 import type { TaxiReasonCode } from '../../types/taxi';
 
@@ -130,6 +134,62 @@ export const ControlDeskPage: React.FC = () => {
     initialTrip?: TripRecord | null;
     initialReason?: TaxiReasonCode;
   } | null>(null);
+
+  const [msgModal, setMsgModal] = useState<{
+    title: string;
+    subtitle?: string;
+    messages: MessageRecord[];
+    trips: TripRecord[];
+    loading: boolean;
+  } | null>(null);
+
+  const isVendorScoped =
+    userProfile?.orgType === 'vendor' || userProfile?.orgType === 'subvendor';
+
+  const openCabMessaging = async (
+    trip: TripRecord,
+    opts: { includeDriver: boolean; includeEmployees: boolean; updated?: boolean }
+  ) => {
+    if (!userProfile) return;
+    setMsgModal({
+      title: opts.updated
+        ? `Send Updated Details — ${trip.routeCode || trip.routeId}`
+        : `Message Trip — ${trip.routeCode || trip.routeId}`,
+      subtitle: `${trip.date} · Cab ${trip.vehicleRegNo || 'Assigned'}`,
+      messages: [],
+      trips: [trip],
+      loading: true,
+    });
+    try {
+      const res = await prepareMessagesForTrips({
+        currentUser: userProfile,
+        trips: [trip],
+        includeDriver: opts.includeDriver,
+        includeEmployees: isVendorScoped ? false : opts.includeEmployees,
+        driverMessageType: opts.updated || trip.taxiDetails?.isExternalTaxi ? 'DRIVER_UPDATE' : 'DRIVER_ROSTER',
+        employeeMessageType: opts.updated || trip.taxiDetails?.isExternalTaxi ? 'EMP_CAB_CHANGE' : 'EMP_BOOKING',
+        trigger: trip.taxiDetails?.isExternalTaxi ? 'TAXI_DEPLOYED' : opts.updated ? 'REALLOCATION' : 'MANUAL',
+        sitesById: new Map(sites.map((s) => [s.id, s])),
+        configByClientId: configsMap,
+      });
+      setMsgModal({
+        title: opts.updated
+          ? `Send Updated Details — ${trip.routeCode || trip.routeId}`
+          : `Message Trip — ${trip.routeCode || trip.routeId}`,
+        subtitle: `${trip.date} · Cab ${trip.vehicleRegNo || 'Assigned'}`,
+        messages: res.messages,
+        trips: [trip],
+        loading: false,
+      });
+    } catch (err) {
+      setMsgModal(null);
+      showToast({
+        variant: 'error',
+        title: 'Unable to prepare messages',
+        description: extractFriendlyErrorMessage(err),
+      });
+    }
+  };
 
   const canEdit = Boolean(
     userProfile?.role === 'SUPER_ADMIN' ||
@@ -981,6 +1041,27 @@ export const ControlDeskPage: React.FC = () => {
                                     Track
                                   </Link>
                                 )}
+                                {(() => {
+                                  const cabTrip = cab.tripId
+                                    ? trips.find((t) => t.id === cab.tripId) ?? null
+                                    : null;
+                                  if (!cabTrip) return null;
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void openCabMessaging(cabTrip, {
+                                          includeDriver: true,
+                                          includeEmployees: !isVendorScoped,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/50 px-2 py-1 text-[11px] font-semibold text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100"
+                                    >
+                                      <MessageSquare className="h-3 w-3" />
+                                      Msg
+                                    </button>
+                                  );
+                                })()}
                               </div>
                             </td>
                           </tr>
@@ -1176,6 +1257,42 @@ export const ControlDeskPage: React.FC = () => {
                     >
                       Release Driver
                     </button>
+                    {(() => {
+                      const cabTrip = findTripForCab(selectedCab);
+                      if (!cabTrip) return null;
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void openCabMessaging(cabTrip, {
+                                includeDriver: true,
+                                includeEmployees: false,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/50 px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            Message Driver
+                          </button>
+                          {!isVendorScoped && cabTrip.stops.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void openCabMessaging(cabTrip, {
+                                  includeDriver: false,
+                                  includeEmployees: true,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 dark:border-indigo-800 dark:bg-indigo-950/50 px-3 py-1.5 text-xs font-semibold text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100"
+                            >
+                              <MessageSquare className="h-3.5 w-3.5" />
+                              Message Employees
+                            </button>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                 )}
               </div>
@@ -1274,8 +1391,52 @@ export const ControlDeskPage: React.FC = () => {
               title: `Taxi ${res.deployment.taxiRegNo} deployed`,
               description: `Deduction ₹${res.deduction.amount} (${res.deduction.status}) recorded.`,
             });
+            const deployedTrip = trips.find((t) => t.id === res.deployment.primaryTripId);
+            setDeployTaxiContext(null);
             await loadReferenceData();
+            if (deployedTrip) {
+              void openCabMessaging(
+                {
+                  ...deployedTrip,
+                  vehicleRegNo: res.deployment.taxiRegNo,
+                  driverName: res.deployment.taxiDriverName,
+                  driverPhone: res.deployment.taxiDriverPhone,
+                  taxiDetails: {
+                    isExternalTaxi: true,
+                    supplierName: res.deployment.supplierName,
+                    cabRegNo: res.deployment.taxiRegNo,
+                    driverName: res.deployment.taxiDriverName,
+                    driverPhone: res.deployment.taxiDriverPhone,
+                    reason: res.deployment.reason,
+                    notes: res.deployment.remarks,
+                  },
+                },
+                {
+                  includeDriver: true,
+                  includeEmployees: !isVendorScoped,
+                  updated: true,
+                }
+              );
+            }
           }}
+        />
+      )}
+
+      {msgModal && userProfile && (
+        <SendQueueModal
+          isOpen={Boolean(msgModal)}
+          onClose={() => setMsgModal(null)}
+          title={msgModal.title}
+          subtitle={msgModal.subtitle}
+          messages={msgModal.messages}
+          currentUser={userProfile}
+          tripsForCoverage={msgModal.trips}
+          loading={msgModal.loading}
+          onMessagesChange={(updater) =>
+            setMsgModal((prev) =>
+              prev ? { ...prev, messages: updater(prev.messages) } : null
+            )
+          }
         />
       )}
     </div>

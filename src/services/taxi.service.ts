@@ -21,6 +21,7 @@ import {
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
 import { getRate } from '../lib/rateResolver';
 import { buildDefaultRosterConfig } from '../lib/rosterEngine';
+import { prepareMessagesForTrips } from './messaging.service';
 import type { UserRecord, VendorRecord } from '../types/auth';
 import type { CabStatusRecord } from '../types/fleet';
 import type { RateCardRecord } from '../types/rateCard';
@@ -780,6 +781,39 @@ export async function deployTaxiReplacement(
       } deduction: ₹${cleanDeductionAmount} (${deductionStatus}).`,
       link: '/taxi',
     });
+
+    if (effectiveConfig.notifyEmployeesOnTaxiDeploy !== false) {
+      const updatedTripsForMsg = trips.map((t) => ({
+        ...t,
+        vehicleId: null,
+        vehicleRegNo: taxiRegClean,
+        driverId: null,
+        driverName: taxiDriverClean,
+        driverPhone: taxiPhoneClean,
+        activeShareToken: trackingToken || t.activeShareToken || null,
+        taxiDetails: {
+          isExternalTaxi: true,
+          taxiDeploymentId: deploymentId,
+          supplierId: input.supplierId || 'manual',
+          supplierName: input.supplierName.trim(),
+          cabRegNo: taxiRegClean,
+          driverName: taxiDriverClean,
+          driverPhone: taxiPhoneClean,
+          vehicleTypeId: input.taxiVehicleTypeId || t.vehicleTypeId,
+          vehicleTypeName: input.taxiVehicleTypeName || t.vehicleTypeName || 'Taxi',
+        },
+        status: 'Taxi Deployed' as const,
+      }));
+      void prepareMessagesForTrips({
+        currentUser,
+        trips: updatedTripsForMsg,
+        includeDriver: true,
+        includeEmployees: true,
+        driverMessageType: 'DRIVER_UPDATE',
+        employeeMessageType: 'EMP_CAB_CHANGE',
+        trigger: 'TAXI_DEPLOYED',
+      }).catch(() => undefined);
+    }
 
     return {
       deployment: { ...deploymentPayload, createdAt: null, updatedAt: null },

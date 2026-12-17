@@ -16,6 +16,8 @@ import type { ClientRecord, UserRecord, VendorRecord } from '../types/auth';
 import type { ShiftRecord, SiteRecord, VehicleTypeRecord, ZoneRecord } from '../types/masters';
 import type {
   DistanceSlabLine,
+  MonthlyFixedPackageConfig,
+  RateBillingModel,
   RateCardRecord,
   RateCardStatus,
   RateCardType,
@@ -164,6 +166,8 @@ export interface RateCardInput {
   effectiveTo?: string;
   status: RateCardStatus;
   remarks?: string;
+  billingModel?: RateBillingModel;
+  monthlyPackage?: MonthlyFixedPackageConfig | null;
   pricingMode: RatePricingMode;
   distanceSlabs: DistanceSlabLine[];
   extraPerKm: number;
@@ -261,6 +265,19 @@ export async function saveRateCard(
     value: Math.max(0, Number(p.value) || 0),
   }));
 
+  const billingModel: RateBillingModel =
+    input.billingModel === 'MONTHLY_FIXED_PACKAGE' ? 'MONTHLY_FIXED_PACKAGE' : 'PER_TRIP_ZONE';
+  const cleanMonthlyPackage: MonthlyFixedPackageConfig | null =
+    billingModel === 'MONTHLY_FIXED_PACKAGE' && input.monthlyPackage
+      ? {
+          fee: Math.max(0, Number(input.monthlyPackage.fee) || 0),
+          minGuaranteedKm: Math.max(0, Number(input.monthlyPackage.minGuaranteedKm) || 0),
+          minGuaranteedTrips: Math.max(0, Number(input.monthlyPackage.minGuaranteedTrips) || 0),
+          extraPerKm: Math.max(0, Number(input.monthlyPackage.extraPerKm) || 0),
+          extraPerTrip: Math.max(0, Number(input.monthlyPackage.extraPerTrip) || 0),
+        }
+      : null;
+
   const baseBody = {
     seriesId,
     name: input.name.trim().slice(0, 120),
@@ -273,6 +290,8 @@ export async function saveRateCard(
     effectiveTo: (input.effectiveTo ?? '').trim(),
     status: input.status,
     remarks: (input.remarks ?? '').trim().slice(0, 500),
+    billingModel,
+    monthlyPackage: cleanMonthlyPackage,
     pricingMode: input.pricingMode,
     distanceSlabs: cleanDistSlabs,
     extraPerKm: Math.max(0, Number(input.extraPerKm) || 0),
@@ -367,6 +386,8 @@ export async function createNewVersionDraft(
       effectiveTo: '',
       status: 'Draft',
       remarks: `Version ${nextVersion} cloned from v${sourceCard.version}`,
+      billingModel: sourceCard.billingModel ?? 'PER_TRIP_ZONE',
+      monthlyPackage: sourceCard.monthlyPackage ? { ...sourceCard.monthlyPackage } : null,
       pricingMode: sourceCard.pricingMode ?? 'ZONE_FIXED',
       distanceSlabs: (sourceCard.distanceSlabs ?? []).map((d) => ({ ...d })),
       extraPerKm: sourceCard.extraPerKm ?? 0,
@@ -402,6 +423,8 @@ export async function activateDraftRateCard(
       effectiveTo: draftCard.effectiveTo || '',
       status: 'Active',
       remarks: draftCard.remarks || '',
+      billingModel: draftCard.billingModel ?? 'PER_TRIP_ZONE',
+      monthlyPackage: draftCard.monthlyPackage ? { ...draftCard.monthlyPackage } : null,
       pricingMode: draftCard.pricingMode ?? 'ZONE_FIXED',
       distanceSlabs: draftCard.distanceSlabs ?? [],
       extraPerKm: draftCard.extraPerKm ?? 0,

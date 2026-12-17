@@ -280,6 +280,207 @@ export function getRate(
   };
 }
 
+export interface ClubbedRateResolveParams {
+  party: RatePartyQuery;
+  isClubbed: boolean;
+  primaryZoneId: string;
+  zoneIds: string[];
+  employeeStopZones?: string[]; // one zoneId per non-cancelled employee stop
+  vehicleTypeId: string;
+  tripType: RateTripType | ShiftTripType;
+  shift?: ShiftRecord | RateShiftType | 'day' | 'night' | null;
+  tripDate: string | Date;
+  options: RateResolveOptions;
+}
+
+export interface ClubbedRateResolvedResult extends ResolvedRateResult {
+  expiredCardOnly: boolean;
+  zoneUsed: string;
+  clubbingAppliedMode: ClubbingRuleMode;
+}
+
+export function hasOnlyExpiredRateCard(
+  party: RatePartyQuery,
+  tripDate: string | Date,
+  rateCards: RateCardRecord[]
+): boolean {
+  const tripDateIso = normalizeDateIso(tripDate);
+  const partyCards = (rateCards || []).filter((rc) => {
+    if (rc.isDeleted || rc.status === 'Draft') return false;
+    if (rc.type !== party.type || rc.partyId !== party.partyId) return false;
+    if (party.clientId && rc.clientIds?.length > 0 && !rc.clientIds.includes(party.clientId)) {
+      return false;
+    }
+    return true;
+  });
+  if (partyCards.length === 0) return false;
+  const anyValidOnDate = partyCards.some((rc) => isCardEligibleOnDate(rc, tripDateIso));
+  if (anyValidOnDate) return false;
+  return partyCards.some(
+    (rc) =>
+      rc.status === 'Expired' ||
+      (rc.effectiveTo && rc.effectiveTo.trim() !== '' && tripDateIso > rc.effectiveTo)
+  );
+}
+
+/**
+ * Evaluates a trip's base & surcharges using the active rate card's clubbed-trip pricing rule:
+ * - EACH_EMPLOYEE_ZONE: sums the slab base rate across each active employee stop's zone
+ * - HIGHEST_ZONE_ONCE: evaluates all route zones and picks the highest base rate slab
+ * - FLAT_CLUBBED_ROUTE: applies clubbingRule.flatClubbedRate when clubbed
+ */
+export function resolvePartyTripRateWithClubbing(
+  params: ClubbedRateResolveParams
+): ClubbedRateResolvedResult {
+  const {
+    party,
+    isClubbed,
+    primaryZoneId,
+    zoneIds,
+    employeeStopZones,
+    vehicleTypeId,
+    tripType,
+    shift,
+    tripDate,
+    options,
+  } = params;
+
+  const uniqueZones = Array.from(
+    new Set([primaryZoneId, ...zoneIds].filter((z) => typeof z === 'string' && z.trim() !== ''))
+  );
+  const fallbackZone = uniqueZones[0] || '';
+
+  const primaryRes = fallbackZone
+    ? getRate(party, fallbackZone, vehicleTypeId, tripType, shift, tripDate, options)
+    : getRate(party, '', vehicleTypeId, tripType, shift, tripDate, options);
+
+  const expiredOnly = !primaryRes.found
+    ? hasOnlyExpiredRateCard(party, tripDate, options.rateCards)
+    : false;
+
+  if (!isClubbed || uniqueZones.length === 0) {
+    return {
+      ...primaryRes,
+      expiredCardOnly: expiredOnly,
+      zoneUsed: fallbackZone,
+      clubbingAppliedMode: primaryRes.clubbingRule.mode,
+    };
+  }
+
+  // Inspect active card's clubbing mode
+  const tripDateIso = normalizeDateIso(tripDate);
+  const activeCard = (options.rateCards || [])
+    .filter((rc) => {
+      if (rc.type !== party.type || rc.partyId !== party.partyId) return false;
+      if (party.clientId && rc.clientIds?.length > 0 && !rc.clientIds.includes(party.clientId)) {
+        return false;
+      }
+      return isCardEligibleOnDate(rc, tripDateIso);
+    })
+    .sort((a, b) => (b.version || 0) - (a.version || 0))[0];
+
+  const mode: ClubbingRuleMode =
+    activeCard?.clubbingRule?.mode ?? primaryRes.clubbingRule.mode ?? 'HIGHEST_ZONE_ONCE';
+
+  if (mode === 'FLAT_CLUBBED_ROUTE' && activeCard) {
+    const flatAmt = Number(activeCard.clubbingRule?.flatClubbedRate ?? 0);
+    if (flatAmt > 0) {
+      const nightCharge = primaryRes.found ? primaryRes.nightCharge : 0;
+      const waitingCharge = primaryRes.found ? primaryRes.waitingCharge : 0;
+      const tollCharge = primaryRes.found
+        ? primaryRes.tollCharge
+        : Number(options.actualToll ?? 0) || 0;
+      const escortCharge = primaryRes.found ? primaryRes.escortCharge : 0;
+      return {
+        found: true,
+        rateCardId: activeCard.id,
+        rateCardName: activeCard.name,
+        version: activeCard.version,
+        pricingMode: activeCard.pricingMode ?? 'ZONE_FIXED',
+        clubbingRule: { mode, flatClubbedRate: flatAmt },
+        baseRate: flatAmt,
+        guardCharge: escortCharge,
+        escortCharge,
+        nightCharge,
+        waitingCharge,
+        tollCharge,
+        totalTripRate: Number(
+          (flatAmt + escortCharge + nightCharge + waitingCharge + tollCharge).toFixed(2)
+        ),
+        minTripsGuarantee: primaryRes.minTripsGuarantee,
+        matchedSlab: primaryRes.matchedSlab,
+        guardBillingBasis: activeCard.guardBillingBasis ?? 'PER_ROUTE',
+        penalties: activeCard.penalties ?? [],
+        expiredCardOnly: false,
+        zoneUsed: uniqueZones.join('+'),
+        clubbingAppliedMode: mode,
+      };
+    }
+  }
+
+  if (mode === 'EACH_EMPLOYEE_ZONE') {
+    const zonesToPrice =
+      employeeStopZones && employeeStopZones.length > 0 ? employeeStopZones : uniqueZones;
+    const perStopResults = zonesToPrice.map((z) => ({
+      zoneId: z,
+      res: getRate(party, z, vehicleTypeId, tripType, shift, tripDate, {
+        ...options,
+        waitingMinutes: 0,
+        actualToll: 0,
+      }),
+    }));
+    const validStops = perStopResults.filter((p) => p.res.found);
+    if (validStops.length === perStopResults.length && validStops.length > 0) {
+      const baseRate = Number(
+        validStops.reduce((sum, p) => sum + Number(p.res.baseRate || 0), 0).toFixed(2)
+      );
+      const anchor = getRate(
+        party,
+        validStops[0].zoneId,
+        vehicleTypeId,
+        tripType,
+        shift,
+        tripDate,
+        options
+      );
+      return {
+        ...anchor,
+        baseRate,
+        totalTripRate: Number(
+          (
+            baseRate +
+            anchor.escortCharge +
+            anchor.nightCharge +
+            anchor.waitingCharge +
+            anchor.tollCharge
+          ).toFixed(2)
+        ),
+        expiredCardOnly: false,
+        zoneUsed: validStops.map((v) => v.zoneId).join('+'),
+        clubbingAppliedMode: mode,
+      };
+    }
+  }
+
+  // HIGHEST_ZONE_ONCE (default or fallback)
+  let bestZone = fallbackZone;
+  let bestRes = primaryRes;
+  for (const z of uniqueZones) {
+    const candidate = getRate(party, z, vehicleTypeId, tripType, shift, tripDate, options);
+    if (candidate.found && (!bestRes.found || candidate.baseRate > bestRes.baseRate)) {
+      bestRes = candidate;
+      bestZone = z;
+    }
+  }
+
+  return {
+    ...bestRes,
+    expiredCardOnly: !bestRes.found && expiredOnly,
+    zoneUsed: bestZone,
+    clubbingAppliedMode: mode,
+  };
+}
+
 export interface ComputeTripGuardAmountsParams {
   tripDate: string;
   clientId: string;

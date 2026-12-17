@@ -6,6 +6,15 @@ export type RateTripType = 'PICKUP' | 'DROP' | 'BOTH';
 export type RateShiftType = 'ALL' | 'DAY' | 'NIGHT';
 export type TollMode = 'ACTUAL' | 'INCLUDED';
 export type RatePricingMode = 'ZONE_FIXED' | 'DISTANCE_SLAB';
+export type RateBillingModel = 'PER_TRIP_ZONE' | 'MONTHLY_FIXED_PACKAGE';
+
+export interface MonthlyFixedPackageConfig {
+  fee: number;
+  minGuaranteedKm: number;
+  minGuaranteedTrips: number;
+  extraPerKm: number;
+  extraPerTrip: number;
+}
 
 export type ClubbingRuleMode =
   | 'EACH_EMPLOYEE_ZONE'
@@ -73,6 +82,8 @@ export interface RateCardRecord extends AuditFields {
   effectiveTo?: string;
   status: RateCardStatus | 'Archived' | 'active' | 'inactive';
   remarks?: string;
+  billingModel?: RateBillingModel;
+  monthlyPackage?: MonthlyFixedPackageConfig | null;
   pricingMode?: RatePricingMode;
   distanceSlabs?: DistanceSlabLine[];
   extraPerKm?: number;
