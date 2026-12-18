@@ -20,6 +20,10 @@ import {
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
 import { buildDefaultRosterConfig } from '../lib/rosterEngine';
 import { prepareMessagesForTrips } from './messaging.service';
+import {
+  emitDomainNotification,
+  listActivePortalUsersForOrgs,
+} from './notifications.service';
 import type { UserRecord } from '../types/auth';
 import type { EmployeeRecord } from '../types/employee';
 import { DEFAULT_GUARD_RULES, type GuardRulesConfig } from '../types/guard';
@@ -865,54 +869,53 @@ async function notifyAssignedVendorUsers(params: {
       roster.routes.flatMap((r) => [r.vendorId, r.subVendorId]).filter((v): v is string => Boolean(v))
     )
   );
-  if (vendorIds.length === 0) return;
 
   try {
-    // Query active vendor/subvendor portal users
-    const usersSnap = await getDocs(
-      query(
-        collection(db, 'users'),
-        where('orgType', 'in', ['vendor', 'subvendor']),
-        limit(250)
-      )
-    );
+    const portalUsers = await listActivePortalUsersForOrgs({
+      includePlatformAdmins: false,
+      clientId: roster.clientId,
+      vendorIds,
+    });
+    if (portalUsers.length === 0) return;
 
-    const routeCountByVendor = new Map<string, number>();
-    for (const r of roster.routes) {
-      if (r.vendorId) {
-        routeCountByVendor.set(r.vendorId, (routeCountByVendor.get(r.vendorId) ?? 0) + 1);
-      }
-      if (r.subVendorId) {
-        routeCountByVendor.set(r.subVendorId, (routeCountByVendor.get(r.subVendorId) ?? 0) + 1);
-      }
-    }
-
-    const batch = writeBatch(db);
-    let notifCount = 0;
-
-    usersSnap.forEach((docSnap) => {
-      const u = docSnap.data() as UserRecord;
-      if (!u.uid || u.status !== 'active' || u.isDeleted) return;
-      if (!vendorIds.includes(u.orgId)) return;
-
-      const count = routeCountByVendor.get(u.orgId) ?? 1;
-      const notifId = makeDocId('ntf', `${u.orgId}_${roster.date}`);
-      batch.set(doc(db, 'notifications', notifId), {
-        userId: u.uid,
-        type: 'ROSTER_PUBLISHED',
-        message: `Roster published for ${roster.date} (${shiftName}, ${siteName}): ${count} route(s) assigned.`,
-        read: false,
-        link: '/roster',
-        ...buildCreateAuditFields(actorUid),
-      });
-      notifCount++;
+    await emitDomainNotification({
+      eventType: 'ROSTER_PUBLISHED',
+      actorUid,
+      recipients: portalUsers.map((u) => ({ uid: u.uid, name: u.name || u.email })),
+      vars: {
+        rosterCode: roster.id,
+        date: roster.date,
+        shiftName,
+        siteName,
+        tripCount: roster.routes.length,
+      },
+      link: '/roster',
+      fallbackTitle: `Roster published for ${roster.date} (${shiftName})`,
+      fallbackMessage: `Roster published for ${roster.date} (${shiftName}, ${siteName}) with ${roster.routes.length} trip(s).`,
+      metadata: { rosterId: roster.id, date: roster.date },
     });
 
-    if (notifCount > 0) {
-      await batch.commit();
+    const assignedRoute = roster.routes.find((r) => r.vehicleRegNo || r.driverName);
+    if (assignedRoute && vendorIds.length > 0) {
+      const vendorUsers = portalUsers.filter((u) => vendorIds.includes(u.orgId));
+      await emitDomainNotification({
+        eventType: 'TRIP_ALLOCATED',
+        actorUid,
+        recipients: vendorUsers.map((u) => ({ uid: u.uid, name: u.name || u.email })),
+        vars: {
+          tripCode: assignedRoute.code || roster.id,
+          cabRegNo: assignedRoute.vehicleRegNo || 'Assigned Vendor',
+          driverName: assignedRoute.driverName || 'Pending Driver',
+          date: roster.date,
+          shiftName,
+        },
+        link: '/trips',
+        fallbackTitle: `Trips allocated for ${roster.date} (${shiftName})`,
+        fallbackMessage: `${roster.routes.length} trip(s) in ${siteName} (${shiftName}) are ready for vendor dispatch.`,
+      });
     }
   } catch (err) {
-    console.warn('Vendor notification warning on roster publish:', err);
+    console.warn('Notification warning on roster publish:', err);
   }
 }
 

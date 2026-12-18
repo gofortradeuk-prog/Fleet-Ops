@@ -149,7 +149,7 @@ service firebase.storage {
         || (entityType in ['vendor', 'subvendor'] && ownsVendorEntity(entityId))
         || (entityType == 'vehicle' && ownsVehicleEntity(entityId))
         || (entityType == 'driver' && ownsDriverEntity(entityId))
-        || (entityType == 'guard' && ownsGuardEntity(entityId));
+        || (entityType == 'guard' && callerData().orgType in ['vendor', 'subvendor'] && ownsGuardEntity(entityId));
     }
 
     function canWriteComplianceEntity(entityType, entityId) {
@@ -181,7 +181,7 @@ service firebase.storage {
             (entityType in ['vendor', 'subvendor'] && ownsVendorEntity(entityId))
             || (entityType == 'vehicle' && ownsVehicleEntity(entityId))
             || (entityType == 'driver' && ownsDriverEntity(entityId))
-            || (entityType == 'guard' && ownsGuardEntity(entityId))
+            || (entityType == 'guard' && callerData().orgType in ['vendor', 'subvendor'] && ownsGuardEntity(entityId))
           )
         );
     }
@@ -255,10 +255,30 @@ service firebase.storage {
     }
 
     match /guards/{guardId}/{allPaths=**} {
-      allow read: if isActiveCaller() && canAccessComplianceEntity('guard', guardId);
+      allow read: if isActiveCaller()
+        && callerData().orgType in ['platform', 'vendor', 'subvendor']
+        && canAccessComplianceEntity('guard', guardId);
       allow write: if isActiveCaller()
+        && callerData().orgType in ['platform', 'vendor', 'subvendor']
         && canWriteComplianceEntity('guard', guardId)
         && isValidComplianceUpload();
+    }
+
+    // Phase 12 Company Logo Uploads
+    match /company/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isActiveCaller()
+        && callerData().orgType == 'platform'
+        && (hasPerm('settings', 'edit') || hasPerm('billing', 'edit') || hasPerm('billing', 'approve'))
+        && request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType in [
+          'image/jpeg',
+          'image/jpg',
+          'image/png',
+          'image/webp',
+          'image/svg+xml'
+        ];
     }
 
     match /{allPaths=**} {

@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   Building2,
   Calculator,
+  Car,
+  CheckSquare,
   FileText,
   LayoutDashboard,
   Play,
@@ -11,6 +14,9 @@ import {
 } from 'lucide-react';
 import { BillingDashboardTab } from '../../components/billing/BillingDashboardTab';
 import { BillingRunWizardModal } from '../../components/billing/BillingRunWizardModal';
+import { CabAnalyticsTab } from '../../components/billing/CabAnalyticsTab';
+import { CabReconciliationTab } from '../../components/billing/CabReconciliationTab';
+import { CabWiseBillingTab } from '../../components/billing/CabWiseBillingTab';
 import { CompanyBillingSettingsCard } from '../../components/billing/CompanyBillingSettingsCard';
 import { CreditDebitNotesTab } from '../../components/billing/CreditDebitNotesTab';
 import { InvoiceDetailDrawer } from '../../components/billing/InvoiceDetailDrawer';
@@ -20,13 +26,23 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { usePermission } from '../../hooks/usePermission';
 import { DEFAULT_COMPANY_BILLING_SETTINGS } from '../../lib/billingMath';
+import { buildCabWiseBillingPortfolio } from '../../lib/cabBillingEngine';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
 import {
   getCompanyBillingSettings,
   listScopedCreditDebitNotes,
   listScopedInvoices,
 } from '../../services/billing.service';
-import { getTodayIso } from '../../services/fleet.service';
+import {
+  listScopedBillingMonthLocks,
+  listScopedDriverDutyLogsForMonth,
+  listScopedRostersForBilling,
+} from '../../services/cabBilling.service';
+import {
+  getTodayIso,
+  listScopedDrivers,
+  listScopedVehicles,
+} from '../../services/fleet.service';
 import { listShifts, listVehicleTypes } from '../../services/masters.service';
 import { listScopedRateCards } from '../../services/rateCards.service';
 import { listScopedCabDeductions } from '../../services/taxi.service';
@@ -34,19 +50,24 @@ import { listScopedRosterConfigs, listScopedTrips } from '../../services/trips.s
 import { listScopedClientsSitesZones, listScopedVendors } from '../../services/vendors.service';
 import type { ClientRecord, VendorRecord } from '../../types/auth';
 import type {
+  BillingMonthLockRecord,
   CompanyBillingSettings,
   CreditDebitNoteRecord,
   InvoiceRecord,
 } from '../../types/billing';
-import type { ShiftRecord, VehicleTypeRecord, ZoneRecord } from '../../types/masters';
+import type { DriverDutyLogRecord, DriverRecord, VehicleRecord } from '../../types/fleet';
+import type { ShiftRecord, SiteRecord, VehicleTypeRecord, ZoneRecord } from '../../types/masters';
 import type { RateCardRecord } from '../../types/rateCard';
-import type { RosterConfigRecord, TripRecord } from '../../types/roster';
+import type { RosterConfigRecord, RosterRecord, TripRecord } from '../../types/roster';
 import type { CabDeductionRecord } from '../../types/taxi';
 import { CabStatementsPage } from './CabStatementsPage';
 
 type BillingWorkspaceTab =
   | 'DASHBOARD'
   | 'INVOICES'
+  | 'CAB_BILLING'
+  | 'CAB_RECONCILIATION'
+  | 'CAB_ANALYTICS'
   | 'RATING'
   | 'NOTES'
   | 'CAB_DEDUCTIONS'
@@ -75,10 +96,16 @@ export const BillingPage: React.FC = () => {
   const [deductions, setDeductions] = useState<CabDeductionRecord[]>([]);
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [vendors, setVendors] = useState<VendorRecord[]>([]);
+  const [sites, setSites] = useState<SiteRecord[]>([]);
   const [zones, setZones] = useState<ZoneRecord[]>([]);
   const [shifts, setShifts] = useState<ShiftRecord[]>([]);
   const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeRecord[]>([]);
   const [rateCards, setRateCards] = useState<RateCardRecord[]>([]);
+  const [vehicles, setVehicles] = useState<VehicleRecord[]>([]);
+  const [drivers, setDrivers] = useState<DriverRecord[]>([]);
+  const [rosters, setRosters] = useState<RosterRecord[]>([]);
+  const [dutyLogs, setDutyLogs] = useState<DriverDutyLogRecord[]>([]);
+  const [monthLocks, setMonthLocks] = useState<BillingMonthLockRecord[]>([]);
   const [configsMap, setConfigsMap] = useState<Map<string, RosterConfigRecord>>(new Map());
   const [companySettings, setCompanySettings] = useState<CompanyBillingSettings>(() => ({
     ...DEFAULT_COMPANY_BILLING_SETTINGS,
@@ -89,6 +116,11 @@ export const BillingPage: React.FC = () => {
     createdAt: null,
     updatedAt: null,
   }));
+
+  const effectiveCabMonth = useMemo(
+    () => (billingMonth === 'ALL' ? todayIso.slice(0, 7) : billingMonth),
+    [billingMonth, todayIso]
+  );
 
   const loadBillingData = useCallback(async () => {
     if (!userProfile) return;
@@ -104,6 +136,11 @@ export const BillingPage: React.FC = () => {
         vtRows,
         shiftRows,
         compSettings,
+        vehRows,
+        drvRows,
+        rosterRows,
+        dutyRows,
+        lockRows,
       ] = await Promise.all([
         listScopedInvoices(userProfile),
         listScopedCreditDebitNotes(userProfile).catch(() => [] as CreditDebitNoteRecord[]),
@@ -114,6 +151,21 @@ export const BillingPage: React.FC = () => {
         listVehicleTypes().catch(() => [] as VehicleTypeRecord[]),
         listShifts(userProfile).catch(() => [] as ShiftRecord[]),
         getCompanyBillingSettings(),
+        userProfile.orgType === 'client'
+          ? Promise.resolve([] as VehicleRecord[])
+          : listScopedVehicles(userProfile).catch(() => [] as VehicleRecord[]),
+        userProfile.orgType === 'client'
+          ? Promise.resolve([] as DriverRecord[])
+          : listScopedDrivers(userProfile).catch(() => [] as DriverRecord[]),
+        userProfile.orgType === 'client'
+          ? Promise.resolve([] as RosterRecord[])
+          : listScopedRostersForBilling(userProfile),
+        userProfile.orgType === 'client'
+          ? Promise.resolve([] as DriverDutyLogRecord[])
+          : listScopedDriverDutyLogsForMonth(userProfile, effectiveCabMonth),
+        userProfile.orgType === 'client'
+          ? Promise.resolve([] as BillingMonthLockRecord[])
+          : listScopedBillingMonthLocks(userProfile).catch(() => [] as BillingMonthLockRecord[]),
       ]);
 
       const masters = await listScopedClientsSitesZones(userProfile, vendorRows);
@@ -128,10 +180,16 @@ export const BillingPage: React.FC = () => {
       setDeductions(dedRows);
       setVendors(vendorRows);
       setClients(masters.clients);
+      setSites(masters.sites);
       setZones(masters.zones);
       setShifts(shiftRows);
       setVehicleTypes(vtRows);
       setRateCards(rcRows);
+      setVehicles(vehRows);
+      setDrivers(drvRows);
+      setRosters(rosterRows);
+      setDutyLogs(dutyRows);
+      setMonthLocks(lockRows);
       setConfigsMap(cfgMap);
       setCompanySettings(compSettings);
     } catch (err) {
@@ -143,7 +201,7 @@ export const BillingPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [userProfile, showToast]);
+  }, [userProfile, effectiveCabMonth, showToast]);
 
   useEffect(() => {
     void loadBillingData();
@@ -152,6 +210,69 @@ export const BillingPage: React.FC = () => {
   const selectedInvoice = useMemo(
     () => invoices.find((i) => i.id === selectedInvoiceId) ?? null,
     [invoices, selectedInvoiceId]
+  );
+
+  const sitesMap = useMemo(() => new Map(sites.map((s) => [s.id, s])), [sites]);
+
+  const cabPortfolio = useMemo(() => {
+    if (!userProfile || userProfile.orgType === 'client') {
+      return {
+        billingMonth: effectiveCabMonth,
+        cabStatements: [],
+        vendorRollups: [],
+        subVendorRollups: [],
+        reconciliationRows: [],
+      };
+    }
+    return buildCabWiseBillingPortfolio({
+      billingMonth: effectiveCabMonth,
+      trips,
+      rosters,
+      vehicles,
+      drivers,
+      dutyLogs,
+      deductions,
+      rateCards,
+      zones,
+      vehicleTypes,
+      shifts,
+      vendors,
+      clients,
+      configsMap,
+      scopeFilter: {
+        orgType: userProfile.orgType,
+        orgId: userProfile.orgId,
+      },
+    });
+  }, [
+    userProfile,
+    effectiveCabMonth,
+    trips,
+    rosters,
+    vehicles,
+    drivers,
+    dutyLogs,
+    deductions,
+    rateCards,
+    zones,
+    vehicleTypes,
+    shifts,
+    vendors,
+    clients,
+    configsMap,
+  ]);
+
+  const activeMonthLock = useMemo(
+    () =>
+      monthLocks.find(
+        (l) => l.billingMonth === effectiveCabMonth && l.scopeKey === 'ALL' && l.locked
+      ) ?? null,
+    [monthLocks, effectiveCabMonth]
+  );
+
+  const cabAnomaliesCount = useMemo(
+    () => cabPortfolio.reconciliationRows.reduce((sum, r) => sum + r.anomalyCount, 0),
+    [cabPortfolio.reconciliationRows]
   );
 
   const missingRateCount = useMemo(
@@ -284,6 +405,24 @@ export const BillingPage: React.FC = () => {
             show: true,
           },
           {
+            id: 'CAB_BILLING' as const,
+            label: `Cab-Wise Billing (${cabPortfolio.cabStatements.length})`,
+            icon: Car,
+            show: isPlatform || userProfile.orgType === 'vendor' || userProfile.orgType === 'subvendor',
+          },
+          {
+            id: 'CAB_RECONCILIATION' as const,
+            label: `Cab Reconciliation${cabAnomaliesCount ? ` (${cabAnomaliesCount})` : ''}`,
+            icon: CheckSquare,
+            show: isPlatform || userProfile.orgType === 'vendor' || userProfile.orgType === 'subvendor',
+          },
+          {
+            id: 'CAB_ANALYTICS' as const,
+            label: 'Cab Analytics',
+            icon: BarChart3,
+            show: isPlatform || userProfile.orgType === 'vendor' || userProfile.orgType === 'subvendor',
+          },
+          {
             id: 'RATING' as const,
             label: `Trip Rating & Exceptions${missingRateCount ? ` (${missingRateCount})` : ''}`,
             icon: Calculator,
@@ -350,6 +489,40 @@ export const BillingPage: React.FC = () => {
           invoices={invoices}
           notes={notes}
           onOpenInvoice={(inv) => setSelectedInvoiceId(inv.id)}
+        />
+      )}
+
+      {activeTab === 'CAB_BILLING' && userProfile.orgType !== 'client' && (
+        <CabWiseBillingTab
+          currentUser={userProfile}
+          billingMonth={effectiveCabMonth}
+          portfolio={cabPortfolio}
+          companySettings={companySettings}
+          monthLock={activeMonthLock}
+          loading={loading}
+        />
+      )}
+
+      {activeTab === 'CAB_RECONCILIATION' && userProfile.orgType !== 'client' && (
+        <CabReconciliationTab
+          currentUser={userProfile}
+          billingMonth={effectiveCabMonth}
+          portfolio={cabPortfolio}
+          trips={trips}
+          deductions={deductions}
+          sitesMap={sitesMap}
+          configsMap={configsMap}
+          monthLock={activeMonthLock}
+          canApproveBilling={canApproveBilling}
+          onRefresh={loadBillingData}
+        />
+      )}
+
+      {activeTab === 'CAB_ANALYTICS' && userProfile.orgType !== 'client' && (
+        <CabAnalyticsTab
+          currentUser={userProfile}
+          billingMonth={effectiveCabMonth}
+          portfolio={cabPortfolio}
         />
       )}
 

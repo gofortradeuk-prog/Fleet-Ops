@@ -10,6 +10,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { Can } from '../../components/auth/Can';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { ClientFormModal } from '../../components/masters/ClientFormModal';
 import { ExcelUploadModal } from '../../components/ui/ExcelUploadModal';
 import { useAuth } from '../../context/AuthContext';
@@ -44,6 +45,8 @@ export const ClientsPage: React.FC = () => {
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
   const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [pendingStatusClient, setPendingStatusClient] = useState<ClientRecord | null>(null);
+  const [togglingStatus, setTogglingStatus] = useState(false);
 
   const loadClients = useCallback(async () => {
     if (!userProfile) return;
@@ -363,7 +366,7 @@ export const ClientsPage: React.FC = () => {
                           <Can module="clients" action="delete">
                             <button
                               type="button"
-                              onClick={() => handleToggleStatus(c)}
+                              onClick={() => setPendingStatusClient(c)}
                               className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                             >
                               <Power className="h-3.5 w-3.5" />
@@ -467,6 +470,35 @@ export const ClientsPage: React.FC = () => {
           />
         </>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingStatusClient)}
+        title={
+          pendingStatusClient?.status === 'active'
+            ? `Deactivate client ${pendingStatusClient?.name}?`
+            : `Activate client ${pendingStatusClient?.name}?`
+        }
+        description={
+          pendingStatusClient?.status === 'active'
+            ? 'Deactivated clients are hidden from new roster generation and trip allocation.'
+            : 'Re-enables this client for active rostering and billing.'
+        }
+        confirmLabel={pendingStatusClient?.status === 'active' ? 'Deactivate' : 'Activate'}
+        variant={pendingStatusClient?.status === 'active' ? 'danger' : 'primary'}
+        loading={togglingStatus}
+        onCancel={() => setPendingStatusClient(null)}
+        onConfirm={async () => {
+          if (!pendingStatusClient) return;
+          const target = pendingStatusClient;
+          setTogglingStatus(true);
+          try {
+            await handleToggleStatus(target);
+            setPendingStatusClient(null);
+          } finally {
+            setTogglingStatus(false);
+          }
+        }}
+      />
     </div>
   );
 };

@@ -33,6 +33,7 @@ import {
   upsertCabStatusSnapshot,
 } from './controlDesk.service';
 import { computeDelayMinutes } from './trips.service';
+import { clearLiveLocationActiveTrip } from './tracking.service';
 import type { ClientRecord } from '../types/auth';
 import type {
   CabStatusRecord,
@@ -1853,6 +1854,8 @@ export async function executeCompleteTrip(params: {
   const computedDurationMin = trip.startedAt
     ? Math.max(1, Math.round((Date.now() - new Date(trip.startedAt).getTime()) / 60000))
     : Number(trip.totalDurationMin ?? 0);
+
+  await clearLiveLocationActiveTrip({ actorUid, trip });
 
   await updateDoc(doc(db, 'trips', trip.id), {
     status: 'Completed',

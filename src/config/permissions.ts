@@ -266,7 +266,6 @@ export function getDefaultPermissionsForRole(role: UserRole): PermissionsMatrix 
       return buildMatrix({
         dashboard: VIEW_ONLY,
         sitesZones: VIEW_ONLY,
-        guards: VIEW_ONLY,
         employees: { view: true, create: true, edit: true, export: true },
         roster: { view: true, approve: true, export: true },
         trips: VIEW_EXPORT,

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { Can } from '../../components/auth/Can';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { EmployeeBulkImportModal } from '../../components/employees/EmployeeBulkImportModal';
 import { EmployeeFormModal } from '../../components/employees/EmployeeFormModal';
 import { useAuth } from '../../context/AuthContext';
@@ -78,6 +79,8 @@ export const EmployeesPage: React.FC = () => {
   const [formMode, setFormMode] = useState<'create' | 'edit'>('create');
   const [editingEmployee, setEditingEmployee] = useState<EmployeeRecord | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [pendingStatusEmployee, setPendingStatusEmployee] = useState<EmployeeRecord | null>(null);
+  const [togglingStatus, setTogglingStatus] = useState(false);
 
   const [bulkShiftOpen, setBulkShiftOpen] = useState(false);
   const [bulkShiftTargetId, setBulkShiftTargetId] = useState('');
@@ -829,7 +832,7 @@ export const EmployeesPage: React.FC = () => {
                           <Can module="employees" action="delete">
                             <button
                               type="button"
-                              onClick={() => handleToggleStatus(emp)}
+                              onClick={() => setPendingStatusEmployee(emp)}
                               title={emp.status === 'Active' ? 'Deactivate' : 'Activate'}
                               className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
                             >
@@ -1005,6 +1008,34 @@ export const EmployeesPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingStatusEmployee)}
+        title={
+          pendingStatusEmployee?.status === 'Active'
+            ? `Deactivate ${pendingStatusEmployee?.name}?`
+            : `Activate ${pendingStatusEmployee?.name}?`
+        }
+        description={
+          pendingStatusEmployee?.status === 'Active'
+            ? 'The employee will be excluded from upcoming trip rosters until reactivated.'
+            : 'The employee will be eligible for upcoming shift rosters.'
+        }
+        confirmLabel={pendingStatusEmployee?.status === 'Active' ? 'Deactivate' : 'Activate'}
+        variant={pendingStatusEmployee?.status === 'Active' ? 'danger' : 'primary'}
+        loading={togglingStatus}
+        onCancel={() => setPendingStatusEmployee(null)}
+        onConfirm={async () => {
+          if (!pendingStatusEmployee) return;
+          setTogglingStatus(true);
+          try {
+            await handleToggleStatus(pendingStatusEmployee);
+            setPendingStatusEmployee(null);
+          } finally {
+            setTogglingStatus(false);
+          }
+        }}
+      />
     </div>
   );
 };

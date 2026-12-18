@@ -13,6 +13,7 @@ import type {
   ComplianceDocEntityCategory,
   ComplianceDocTypeRecord,
 } from '../../types/compliance';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 
 interface ComplianceDocTypesManagerProps {
   docTypes: ComplianceDocTypeRecord[];
@@ -44,6 +45,8 @@ export const ComplianceDocTypesManager: React.FC<ComplianceDocTypesManagerProps>
   const [selectedClientIds, setSelectedClientIds] = useState<string[]>([]);
   const [status, setStatus] = useState<'active' | 'inactive'>('active');
   const [saving, setSaving] = useState(false);
+  const [toggleTarget, setToggleTarget] = useState<ComplianceDocTypeRecord | null>(null);
+  const [togglingStatus, setTogglingStatus] = useState(false);
 
   const isSeeded = docTypes.length > 0;
   const displayedDocTypes = useMemo(() => {
@@ -109,9 +112,11 @@ export const ComplianceDocTypesManager: React.FC<ComplianceDocTypesManagerProps>
     setModalOpen(true);
   };
 
-  const handleToggleStatus = async (rec: ComplianceDocTypeRecord) => {
+  const handleConfirmToggleStatus = async () => {
+    const rec = toggleTarget;
     const actorUid = userProfile?.uid;
-    if (!actorUid || !isSeeded) return;
+    if (!rec || !actorUid || !isSeeded) return;
+    setTogglingStatus(true);
     try {
       await saveComplianceDocType(
         actorUid,
@@ -129,12 +134,15 @@ export const ComplianceDocTypesManager: React.FC<ComplianceDocTypesManagerProps>
       );
       await onRefresh();
       showToast({ variant: 'success', title: `Updated "${rec.name}" status` });
+      setToggleTarget(null);
     } catch (err) {
       showToast({
         variant: 'error',
         title: 'Update failed',
         description: extractFriendlyErrorMessage(err),
       });
+    } finally {
+      setTogglingStatus(false);
     }
   };
 
@@ -324,7 +332,7 @@ export const ComplianceDocTypesManager: React.FC<ComplianceDocTypesManagerProps>
                       {isSeeded && (
                         <button
                           type="button"
-                          onClick={() => handleToggleStatus(dt)}
+                          onClick={() => setToggleTarget(dt)}
                           className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100"
                           title={dt.status === 'active' ? 'Deactivate' : 'Activate'}
                         >
@@ -508,6 +516,25 @@ export const ComplianceDocTypesManager: React.FC<ComplianceDocTypesManagerProps>
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(toggleTarget)}
+        title={
+          toggleTarget?.status === 'active'
+            ? `Deactivate "${toggleTarget?.name}"?`
+            : `Activate "${toggleTarget?.name}"?`
+        }
+        description={
+          toggleTarget?.status === 'active'
+            ? 'Deactivating this document rule removes it from mandatory compliance checks going forward.'
+            : 'Activating this document rule enforces it across applicable fleet or vendor entities.'
+        }
+        confirmLabel={toggleTarget?.status === 'active' ? 'Deactivate' : 'Activate'}
+        variant={toggleTarget?.status === 'active' ? 'warning' : 'primary'}
+        busy={togglingStatus}
+        onConfirm={handleConfirmToggleStatus}
+        onCancel={() => setToggleTarget(null)}
+      />
     </div>
   );
 };

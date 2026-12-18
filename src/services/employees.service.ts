@@ -122,17 +122,13 @@ export function maskPhoneNumber(phone: string): string {
 
 export function isPhoneMaskedForUser(
   currentUser: UserRecord,
-  employeeDoc: EmployeeRecord,
-  assignedTripEmployeeIds: Set<string> | null
+  _employeeDoc: EmployeeRecord,
+  _assignedTripEmployeeIds: Set<string> | null
 ): boolean {
-  if (currentUser.orgType !== 'vendor' && currentUser.orgType !== 'subvendor') {
-    return false;
+  if (currentUser.orgType === 'vendor' || currentUser.orgType === 'subvendor') {
+    return true;
   }
-  if (!assignedTripEmployeeIds) return true;
-  return (
-    !assignedTripEmployeeIds.has(employeeDoc.id) &&
-    !assignedTripEmployeeIds.has(employeeDoc.employeeId)
-  );
+  return false;
 }
 
 export async function listScopedEmployees(
@@ -250,7 +246,20 @@ export async function upsertEmployee(
 
   try {
     const existingSnap = await getDoc(docRef);
-    const normalizedPhone = normalizeIndianPhone(input.phone).formatted;
+    if (!existingDocId && existingSnap.exists()) {
+      const existingRecord = existingSnap.data() as EmployeeRecord;
+      if (!existingRecord.isDeleted) {
+        throw new Error(
+          `Employee ID "${input.employeeId.trim()}" already exists for this client.`
+        );
+      }
+    }
+
+    const phoneValidation = normalizeIndianPhone(input.phone);
+    if (!phoneValidation.valid) {
+      throw new Error('Enter a valid 10-digit Indian mobile number (+91XXXXXXXXXX).');
+    }
+    const normalizedPhone = phoneValidation.formatted;
     const baseFields = {
       id: docId,
       employeeId: input.employeeId.trim(),

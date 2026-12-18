@@ -252,7 +252,9 @@ export const RosterPage: React.FC = () => {
           listScopedEmployees(userProfile, vendorClientIds),
           listScopedVehicles(userProfile),
           listScopedDrivers(userProfile),
-          listScopedGuards(userProfile).catch(() => [] as GuardRecord[]),
+          userProfile.orgType === 'client'
+            ? Promise.resolve([] as GuardRecord[])
+            : listScopedGuards(userProfile).catch(() => [] as GuardRecord[]),
           listScopedRateCards(userProfile).catch(() => [] as RateCardRecord[]),
           listScopedAvailability(userProfile),
           listScopedRosters(userProfile),
@@ -1666,6 +1668,9 @@ export const RosterPage: React.FC = () => {
                       siteName: activeSite?.name ?? activeRoster.siteId,
                       shiftName: activeShift?.name ?? activeRoster.shiftId,
                       vendorNamesById,
+                      maskEmployeePhones:
+                        userProfile?.orgType === 'vendor' ||
+                        userProfile?.orgType === 'subvendor',
                     })
                   }
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"

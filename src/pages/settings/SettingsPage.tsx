@@ -1,6 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
+  Bell,
+  Building2,
   CheckCircle2,
+  FileCheck2,
+  KeyRound,
   MapPin,
   Navigation,
   Plus,
@@ -12,15 +17,26 @@ import {
   Users,
 } from 'lucide-react';
 import { CompanyBillingSettingsCard } from '../../components/billing/CompanyBillingSettingsCard';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
+import { ComplianceDocTypesManager } from '../../components/compliance/ComplianceDocTypesManager';
+import { NotificationsSettingsTab } from '../../components/settings/NotificationsSettingsTab';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { usePermission } from '../../hooks/usePermission';
+import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
 import { buildDefaultRosterConfig } from '../../lib/rosterEngine';
+import { listComplianceDocTypes } from '../../services/compliance.service';
+import {
+  getEnvMapsApiKey,
+  getIntegrationSettings,
+  saveIntegrationSettings,
+} from '../../services/mapsConfig.service';
 import { listClients, listShifts, listSites, listZones } from '../../services/masters.service';
 import { getRosterConfig, saveRosterConfig } from '../../services/roster.service';
 import { purgeExpiredTrackPoints } from '../../services/tracking.service';
 import { listScopedVendors } from '../../services/vendors.service';
 import type { ClientRecord, VendorRecord } from '../../types/auth';
+import type { ComplianceDocTypeRecord } from '../../types/compliance';
 import { DEFAULT_GUARD_RULES, type GuardBillingMode, type GuardRulesConfig } from '../../types/guard';
 import type { ShiftRecord, SiteRecord, ZoneRecord } from '../../types/masters';
 import {
@@ -30,32 +46,62 @@ import {
   type VendorAllocationRule,
 } from '../../types/roster';
 
-const MAPS_KEY_CONFIGURED = Boolean(
-  (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim()
-);
+type SettingsTabKey = 'company' | 'doctypes' | 'roster' | 'maps' | 'notifications';
+const ENV_MAPS_KEY = getEnvMapsApiKey();
 
 export const SettingsPage: React.FC = () => {
   const { userProfile } = useAuth();
   const { showToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
   const canEditSettings = usePermission('settings', 'edit');
   const canEditRoster = usePermission('roster', 'edit');
+  const canManageCompliance = usePermission('compliance', 'edit');
   const canSave = canEditSettings || canEditRoster;
+  const isPlatformAdmin =
+    userProfile?.orgType === 'platform' &&
+    (userProfile?.role === 'SUPER_ADMIN' || userProfile?.role === 'ADMIN' || canEditSettings);
+
+  const rawTab = (searchParams.get('tab') || 'roster') as SettingsTabKey;
+  const activeTab: SettingsTabKey = (
+    ['company', 'doctypes', 'roster', 'maps', 'notifications'] as SettingsTabKey[]
+  ).includes(rawTab)
+    ? rawTab
+    : 'roster';
+
+  const setActiveTab = (tab: SettingsTabKey) => {
+    setSearchParams({ tab }, { replace: true });
+  };
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [purgingTracks, setPurgingTracks] = useState(false);
+  const [confirmPurgeOpen, setConfirmPurgeOpen] = useState(false);
 
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [sites, setSites] = useState<SiteRecord[]>([]);
   const [zones, setZones] = useState<ZoneRecord[]>([]);
   const [shifts, setShifts] = useState<ShiftRecord[]>([]);
   const [vendors, setVendors] = useState<VendorRecord[]>([]);
+  const [docTypes, setDocTypes] = useState<ComplianceDocTypeRecord[]>([]);
+
+  const [customMapsKey, setCustomMapsKey] = useState('');
+  const [retentionAutoPurge, setRetentionAutoPurge] = useState(true);
+  const [savingMapsConfig, setSavingMapsConfig] = useState(false);
 
   const [selectedClientId, setSelectedClientId] = useState('');
   const [form, setForm] = useState<RosterConfigInput>(() => ({
     ...buildDefaultRosterConfig('default'),
     clientId: '',
   }));
+
+  const refreshDocTypes = useCallback(async () => {
+    try {
+      const list = await listComplianceDocTypes();
+      setDocTypes(list);
+    } catch {
+      // Optional load
+    }
+  }, []);
 
   useEffect(() => {
     if (!userProfile) return;
@@ -64,12 +110,14 @@ export const SettingsPage: React.FC = () => {
     async function load() {
       setLoading(true);
       try {
-        const [cliList, siteList, zoneList, shiftList, vndList] = await Promise.all([
+        const [cliList, siteList, zoneList, shiftList, vndList, dtList, intCfg] = await Promise.all([
           listClients(userProfile!),
           listSites(userProfile!),
           listZones(userProfile!),
           listShifts(userProfile!),
           listScopedVendors(userProfile!).catch(() => [] as VendorRecord[]),
+          listComplianceDocTypes().catch(() => [] as ComplianceDocTypeRecord[]),
+          getIntegrationSettings(),
         ]);
         if (!active) return;
 
@@ -78,6 +126,9 @@ export const SettingsPage: React.FC = () => {
         setSites(siteList.filter((s) => !s.isDeleted && s.status === 'active'));
         setZones(zoneList.filter((z) => !z.isDeleted && z.status === 'active'));
         setShifts(shiftList.filter((sh) => !sh.isDeleted && sh.status === 'active'));
+        setDocTypes(dtList);
+        setCustomMapsKey(intCfg.googleMapsApiKey ?? '');
+        setRetentionAutoPurge(intCfg.retentionAutoPurgeEnabled !== false);
         setVendors(
           vndList.filter(
             (v) =>
@@ -319,6 +370,34 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  const mapsKeyConfigured = Boolean(ENV_MAPS_KEY || customMapsKey.trim());
+
+  const handleSaveMapsIntegration = async () => {
+    if (!userProfile?.uid || !isPlatformAdmin) return;
+    setSavingMapsConfig(true);
+    try {
+      await saveIntegrationSettings(userProfile.uid, {
+        googleMapsApiKey: customMapsKey,
+        retentionAutoPurgeEnabled: retentionAutoPurge,
+      });
+      showToast({
+        variant: 'success',
+        title: 'Maps & integration settings saved',
+        description: customMapsKey.trim()
+          ? 'Reload browser tab if updating the active Google Maps browser key.'
+          : 'Cleared custom runtime key; using VITE_GOOGLE_MAPS_API_KEY if present.',
+      });
+    } catch (err) {
+      showToast({
+        variant: 'error',
+        title: 'Could not save integration settings',
+        description: extractFriendlyErrorMessage(err),
+      });
+    } finally {
+      setSavingMapsConfig(false);
+    }
+  };
+
   const handlePurgeExpiredTracks = async () => {
     if (!userProfile?.uid) return;
     setPurgingTracks(true);
@@ -335,6 +414,7 @@ export const SettingsPage: React.FC = () => {
             : 'No raw GPS track chunks exceeded retention window.',
         variant: 'success',
       });
+      setConfirmPurgeOpen(false);
     } catch (err) {
       showToast({
         title: 'Cleanup failed',
@@ -360,53 +440,184 @@ export const SettingsPage: React.FC = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-600">
             <Settings2 className="h-4 w-4" />
-            <span>Client Roster & Dispatch Configuration</span>
+            <span>Platform &amp; Client Configuration</span>
           </div>
           <h1 className="mt-1 font-display text-2xl font-bold text-slate-900">
-            Routing Constraints & Vendor Rules
+            Settings &amp; Administration
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Configure per-client seat caps, detour limits, night-shift safety guards, and vendor share %.
+            Company tax/bank profile, document types, roster &amp; safety constraints, Maps API &amp; GPS retention, and notifications.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <select
-            value={selectedClientId}
-            onChange={(e) => setSelectedClientId(e.target.value)}
-            disabled={userProfile?.orgType === 'client'}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:border-blue-500 focus:outline-none"
-          >
-            {clients.length === 0 && <option value="">No active clients</option>}
-            {clients.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.code})
-              </option>
-            ))}
-          </select>
-
-          {canSave && selectedClientId && (
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving}
-              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+        {(activeTab === 'roster' || activeTab === 'maps') && (
+          <div className="flex flex-wrap items-center gap-3">
+            <select
+              value={selectedClientId}
+              onChange={(e) => setSelectedClientId(e.target.value)}
+              disabled={userProfile?.orgType === 'client'}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:border-blue-500 focus:outline-none"
             >
-              <Save className="h-4 w-4" />
-              {saving ? 'Saving...' : 'Save Client Settings'}
-            </button>
-          )}
-        </div>
+              {clients.length === 0 && <option value="">No active clients</option>}
+              {clients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.code})
+                </option>
+              ))}
+            </select>
+
+            {canSave && selectedClientId && (
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={saving}
+                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                <Save className="h-4 w-4" />
+                {saving ? 'Saving...' : 'Save Client Settings'}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {!selectedClientId ? (
+      {/* Domain Navigation Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+        {[
+          { key: 'company' as const, label: 'Company & Billing', icon: Building2 },
+          { key: 'doctypes' as const, label: 'Document Types', icon: FileCheck2 },
+          { key: 'roster' as const, label: 'Roster, Safety & Vendors', icon: Settings2 },
+          { key: 'maps' as const, label: 'Maps & GPS Retention', icon: Navigation },
+          { key: 'notifications' as const, label: 'Notifications & Templates', icon: Bell },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setActiveTab(tab.key)}
+              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                active
+                  ? 'bg-slate-900 text-white'
+                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeTab === 'company' && (
+        <div className="space-y-4">
+          {userProfile?.orgType === 'platform' ? (
+            <CompanyBillingSettingsCard
+              currentUser={userProfile}
+              canEdit={canEditSettings}
+            />
+          ) : (
+            <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-600">
+              Company legal profile, GSTIN, invoice series prefixes, and corporate bank details are managed by Platform Super Admin / Admin users.
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'doctypes' && (
+        <ComplianceDocTypesManager
+          docTypes={docTypes}
+          clients={clients}
+          canManage={canManageCompliance || isPlatformAdmin}
+          onRefresh={refreshDocTypes}
+        />
+      )}
+
+      {activeTab === 'notifications' && (
+        <NotificationsSettingsTab canEditAdminTemplates={isPlatformAdmin} />
+      )}
+
+      {activeTab === 'maps' && (
+        <div className="space-y-6">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-blue-600" />
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Google Maps Browser API Key &amp; Retention Schedule
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Optional runtime browser key fallback (restrict key by HTTP referrer in Google Cloud Console). Environment key <code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code> takes precedence when set.
+                  </p>
+                </div>
+              </div>
+              {isPlatformAdmin && (
+                <button
+                  type="button"
+                  disabled={savingMapsConfig}
+                  onClick={() => void handleSaveMapsIntegration()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {savingMapsConfig ? 'Saving…' : 'Save Maps Key'}
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 text-xs">
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Google Maps Browser API Key
+                </label>
+                <input
+                  type="text"
+                  disabled={!isPlatformAdmin}
+                  value={customMapsKey}
+                  onChange={(e) => setCustomMapsKey(e.target.value)}
+                  placeholder={ENV_MAPS_KEY ? 'Configured via VITE_GOOGLE_MAPS_API_KEY' : 'AIza...'}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                />
+                <span className="mt-1 block text-[11px] text-slate-400">
+                  {ENV_MAPS_KEY
+                    ? 'Active environment key detected; runtime key acts as fallback only.'
+                    : mapsKeyConfigured
+                    ? 'Using saved browser-restricted Google Maps API key.'
+                    : 'No Maps API key configured yet; falling back to Haversine calculations and table view.'}
+                </span>
+              </div>
+
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  disabled={!isPlatformAdmin}
+                  checked={retentionAutoPurge}
+                  onChange={(e) => setRetentionAutoPurge(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300"
+                />
+                <span>
+                  <strong className="block text-slate-800">
+                    Scheduled Raw Track Auto-Purge
+                  </strong>
+                  <span className="text-[11px] text-slate-500">
+                    Automatically prune expired raw <code className="font-mono">/trackPoints</code> chunks beyond client retention days while preserving trip summary km &amp; billing records.
+                  </span>
+                </span>
+              </label>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {(activeTab === 'roster' || activeTab === 'maps') && !selectedClientId ? (
         <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
           Create an active Client in Masters first to configure roster constraints.
         </div>
-      ) : (
+      ) : (activeTab === 'roster' || activeTab === 'maps') ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* Route Optimization Constraints */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className={`${activeTab === 'roster' ? '' : 'hidden'} rounded-xl border border-slate-200 bg-white p-5 space-y-4`}>
             <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
               <Settings2 className="h-4 w-4 text-blue-600" />
               <h2 className="text-base font-semibold text-slate-900">
@@ -564,7 +775,7 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {/* Safety Rules & Distance Engine */}
-          <div className="space-y-6">
+          <div className={`${activeTab === 'roster' ? '' : 'hidden'} space-y-6 lg:col-span-1`}>
             <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
               <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
                 <ShieldCheck className="h-4 w-4 text-emerald-600" />
@@ -679,53 +890,53 @@ export const SettingsPage: React.FC = () => {
                 </label>
               </div>
             </div>
+          </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <div className="flex items-center gap-2">
-                  <MapPin className="h-4 w-4 text-blue-600" />
-                  <h2 className="text-base font-semibold text-slate-900">
-                    Distance & Travel Time Engine
-                  </h2>
-                </div>
-                {MAPS_KEY_CONFIGURED ? (
-                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Maps API Ready
-                  </span>
-                ) : (
-                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-                    Haversine Mode
-                  </span>
-                )}
+          <div className={`${activeTab === 'maps' ? '' : 'hidden'} lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-3`}>
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <MapPin className="h-4 w-4 text-blue-600" />
+                <h2 className="text-base font-semibold text-slate-900">
+                  Distance & Travel Time Engine
+                </h2>
               </div>
-
-              <label className="flex items-start gap-3 cursor-pointer text-sm">
-                <input
-                  type="checkbox"
-                  disabled={!MAPS_KEY_CONFIGURED}
-                  checked={MAPS_KEY_CONFIGURED && form.useGoogleDistanceMatrix}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, useGoogleDistanceMatrix: e.target.checked }))
-                  }
-                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900 disabled:opacity-50"
-                />
-                <span>
-                  <strong className="block text-slate-800">
-                    Use Google Maps Route Matrix for driving distances
-                  </strong>
-                  <span className="text-xs text-slate-500">
-                    {MAPS_KEY_CONFIGURED
-                      ? 'When enabled, route generation uses real road travel times via Google Maps Routes API, falling back to Haversine if unavailable.'
-                      : 'Google Maps environment key not detected; fast Haversine proximity routing will be used.'}
-                  </span>
+              {mapsKeyConfigured ? (
+                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Maps API Ready
                 </span>
-              </label>
+              ) : (
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                  Haversine Mode
+                </span>
+              )}
             </div>
+
+            <label className="flex items-start gap-3 cursor-pointer text-sm">
+              <input
+                type="checkbox"
+                disabled={!mapsKeyConfigured}
+                checked={mapsKeyConfigured && form.useGoogleDistanceMatrix}
+                onChange={(e) =>
+                  setForm((p) => ({ ...p, useGoogleDistanceMatrix: e.target.checked }))
+                }
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900 disabled:opacity-50"
+              />
+              <span>
+                <strong className="block text-slate-800">
+                  Use Google Maps Route Matrix for driving distances
+                </strong>
+                <span className="text-xs text-slate-500">
+                  {mapsKeyConfigured
+                    ? 'When enabled, route generation uses real road travel times via Google Maps Routes API, falling back to Haversine if unavailable.'
+                    : 'Google Maps key not configured; fast Haversine proximity routing will be used.'}
+                </span>
+              </span>
+            </label>
           </div>
 
           {/* Guard Route Allocation Rules */}
-          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className={`${activeTab === 'roster' ? '' : 'hidden'} lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4`}>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <Shield className="h-4 w-4 text-amber-600" />
@@ -938,7 +1149,7 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {/* Trip Execution, Closure Approval & OTP */}
-          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className={`${activeTab === 'roster' ? '' : 'hidden'} lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4`}>
             <div className="border-b border-slate-100 pb-3">
               <h2 className="text-base font-semibold text-slate-900">
                 Trip Execution &amp; Closure Controls
@@ -1053,7 +1264,7 @@ export const SettingsPage: React.FC = () => {
             </div>
 
           {/* Live Vehicle Tracking, Geofencing & GPS Alerts */}
-          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className={`${activeTab === 'maps' ? '' : 'hidden'} lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4`}>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <Navigation className="h-4 w-4 text-emerald-600" />
@@ -1069,9 +1280,9 @@ export const SettingsPage: React.FC = () => {
               {canSave && (
                 <button
                   type="button"
-                  onClick={handlePurgeExpiredTracks}
+                  onClick={() => setConfirmPurgeOpen(true)}
                   disabled={purgingTracks}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
                 >
                   {purgingTracks
                     ? 'Purging...'
@@ -1288,7 +1499,7 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {/* Supervisor Control Desk, Cab Free Alert & Dead Km Settings */}
-          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className={`${activeTab === 'roster' ? '' : 'hidden'} lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4`}>
             <div className="border-b border-slate-100 pb-3">
               <h2 className="text-base font-semibold text-slate-900">
                 Supervisor Control Desk &amp; Cab Free Alert Controls
@@ -1444,7 +1655,7 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {/* Replacement Taxi & Cab Deduction Rules (Phase 9D) */}
-          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className={`${activeTab === 'roster' ? '' : 'hidden'} lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4`}>
             <div className="border-b border-slate-100 pb-3">
               <h2 className="text-base font-semibold text-slate-900">
                 Replacement Taxi &amp; Cab Deduction Rules
@@ -1602,7 +1813,7 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {/* Messaging Centre Rules (Phase 9E) */}
-          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className={`${activeTab === 'roster' ? '' : 'hidden'} lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4`}>
             <div className="border-b border-slate-100 pb-3">
               <h2 className="text-base font-semibold text-slate-900">
                 Messaging Centre Rules (Zero-Cost WhatsApp / SMS / Email)
@@ -1823,7 +2034,7 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {/* Cab-Wise Monthly Billing & Eligibility Rules (Phase 10A) */}
-          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className={`${activeTab === 'roster' ? '' : 'hidden'} lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4`}>
             <div className="border-b border-slate-100 pb-3">
               <h2 className="text-base font-semibold text-slate-900">
                 Cab-Wise Monthly Billing &amp; Eligibility Rules
@@ -1961,7 +2172,7 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {/* Vendor Allocation Share % & Priority Rules */}
-          <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className={`${activeTab === 'roster' ? '' : 'hidden'} lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-4`}>
             <div className="flex flex-col gap-3 border-b border-slate-100 pb-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <div className="flex items-center gap-2">
@@ -2117,16 +2328,19 @@ export const SettingsPage: React.FC = () => {
             )}
           </div>
 
-          {userProfile?.orgType === 'platform' && (
-            <div className="lg:col-span-2">
-              <CompanyBillingSettingsCard
-                currentUser={userProfile}
-                canEdit={canEditSettings}
-              />
-            </div>
-          )}
-        </div>
-      )}
+          </div>
+      ) : null}
+
+      <ConfirmDialog
+        open={confirmPurgeOpen}
+        title={`Purge raw GPS tracks older than ${form.trackRetentionDays ?? 90} days?`}
+        description="This permanently deletes expired raw trackPoints breadcrumb chunks. Trip GPS km totals and approved invoices remain intact."
+        confirmLabel="Purge Expired Tracks"
+        variant="danger"
+        busy={purgingTracks}
+        onConfirm={handlePurgeExpiredTracks}
+        onCancel={() => setConfirmPurgeOpen(false)}
+      />
     </div>
   );
 };

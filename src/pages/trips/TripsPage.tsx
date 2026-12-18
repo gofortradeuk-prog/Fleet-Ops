@@ -250,7 +250,9 @@ export const TripsPage: React.FC = () => {
         listScopedVendors(userProfile),
         listScopedVehicles(userProfile).catch(() => [] as VehicleRecord[]),
         listScopedDrivers(userProfile).catch(() => [] as DriverRecord[]),
-        listScopedGuards(userProfile).catch(() => [] as GuardRecord[]),
+        userProfile.orgType === 'client'
+          ? Promise.resolve([] as GuardRecord[])
+          : listScopedGuards(userProfile).catch(() => [] as GuardRecord[]),
         listScopedAvailability(userProfile).catch(() => [] as FleetAvailabilityRecord[]),
         listVehicleTypes().catch(() => [] as VehicleTypeRecord[]),
         listScopedEmployees(userProfile).catch(() => [] as EmployeeRecord[]),

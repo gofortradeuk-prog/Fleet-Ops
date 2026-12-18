@@ -30,16 +30,19 @@ export async function listScopedBillingMonthLocks(
 ): Promise<BillingMonthLockRecord[]> {
   if (currentUser.orgType === 'client') return [];
   try {
-    const snap = await getDocs(
-      query(collection(db, 'billingMonthLocks'), where('isDeleted', '==', false), limit(120))
-    );
-    const all = snap.docs.map((d) => d.data() as BillingMonthLockRecord);
-    if (currentUser.orgType === 'platform') {
-      return all.sort((a, b) => b.billingMonth.localeCompare(a.billingMonth));
-    }
-    return all
-      .filter((l) => l.scopeKey === 'ALL' || l.scopeKey === currentUser.orgId)
-      .sort((a, b) => b.billingMonth.localeCompare(a.billingMonth));
+    const q =
+      currentUser.orgType === 'platform'
+        ? query(collection(db, 'billingMonthLocks'), where('isDeleted', '==', false), limit(120))
+        : query(
+            collection(db, 'billingMonthLocks'),
+            where('scopeKey', 'in', ['ALL', currentUser.orgId]),
+            limit(120)
+          );
+    const snap = await getDocs(q);
+    const all = snap.docs
+      .map((d) => d.data() as BillingMonthLockRecord)
+      .filter((l) => !l.isDeleted);
+    return all.sort((a, b) => b.billingMonth.localeCompare(a.billingMonth));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'billingMonthLocks');
   }
@@ -179,8 +182,8 @@ export async function approveOrRejectTripReconciliation(params: {
       action: `CAB_RECON_${action}`,
       entity: 'trips',
       entityId: trip.id,
-      before: existingOverride,
-      after: nextOverride,
+      before: { ...existingOverride },
+      after: { ...nextOverride },
     });
     return nextOverride;
   } catch (err) {

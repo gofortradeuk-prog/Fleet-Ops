@@ -170,6 +170,19 @@ export async function updateUserAccount(
       ...buildUpdateAuditFields(actorUid),
     };
 
+    const changedPermissions: Record<string, { before: unknown; after: unknown }> = {};
+    if (beforeSnapshot?.permissions) {
+      const beforePerms = normalizePermissions(beforeSnapshot.permissions);
+      const afterPerms = normalizePermissions(updates.permissions);
+      for (const modKey of Object.keys(afterPerms) as Array<keyof PermissionsMatrix>) {
+        const b = beforePerms[modKey];
+        const a = afterPerms[modKey];
+        if (JSON.stringify(b) !== JSON.stringify(a)) {
+          changedPermissions[String(modKey)] = { before: b, after: a };
+        }
+      }
+    }
+
     await updateDoc(ref, updates);
     await writeAuditLog({
       userId: actorUid,
@@ -182,6 +195,13 @@ export async function updateUserAccount(
             orgType: beforeSnapshot.orgType,
             orgId: beforeSnapshot.orgId,
             status: beforeSnapshot.status,
+            ...(Object.keys(changedPermissions).length > 0
+              ? {
+                  changedPermissions: Object.fromEntries(
+                    Object.entries(changedPermissions).map(([k, v]) => [k, v.before])
+                  ),
+                }
+              : {}),
           }
         : undefined,
       after: {
@@ -189,6 +209,13 @@ export async function updateUserAccount(
         orgType: updates.orgType,
         orgId: updates.orgId,
         status: updates.status,
+        ...(Object.keys(changedPermissions).length > 0
+          ? {
+              changedPermissions: Object.fromEntries(
+                Object.entries(changedPermissions).map(([k, v]) => [k, v.after])
+              ),
+            }
+          : {}),
       },
     });
   } catch (err) {

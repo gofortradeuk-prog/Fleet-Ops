@@ -32,5 +32,6 @@ export const NAV_ITEMS: NavItem[] = [
   { module: 'reports', label: 'Reports', path: '/reports', group: 'Finance & Analytics', phase: 2 },
 
   { module: 'users', label: 'Users & Access', path: '/users', group: 'Administration', phase: 1 },
+  { module: 'settings', label: 'Audit Logs', path: '/audit-logs', group: 'Administration', phase: 2 },
   { module: 'settings', label: 'Settings', path: '/settings', group: 'Administration', phase: 2 },
 ];

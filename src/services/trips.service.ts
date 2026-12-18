@@ -21,6 +21,10 @@ import { handleFirestoreError, OperationType } from '../lib/firestoreError';
 import { computeTripGuardAmounts, resolvePartyTripRateWithClubbing } from '../lib/rateResolver';
 import { buildDefaultRosterConfig, parseTimeToMinutes } from '../lib/rosterEngine';
 import { prepareMessagesForTrips } from './messaging.service';
+import {
+  emitDomainNotification,
+  listActivePortalUsersForOrgs,
+} from './notifications.service';
 import type { ClientRecord, UserRecord, VendorRecord } from '../types/auth';
 import type { EmployeeRecord } from '../types/employee';
 import type { DriverRecord, VehicleRecord } from '../types/fleet';
@@ -94,8 +98,7 @@ export function canShowFullPassengerPhones(
   if (!user) return false;
   if (user.orgType === 'platform') return true;
   if (user.orgType === 'client' && trip.clientId === user.orgId) return true;
-  if (user.orgType === 'vendor' && trip.vendorId === user.orgId) return true;
-  if (user.orgType === 'subvendor' && trip.subVendorId === user.orgId) return true;
+  // Vendor/sub-vendor users never see raw employee phone numbers in UI lists or exports
   return false;
 }
 
@@ -1097,6 +1100,32 @@ export async function assignCompliantCabAndDriver(params: {
       },
     });
 
+    const notifyOrgs = [trip.clientId, resolvedVendorId ?? '', resolvedSubVendorId ?? ''].filter(
+      Boolean
+    );
+    void listActivePortalUsersForOrgs({
+      includePlatformAdmins: true,
+      clientId: trip.clientId,
+      vendorIds: notifyOrgs.filter((id) => id !== trip.clientId),
+    }).then((recipients) =>
+      emitDomainNotification({
+        eventType: 'TRIP_ALLOCATED',
+        actorUid,
+        recipients: recipients.map((u) => ({ uid: u.uid, name: u.name || u.email })),
+        vars: {
+          tripCode: trip.routeCode ?? trip.routeId,
+          cabRegNo: regNo,
+          driverName,
+          date: trip.date,
+          shiftName: trip.shiftTime || trip.shiftId,
+        },
+        link: '/trips',
+        fallbackTitle: `Trip ${trip.routeCode ?? trip.routeId} allocated to ${regNo}`,
+        fallbackMessage: `Trip ${trip.routeCode ?? trip.routeId} (${trip.date}) allocated to Cab ${regNo} / ${driverName}.`,
+        excludeActor: true,
+      })
+    );
+
     void prepareMessagesForTrips({
       currentUser,
       trips: [
@@ -1167,11 +1196,25 @@ export async function assignVendorOrUpdateStatus(params: {
     });
 
     if (vendorId && vendorId !== trip.vendorId) {
-      await notifyScopedOrgUsers({
-        currentUser,
-        orgIds: [vendorId],
-        type: 'TRIP_VENDOR_ASSIGNED',
-        message: `Trip ${trip.routeCode ?? trip.routeId} (${trip.date}) assigned to you for cab allocation.`,
+      const recipients = await listActivePortalUsersForOrgs({
+        clientId: trip.clientId,
+        vendorIds: [vendorId, ...(subVendorId ? [subVendorId] : [])],
+      });
+      await emitDomainNotification({
+        eventType: 'TRIP_ALLOCATED',
+        actorUid,
+        recipients: recipients.map((u) => ({ uid: u.uid, name: u.name || u.email })),
+        vars: {
+          tripCode: trip.routeCode ?? trip.routeId,
+          cabRegNo: trip.vehicleRegNo || 'Vendor Pending Cab',
+          driverName: trip.driverName || 'Pending',
+          date: trip.date,
+          shiftName: trip.shiftTime || trip.shiftId,
+        },
+        link: '/trips',
+        fallbackTitle: `Trip ${trip.routeCode ?? trip.routeId} allocated`,
+        fallbackMessage: `Trip ${trip.routeCode ?? trip.routeId} (${trip.date}) assigned to vendor for cab allocation.`,
+        excludeActor: true,
       });
     }
 
@@ -1308,18 +1351,32 @@ export async function reallocateTripAssets(params: {
       ...buildCreateAuditFields(actorUid),
     });
 
-    const notifyOrgs = [
-      trip.clientId,
+    const vendorOrgIds = [
       trip.vendorId ?? '',
       trip.subVendorId ?? '',
       vendorId ?? '',
       subVendorId ?? '',
     ].filter(Boolean);
-    await notifyScopedOrgUsers({
-      currentUser,
-      orgIds: notifyOrgs,
-      type: 'TRIP_REALLOCATED',
-      message: msg,
+    const reallocRecipients = await listActivePortalUsersForOrgs({
+      includePlatformAdmins: true,
+      clientId: trip.clientId,
+      vendorIds: vendorOrgIds,
+    });
+    await emitDomainNotification({
+      eventType: 'TRIP_REASSIGNED',
+      actorUid,
+      recipients: reallocRecipients.map((u) => ({ uid: u.uid, name: u.name || u.email })),
+      vars: {
+        tripCode: trip.routeCode ?? trip.routeId,
+        cabRegNo: regNo ?? 'Unassigned',
+        previousCabRegNo: trip.vehicleRegNo ?? 'Unassigned',
+        driverName: dName ?? 'Unassigned',
+        reason: trimmedReason,
+      },
+      link: '/trips',
+      fallbackTitle: `Trip ${trip.routeCode ?? trip.routeId} reassigned`,
+      fallbackMessage: msg,
+      excludeActor: true,
     });
 
     await writeAuditLog({

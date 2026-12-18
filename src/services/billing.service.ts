@@ -30,6 +30,10 @@ import {
 } from '../lib/billingMath';
 import { evaluateTripCabEligibility } from '../lib/cabBillingEngine';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
+import {
+  emitDomainNotification,
+  listActivePortalUsersForOrgs,
+} from './notifications.service';
 import type { ClientRecord, UserRecord, VendorRecord } from '../types/auth';
 import type {
   BillingRunCandidatePreview,
@@ -843,6 +847,15 @@ export async function generateMonthlyInvoices(params: {
       actorUid,
     });
 
+    const dupSnap = await getDocs(
+      query(collection(db, 'invoices'), where('invoiceNumber', '==', invoiceNumber), limit(1))
+    );
+    if (!dupSnap.empty) {
+      throw new Error(
+        `Duplicate invoice number detected (${invoiceNumber}). Adjust your invoice sequence or prefix in Settings.`
+      );
+    }
+
     const termsDays =
       prev.invoiceType === 'CLIENT_INVOICE'
         ? Number(cli?.paymentTermsDays ?? companySettings.defaultPaymentTermsDays) || 30
@@ -1013,6 +1026,31 @@ export async function generateMonthlyInvoices(params: {
         },
       });
 
+      void listActivePortalUsersForOrgs({
+        includePlatformAdmins: true,
+        clientId: prev.invoiceType === 'CLIENT_INVOICE' ? prev.partyId : null,
+        vendorIds:
+          prev.invoiceType !== 'CLIENT_INVOICE'
+            ? [prev.partyId, ...(prev.parentVendorId ? [prev.parentVendorId] : [])]
+            : [],
+      }).then((recipients) =>
+        emitDomainNotification({
+          eventType: 'INVOICE_GENERATED',
+          actorUid,
+          recipients: recipients.map((u) => ({ uid: u.uid, name: u.name || u.email })),
+          vars: {
+            invoiceNumber,
+            partyName: partySnapshot.partyName,
+            billingMonth,
+            amount: `₹${prev.grandTotal.toLocaleString('en-IN')}`,
+          },
+          link: '/billing',
+          fallbackTitle: `Invoice ${invoiceNumber} generated`,
+          fallbackMessage: `${invoiceNumber} for ${partySnapshot.partyName} (${billingMonth}) generated for ₹${prev.grandTotal.toLocaleString('en-IN')}.`,
+          excludeActor: true,
+        })
+      );
+
       createdInvoices.push({
         ...(docPayload as unknown as InvoiceRecord),
       });
@@ -1180,6 +1218,31 @@ export async function recordInvoicePayment(params: {
       entityId: invoice.id,
       after: { amount: cleanAmt, mode, reference: entry.reference, nextStatus, nextOutstanding },
     });
+
+    void listActivePortalUsersForOrgs({
+      includePlatformAdmins: true,
+      clientId: invoice.invoiceType === 'CLIENT_INVOICE' ? invoice.partyId : null,
+      vendorIds:
+        invoice.invoiceType !== 'CLIENT_INVOICE'
+          ? [invoice.partyId, ...(invoice.parentVendorId ? [invoice.parentVendorId] : [])]
+          : [],
+    }).then((recipients) =>
+      emitDomainNotification({
+        eventType: 'PAYMENT_RECORDED',
+        actorUid,
+        recipients: recipients.map((u) => ({ uid: u.uid, name: u.name || u.email })),
+        vars: {
+          invoiceNumber: invoice.invoiceNumber,
+          partyName: invoice.partyName,
+          amount: `₹${cleanAmt.toLocaleString('en-IN')}`,
+          outstandingAmount: `₹${nextOutstanding.toLocaleString('en-IN')}`,
+        },
+        link: '/billing',
+        fallbackTitle: `Payment recorded for ${invoice.invoiceNumber}`,
+        fallbackMessage: `Payment of ₹${cleanAmt.toLocaleString('en-IN')} recorded for ${invoice.invoiceNumber}. Balance: ₹${nextOutstanding.toLocaleString('en-IN')}.`,
+        excludeActor: true,
+      })
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `invoices/${invoice.id}`);
   }
@@ -1238,6 +1301,30 @@ export async function raiseInvoiceDispute(params: {
       entityId: invoice.id,
       after: { disputeId: newDispute.id, lineDescription: lineDescription ?? 'Invoice', reason },
     });
+
+    void listActivePortalUsersForOrgs({
+      includePlatformAdmins: true,
+      clientId: invoice.invoiceType === 'CLIENT_INVOICE' ? invoice.partyId : null,
+      vendorIds:
+        invoice.invoiceType !== 'CLIENT_INVOICE'
+          ? [invoice.partyId, ...(invoice.parentVendorId ? [invoice.parentVendorId] : [])]
+          : [],
+    }).then((recipients) =>
+      emitDomainNotification({
+        eventType: 'DISPUTE_RAISED',
+        actorUid,
+        recipients: recipients.map((u) => ({ uid: u.uid, name: u.name || u.email })),
+        vars: {
+          invoiceNumber: invoice.invoiceNumber,
+          partyName: invoice.partyName,
+          reason: newDispute.reason,
+        },
+        link: '/billing',
+        fallbackTitle: `Dispute raised on ${invoice.invoiceNumber}`,
+        fallbackMessage: `Dispute raised on ${invoice.invoiceNumber} (${invoice.partyName}): ${newDispute.reason}`,
+        excludeActor: true,
+      })
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `invoices/${invoice.id}`);
   }

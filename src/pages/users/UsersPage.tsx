@@ -9,6 +9,7 @@ import {
   Users as UsersIcon,
 } from 'lucide-react';
 import { Can } from '../../components/auth/Can';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { UserFormModal } from '../../components/users/UserFormModal';
 import { ROLE_META } from '../../config/permissions';
 import { useAuth } from '../../context/AuthContext';
@@ -45,6 +46,7 @@ export const UsersPage: React.FC = () => {
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
   const [editingUser, setEditingUser] = useState<UserRecord | null>(null);
   const [togglingEmail, setTogglingEmail] = useState<string | null>(null);
+  const [pendingStatusTarget, setPendingStatusTarget] = useState<UserRecord | null>(null);
 
   const loadData = useCallback(async () => {
     if (!userProfile) return;
@@ -399,7 +401,7 @@ export const UsersPage: React.FC = () => {
                                 <button
                                   type="button"
                                   disabled={togglingEmail === u.email}
-                                  onClick={() => handleToggleStatus(u)}
+                                  onClick={() => setPendingStatusTarget(u)}
                                   className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                                 >
                                   {u.status === 'active' ? (
@@ -475,6 +477,30 @@ export const UsersPage: React.FC = () => {
           onClose={() => setModalOpen(false)}
         />
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingStatusTarget)}
+        title={
+          pendingStatusTarget?.status === 'active'
+            ? `Deactivate ${pendingStatusTarget?.name}?`
+            : `Activate ${pendingStatusTarget?.name}?`
+        }
+        description={
+          pendingStatusTarget?.status === 'active'
+            ? 'The user will immediately lose portal access until reactivated.'
+            : 'The user will regain portal access with their assigned role permissions.'
+        }
+        confirmLabel={pendingStatusTarget?.status === 'active' ? 'Deactivate' : 'Activate'}
+        variant={pendingStatusTarget?.status === 'active' ? 'danger' : 'primary'}
+        loading={Boolean(togglingEmail)}
+        onCancel={() => setPendingStatusTarget(null)}
+        onConfirm={async () => {
+          if (!pendingStatusTarget) return;
+          const target = pendingStatusTarget;
+          setPendingStatusTarget(null);
+          await handleToggleStatus(target);
+        }}
+      />
     </div>
   );
 };

@@ -719,7 +719,12 @@ export function buildCabWiseBillingPortfolio(
       rosterId: trip.rosterId,
       date: trip.date,
       routeCode: trip.routeCode || trip.routeId || trip.id.slice(0, 8),
-      shiftTime: trip.shiftTime || shiftMap.get(trip.shiftId)?.startTime || '-',
+      shiftTime:
+        trip.shiftTime ||
+        (trip.direction === 'DROP'
+          ? shiftMap.get(trip.shiftId)?.logoutTime
+          : shiftMap.get(trip.shiftId)?.loginTime) ||
+        '-',
       direction: trip.direction,
       zoneId: zoneIdsList[0] || '',
       zoneName: getZoneDisplayName(trip, zoneMap),

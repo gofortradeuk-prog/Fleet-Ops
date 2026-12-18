@@ -386,36 +386,29 @@ export interface TripThreeWayRatingResult {
 
 export type CabGpsVerificationStatus = 'GPS Verified' | 'GPS Exception' | 'GPS Exempt';
 
-export type CabTripEligibilityStatus = 'BILLABLE' | 'EXCLUDED';
+export type CabTripEligibilityStatus =
+  | 'BILLABLE'
+  | 'EXCLUDED'
+  | 'GPS_BLOCKED'
+  | 'PENDING_APPROVAL';
 
 export type CabSpecialCaseKind =
-  | 'STANDARD'
+  | 'NONE'
   | 'CLUBBED'
-  | 'TAXI_REPLACED_NOT_PAYABLE'
-  | 'TAXI_REPLACED_PARTIAL'
-  | 'TAXI_REPLACED_PAYABLE'
+  | 'TAXI_DEPLOYED'
   | 'DRIVER_NO_SHOW'
-  | 'EMPLOYEE_NO_SHOW'
-  | 'CANCELLED_AFTER_DISPATCH'
-  | 'UNAUTHORIZED_OPERATED';
+  | 'EMP_NO_SHOW'
+  | 'CANCELLED_AFTER_DISPATCH';
 
 export interface CabTripEligibilityEvaluation {
   tripId: string;
-  date: string;
-  routeCode: string;
-  vehicleId: string | null;
-  vehicleRegNo: string;
   allocatedThroughPublishedRoster: boolean;
   operatedInDriverApp: boolean;
   closureApproved: boolean;
   gpsVerification: CabGpsVerificationStatus;
   gpsExceptionReason: string | null;
-  hasTrackPoints: boolean;
-  gpsKm: number | null;
-  plannedKm: number;
-  variancePct: number | null;
   specialCase: CabSpecialCaseKind;
-  eligible: boolean;
+  billable: boolean;
   eligibilityStatus: CabTripEligibilityStatus;
   exclusionReasons: string[];
   flagNotes: string[];

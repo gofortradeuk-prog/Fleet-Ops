@@ -468,7 +468,7 @@ export const CabReconciliationTab: React.FC<CabReconciliationTabProps> = ({
               onReplay={(trip) => setPlaybackTrip(trip)}
               renderActions={(trip) => (
                 <span className="text-[11px] text-slate-600 font-mono">
-                  {trip.taxiDetails?.taxiRegNo || 'External Taxi'} ·{' '}
+                  {trip.taxiDetails?.cabRegNo || 'External Taxi'} ·{' '}
                   {trip.originalTripPayableMode || 'NOT_PAYABLE'}
                 </span>
               )}

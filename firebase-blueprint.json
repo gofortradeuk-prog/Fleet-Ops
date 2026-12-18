@@ -432,6 +432,8 @@
         "effectiveTo": { "type": "string", "maxLength": 32 },
         "status": { "type": "string", "enum": ["Draft", "Active", "Expired", "Archived", "active", "inactive"] },
         "remarks": { "type": "string", "maxLength": 500 },
+        "billingModel": { "type": "string", "enum": ["PER_TRIP_ZONE", "MONTHLY_FIXED_PACKAGE"] },
+        "monthlyPackage": { "type": "object" },
         "pricingMode": { "type": "string", "enum": ["ZONE_FIXED", "DISTANCE_SLAB"] },
         "distanceSlabs": { "type": "array" },
         "extraPerKm": { "type": "number" },
@@ -805,6 +807,7 @@
         "quietHoursStart": { "type": "string", "maxLength": 8 },
         "quietHoursEnd": { "type": "string", "maxLength": 8 },
         "guardRules": { "type": "object" },
+        "cabBillingRules": { "type": "object" },
         "vendorAllocations": { "type": "array" },
         "isActive": { "type": "boolean" },
         "isDeleted": { "type": "boolean" },
@@ -1023,6 +1026,7 @@
         "gpsExempt": { "type": "boolean" },
         "originalTripPayableMode": { "type": "string", "enum": ["NOT_PAYABLE", "PAYABLE", "PARTIAL"] },
         "originalTripPayableAmount": { "type": "number" },
+        "billingOverride": { "type": "object" },
         "isActive": { "type": "boolean" },
         "isDeleted": { "type": "boolean" },
         "createdBy": { "type": "string", "maxLength": 128 },
@@ -1127,14 +1131,18 @@
     },
     "Notification": {
       "title": "Notification",
-      "description": "In-app user notification.",
+      "description": "In-app user notification across Phase 12 operational and billing events.",
       "type": "object",
       "properties": {
+        "id": { "type": "string", "maxLength": 128 },
         "userId": { "type": "string", "maxLength": 128 },
         "type": { "type": "string", "maxLength": 48 },
-        "message": { "type": "string", "maxLength": 300 },
+        "eventType": { "type": "string", "maxLength": 48 },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 600 },
         "read": { "type": "boolean" },
         "link": { "type": "string", "maxLength": 200 },
+        "metadata": { "type": "object" },
         "isActive": { "type": "boolean" },
         "isDeleted": { "type": "boolean" },
         "createdBy": { "type": "string", "maxLength": 128 },
@@ -1656,6 +1664,114 @@
         "totalAmount": { "type": "number" }
       },
       "required": ["id", "noteNumber", "kind", "invoiceId", "baseAmount", "totalAmount"]
+    },
+    "BillingMonthLock": {
+      "title": "Billing Month Lock",
+      "type": "object",
+      "description": "Month-end approval lock snapshot preventing edits to reconciled cab trips and applying approved deductions.",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "billingMonth": { "type": "string", "maxLength": 7 },
+        "scopeKey": { "type": "string", "maxLength": 128 },
+        "scopeName": { "type": "string", "maxLength": 120 },
+        "locked": { "type": "boolean" },
+        "lockedAt": { "type": "string", "maxLength": 64 },
+        "lockedBy": { "type": "string", "maxLength": 128 },
+        "lockedByName": { "type": "string", "maxLength": 120 },
+        "cabCount": { "type": "number" },
+        "billableTripCount": { "type": "number" },
+        "netPayableTotal": { "type": "number" },
+        "appliedDeductionsCount": { "type": "number" },
+        "remarks": { "type": "string", "maxLength": 240 },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "billingMonth", "scopeKey", "scopeName", "locked", "lockedAt", "lockedBy", "isActive", "isDeleted", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "ReportSchedule": {
+      "title": "Report Schedule",
+      "type": "object",
+      "description": "Saved recurring Phase 11 analytics report schedule with filter snapshot, cadence, and export format.",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgType": { "type": "string", "enum": ["platform", "client", "vendor", "subvendor"] },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "reportKey": { "type": "string", "maxLength": 64 },
+        "reportTitle": { "type": "string", "maxLength": 120 },
+        "frequency": { "type": "string", "enum": ["DAILY", "WEEKLY", "MONTHLY"] },
+        "runTime": { "type": "string", "maxLength": 8 },
+        "dayOfWeek": { "type": "string", "maxLength": 8 },
+        "dayOfMonth": { "type": "number" },
+        "format": { "type": "string", "enum": ["EXCEL", "CSV", "PDF"] },
+        "recipients": { "type": "array", "items": { "type": "string" } },
+        "status": { "type": "string", "enum": ["active", "paused"] },
+        "nextRunAt": { "type": "string", "maxLength": 64 },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgType", "orgId", "reportKey", "reportTitle", "frequency", "runTime", "format", "recipients", "status", "nextRunAt", "isActive", "isDeleted", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "NotificationPreference": {
+      "title": "Notification Preference",
+      "description": "Per-user notification channel, sound, push, digest, and event subscription preferences.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "digestMode": { "type": "string", "enum": ["IMMEDIATE", "DAILY_DIGEST"] },
+        "soundEnabled": { "type": "boolean" },
+        "pushEnabled": { "type": "boolean" },
+        "events": { "type": "object" },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "digestMode", "soundEnabled", "pushEnabled", "events", "isActive", "isDeleted", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "IntegrationSettings": {
+      "title": "Integration Settings",
+      "description": "Runtime Google Maps API key, GPS retention toggle, and email placeholder note stored at settings/integrations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "googleMapsApiKey": { "type": "string", "maxLength": 128 },
+        "emailIntegrationNote": { "type": "string", "maxLength": 300 },
+        "retentionAutoPurgeEnabled": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "retentionAutoPurgeEnabled", "isActive", "isDeleted", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "NotificationTemplatesConfig": {
+      "title": "Notification Templates Config",
+      "description": "Email-ready notification subject/body placeholder templates stored at settings/notificationTemplates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "templates": { "type": "object" },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "templates", "isActive", "isDeleted", "createdBy", "updatedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1741,7 +1857,11 @@
     },
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/Notification" },
-      "description": "Per-user operational notifications."
+      "description": "Per-user operational and billing notifications."
+    },
+    "/notificationPreferences/{uid}": {
+      "schema": { "$ref": "#/entities/NotificationPreference" },
+      "description": "Per-user notification channel, push, sound, and digest preferences."
     },
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
@@ -1818,6 +1938,14 @@
     "/creditDebitNotes/{noteId}": {
       "schema": { "$ref": "#/entities/CreditDebitNote" },
       "description": "Immutable post-approval credit and debit notes."
+    },
+    "/billingMonthLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/BillingMonthLock" },
+      "description": "Month-end cab billing reconciliation approval locks."
+    },
+    "/reportSchedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/ReportSchedule" },
+      "description": "Saved recurring Phase 11 analytics schedules."
     }
   }
 }

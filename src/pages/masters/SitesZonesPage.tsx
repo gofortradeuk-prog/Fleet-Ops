@@ -15,6 +15,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { Can } from '../../components/auth/Can';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { ShiftFormModal } from '../../components/masters/ShiftFormModal';
 import { SiteFormModal } from '../../components/masters/SiteFormModal';
 import { VehicleTypeFormModal } from '../../components/masters/VehicleTypeFormModal';
@@ -85,6 +86,13 @@ export const SitesZonesPage: React.FC = () => {
   const [vtModal, setVtModal] = useState<{ open: boolean; mode: 'create' | 'edit'; item: VehicleTypeRecord | null }>({ open: false, mode: 'create', item: null });
 
   const [bulkUploadTab, setBulkUploadTab] = useState<TabKey | 'zone-mapping' | null>(null);
+  const [pendingToggle, setPendingToggle] = useState<{
+    kind: 'site' | 'zone' | 'shift' | 'vt';
+    label: string;
+    isActive: boolean;
+    onExecute: () => Promise<void>;
+  } | null>(null);
+  const [togglingStatus, setTogglingStatus] = useState(false);
 
   // Interactive Zone Lookup Tester state
   const [lookupClientId, setLookupClientId] = useState('');
@@ -612,15 +620,22 @@ export const SitesZonesPage: React.FC = () => {
                             <Can module="sitesZones" action="delete">
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  if (!userProfile?.uid) return;
-                                  await toggleSiteStatus(
-                                    userProfile.uid,
-                                    s,
-                                    s.status === 'active' ? 'inactive' : 'active'
-                                  );
-                                  await loadAll();
-                                }}
+                                onClick={() =>
+                                  setPendingToggle({
+                                    kind: 'site',
+                                    label: s.name,
+                                    isActive: s.status === 'active',
+                                    onExecute: async () => {
+                                      if (!userProfile?.uid) return;
+                                      await toggleSiteStatus(
+                                        userProfile.uid,
+                                        s,
+                                        s.status === 'active' ? 'inactive' : 'active'
+                                      );
+                                      await loadAll();
+                                    },
+                                  })
+                                }
                                 className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                               >
                                 <Power className="h-3.5 w-3.5" />
@@ -704,15 +719,22 @@ export const SitesZonesPage: React.FC = () => {
                             <Can module="sitesZones" action="delete">
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  if (!userProfile?.uid) return;
-                                  await toggleZoneStatus(
-                                    userProfile.uid,
-                                    z,
-                                    z.status === 'active' ? 'inactive' : 'active'
-                                  );
-                                  await loadAll();
-                                }}
+                                onClick={() =>
+                                  setPendingToggle({
+                                    kind: 'zone',
+                                    label: z.name,
+                                    isActive: z.status === 'active',
+                                    onExecute: async () => {
+                                      if (!userProfile?.uid) return;
+                                      await toggleZoneStatus(
+                                        userProfile.uid,
+                                        z,
+                                        z.status === 'active' ? 'inactive' : 'active'
+                                      );
+                                      await loadAll();
+                                    },
+                                  })
+                                }
                                 className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                               >
                                 <Power className="h-3.5 w-3.5" />
@@ -790,15 +812,22 @@ export const SitesZonesPage: React.FC = () => {
                             <Can module="sitesZones" action="delete">
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  if (!userProfile?.uid) return;
-                                  await toggleShiftStatus(
-                                    userProfile.uid,
-                                    s,
-                                    s.status === 'active' ? 'inactive' : 'active'
-                                  );
-                                  await loadAll();
-                                }}
+                                onClick={() =>
+                                  setPendingToggle({
+                                    kind: 'shift',
+                                    label: s.name,
+                                    isActive: s.status === 'active',
+                                    onExecute: async () => {
+                                      if (!userProfile?.uid) return;
+                                      await toggleShiftStatus(
+                                        userProfile.uid,
+                                        s,
+                                        s.status === 'active' ? 'inactive' : 'active'
+                                      );
+                                      await loadAll();
+                                    },
+                                  })
+                                }
                                 className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                               >
                                 <Power className="h-3.5 w-3.5" />
@@ -869,15 +898,22 @@ export const SitesZonesPage: React.FC = () => {
                             <Can module="sitesZones" action="delete">
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  if (!userProfile?.uid) return;
-                                  await toggleVehicleTypeStatus(
-                                    userProfile.uid,
-                                    vt,
-                                    vt.status === 'active' ? 'inactive' : 'active'
-                                  );
-                                  await loadAll();
-                                }}
+                                onClick={() =>
+                                  setPendingToggle({
+                                    kind: 'vt',
+                                    label: vt.name,
+                                    isActive: vt.status === 'active',
+                                    onExecute: async () => {
+                                      if (!userProfile?.uid) return;
+                                      await toggleVehicleTypeStatus(
+                                        userProfile.uid,
+                                        vt,
+                                        vt.status === 'active' ? 'inactive' : 'active'
+                                      );
+                                      await loadAll();
+                                    },
+                                  })
+                                }
                                 className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                               >
                                 <Power className="h-3.5 w-3.5" />
@@ -1154,6 +1190,40 @@ export const SitesZonesPage: React.FC = () => {
           />
         </>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingToggle)}
+        title={
+          pendingToggle?.isActive
+            ? `Deactivate ${pendingToggle?.label}?`
+            : `Activate ${pendingToggle?.label}?`
+        }
+        description={
+          pendingToggle?.isActive
+            ? 'Deactivated records are excluded from new roster generation and rate mapping.'
+            : 'Re-enables this record across active routing and scheduling.'
+        }
+        confirmLabel={pendingToggle?.isActive ? 'Deactivate' : 'Activate'}
+        variant={pendingToggle?.isActive ? 'danger' : 'primary'}
+        loading={togglingStatus}
+        onCancel={() => setPendingToggle(null)}
+        onConfirm={async () => {
+          if (!pendingToggle) return;
+          setTogglingStatus(true);
+          try {
+            await pendingToggle.onExecute();
+            setPendingToggle(null);
+          } catch (err) {
+            showToast({
+              variant: 'error',
+              title: 'Status update failed',
+              description: extractFriendlyErrorMessage(err),
+            });
+          } finally {
+            setTogglingStatus(false);
+          }
+        }}
+      />
     </div>
   );
 };

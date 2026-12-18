@@ -356,8 +356,20 @@ export async function flushOfflineTrackPoints(): Promise<number> {
   const remaining: typeof queue = [];
   let flushed = 0;
 
+  const tripStatusCache = new Map<string, string>();
   for (const item of queue) {
     try {
+      let tripStatus = tripStatusCache.get(item.tripId);
+      if (tripStatus === undefined) {
+        const tripSnap = await getDoc(doc(db, 'trips', item.tripId));
+        tripStatus = tripSnap.exists() ? String(tripSnap.data()?.status ?? '') : '';
+        tripStatusCache.set(item.tripId, tripStatus);
+      }
+      if (tripStatus !== 'Dispatched' && tripStatus !== 'In Progress') {
+        // Trip is already completed/cancelled; discard stale queued chunk so queue drains cleanly.
+        continue;
+      }
+
       const ref = doc(db, 'trackPoints', item.id);
       const existing = await getDoc(ref);
       const { actorUid, ...chunkData } = item;

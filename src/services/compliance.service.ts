@@ -25,6 +25,7 @@ import {
   listScopedVehicles,
 } from './fleet.service';
 import { listScopedGuards } from './guards.service';
+import { emitDomainNotification } from './notifications.service';
 import type { ClientRecord, UserRecord, VendorRecord } from '../types/auth';
 import type { DriverRecord, FleetComplianceStatus, VehicleRecord } from '../types/fleet';
 import type { GuardRecord } from '../types/guard';
@@ -353,7 +354,7 @@ export async function loadComplianceWorkspace(
     listScopedDocuments(currentUser),
     listScopedVehicles(currentUser),
     listScopedDrivers(currentUser),
-    listScopedGuards(currentUser),
+    currentUser.orgType === 'client' ? Promise.resolve([]) : listScopedGuards(currentUser),
     listScopedVendors(currentUser),
   ]);
   const { clients } = await listScopedClientsSitesZones(currentUser, vendors);
@@ -1061,16 +1062,39 @@ export async function transitionComplianceDocumentStatus(
     );
 
     let notifiedUsersCount = 0;
-    if (nextStatus === 'Rejected') {
+    if (nextStatus === 'Rejected' || nextStatus === 'Approved') {
       const recipients = await findNotificationRecipientUids(docRecord);
       const label = docRecord.entityLabel || docRecord.entityId;
-      notifiedUsersCount = await createUserNotifications(
-        actorUid,
-        recipients,
-        'COMPLIANCE_REJECTED',
-        `Document "${docRecord.docType}" for ${docRecord.entityType} (${label}) was rejected: ${rejectReason}`,
-        '/compliance'
-      );
+      const recipientObjs = recipients.map((uid) => ({ uid, name: label }));
+      if (nextStatus === 'Rejected') {
+        notifiedUsersCount = await emitDomainNotification({
+          eventType: 'DOC_REJECTED',
+          actorUid,
+          recipients: recipientObjs,
+          vars: {
+            entityLabel: label,
+            docType: docRecord.docType,
+            rejectReason,
+          },
+          link: '/compliance',
+          fallbackTitle: `Document rejected: ${docRecord.docType}`,
+          fallbackMessage: `Document "${docRecord.docType}" for ${docRecord.entityType} (${label}) was rejected: ${rejectReason}`,
+        });
+      } else {
+        notifiedUsersCount = await emitDomainNotification({
+          eventType: 'DOC_APPROVED',
+          actorUid,
+          recipients: recipientObjs,
+          vars: {
+            entityLabel: label,
+            docType: docRecord.docType,
+            expiryDate: docRecord.expiryDate || 'No expiry',
+          },
+          link: '/compliance',
+          fallbackTitle: `Document approved: ${docRecord.docType}`,
+          fallbackMessage: `Document "${docRecord.docType}" for ${docRecord.entityType} (${label}) was verified and approved.`,
+        });
+      }
     }
 
     await writeAuditLog({
@@ -1326,14 +1350,41 @@ export async function runDailyComplianceCheck(
       // Fallback to notifying current user only
     }
 
-    const digestLine = `Daily Compliance Check (${todayIso}): ${expiredAll.length} expired, ${expiring7.length} expiring in ≤7d, ${expiring15.length} in ≤15d, ${expiring30.length} in ≤30d.`;
-    notificationsCreated = await createUserNotifications(
-      actorUid,
-      Array.from(targetUids),
-      'COMPLIANCE_EXPIRY_ALERT',
-      digestLine,
-      '/compliance'
-    );
+    const targetList = Array.from(targetUids).map((uid) => ({ uid, name: 'Compliance Team' }));
+    if (expiredAll.length > 0) {
+      const sample = expiredAll[0];
+      notificationsCreated += await emitDomainNotification({
+        eventType: 'DOC_EXPIRED',
+        actorUid,
+        recipients: targetList,
+        vars: {
+          entityLabel: sample.entityLabel || `${expiredAll.length} entities`,
+          docType: expiredAll.length > 1 ? `${expiredAll.length} compliance document(s)` : sample.docType,
+          expiryDate: sample.expiryDate || todayIso,
+        },
+        link: '/compliance',
+        fallbackTitle: `${expiredAll.length} expired compliance document(s)`,
+        fallbackMessage: `Compliance check (${todayIso}): ${expiredAll.length} document(s) expired across fleet assets.`,
+      });
+    }
+    if (expiring30.length > 0) {
+      const sample = expiring7[0] ?? expiring15[0] ?? expiring30[0];
+      const daysLeft = sample?.expiryDate ? diffDaysFromToday(sample.expiryDate, todayIso) ?? 30 : 30;
+      notificationsCreated += await emitDomainNotification({
+        eventType: 'DOC_EXPIRING',
+        actorUid,
+        recipients: targetList,
+        vars: {
+          entityLabel: sample?.entityLabel || `${expiring30.length} entities`,
+          docType: expiring30.length > 1 ? `${expiring30.length} document(s)` : sample?.docType,
+          expiryDate: sample?.expiryDate || todayIso,
+          daysLeft,
+        },
+        link: '/compliance',
+        fallbackTitle: `${expiring30.length} compliance document(s) expiring soon`,
+        fallbackMessage: `Compliance check (${todayIso}): ${expiring7.length} expiring in ≤7d, ${expiring15.length} in ≤15d, ${expiring30.length} in ≤30d.`,
+      });
+    }
   }
 
   markDailyCheckRunToday(actorUid);

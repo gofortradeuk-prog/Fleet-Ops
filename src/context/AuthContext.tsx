@@ -105,6 +105,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 after: { uid: fbUser.uid, email: emailKey },
               });
             }
+            await writeAuditLog({
+              userId: fbUser.uid,
+              action: 'USER_LOGIN',
+              entity: 'users',
+              entityId: emailKey,
+              after: {
+                email: emailKey,
+                role: data.role,
+                orgType: data.orgType,
+                orgId: data.orgId,
+              },
+            });
           } catch (err) {
             if (!isDriverRoute) {
               handleFirestoreError(err, OperationType.UPDATE, `users/${emailKey}`);

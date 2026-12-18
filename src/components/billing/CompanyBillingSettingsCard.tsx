@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, Save } from 'lucide-react';
+import { Building2, ImagePlus, Save, Trash2 } from 'lucide-react';
+import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
+import { storage } from '../../config/firebase';
 import { useToast } from '../../context/ToastContext';
 import { DEFAULT_COMPANY_BILLING_SETTINGS, extractGstinStateCode } from '../../lib/billingMath';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
@@ -24,6 +26,7 @@ export const CompanyBillingSettingsCard: React.FC<CompanyBillingSettingsCardProp
   const { showToast } = useToast();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
 
   const [form, setForm] = useState(() => ({
     ...DEFAULT_COMPANY_BILLING_SETTINGS,
@@ -70,9 +73,70 @@ export const CompanyBillingSettingsCard: React.FC<CompanyBillingSettingsCardProp
     };
   }, []);
 
+  const handleUploadLogo = async (file: File) => {
+    if (!canEdit) return;
+    if (!file.type.startsWith('image/')) {
+      showToast({ variant: 'error', title: 'Select an image file (PNG, JPG, WEBP)' });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      showToast({ variant: 'error', title: 'Logo image must be under 5 MB' });
+      return;
+    }
+    setUploadingLogo(true);
+    try {
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const path = `company/logo_${Date.now()}_${safeName}`;
+      const sRef = storageRef(storage, path);
+      await uploadBytes(sRef, file, { contentType: file.type });
+      const url = await getDownloadURL(sRef);
+      setForm((p) => ({ ...p, logoUrl: url }));
+      showToast({
+        variant: 'success',
+        title: 'Logo uploaded',
+        description: 'Click "Save Billing Profile" to publish on invoices.',
+      });
+    } catch (err) {
+      showToast({
+        variant: 'error',
+        title: 'Logo upload failed',
+        description: extractFriendlyErrorMessage(err),
+      });
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
+    const cleanGstin = form.gstin.trim().toUpperCase();
+    const cleanPan = form.pan.trim().toUpperCase();
+    const cleanIfsc = form.ifsc.trim().toUpperCase();
+    if (cleanGstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(cleanGstin)) {
+      showToast({
+        variant: 'error',
+        title: 'Invalid GSTIN format',
+        description: 'Expected 15-character Indian GSTIN (e.g. 29AAACF1234A1Z5).',
+      });
+      return;
+    }
+    if (cleanPan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanPan)) {
+      showToast({
+        variant: 'error',
+        title: 'Invalid PAN format',
+        description: 'Expected 10-character PAN (e.g. AAACF1234A).',
+      });
+      return;
+    }
+    if (cleanIfsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanIfsc)) {
+      showToast({
+        variant: 'error',
+        title: 'Invalid IFSC code',
+        description: 'Expected 11-character IFSC (e.g. HDFC0000123).',
+      });
+      return;
+    }
     setSaving(true);
     try {
       const saved = await saveCompanyBillingSettings(form, currentUser);
@@ -231,15 +295,51 @@ export const CompanyBillingSettingsCard: React.FC<CompanyBillingSettingsCardProp
           />
         </div>
         <div>
-          <label className="block font-medium text-slate-700">Company Logo URL (Optional)</label>
-          <input
-            type="url"
-            disabled={!canEdit}
-            value={form.logoUrl ?? ''}
-            placeholder="https://..."
-            onChange={(e) => setForm((p) => ({ ...p, logoUrl: e.target.value }))}
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5"
-          />
+          <label className="block font-medium text-slate-700">Company Logo (Upload or URL)</label>
+          <div className="mt-1 flex items-center gap-2">
+            {form.logoUrl && (
+              <img
+                src={form.logoUrl}
+                alt="Company logo"
+                className="h-8 w-8 rounded border border-slate-200 object-contain bg-white"
+              />
+            )}
+            <input
+              type="url"
+              disabled={!canEdit}
+              value={form.logoUrl ?? ''}
+              placeholder="https://..."
+              onChange={(e) => setForm((p) => ({ ...p, logoUrl: e.target.value }))}
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5"
+            />
+            {canEdit && (
+              <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50">
+                <ImagePlus className="h-3.5 w-3.5" />
+                {uploadingLogo ? '…' : 'Upload'}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  disabled={uploadingLogo}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleUploadLogo(f);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
+            {canEdit && form.logoUrl && (
+              <button
+                type="button"
+                onClick={() => setForm((p) => ({ ...p, logoUrl: '' }))}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-400 hover:text-rose-600"
+                title="Remove logo"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div>

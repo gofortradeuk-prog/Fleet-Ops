@@ -15,6 +15,10 @@ import {
 import { db } from '../config/firebase';
 import { buildCreateAuditFields, buildUpdateAuditFields, writeAuditLog } from '../lib/auditFields';
 import { haversineKm, makeDistanceKey } from '../lib/rosterEngine';
+import {
+  emitDomainNotification,
+  listActivePortalUsersForOrgs,
+} from './notifications.service';
 import type { ClientRecord, UserRecord } from '../types/auth';
 import type {
   CabOperationalStatus,
@@ -1249,6 +1253,29 @@ export async function allocateTripToFreeCab(params: {
       freeCabEventId: freeCabEvent?.id ?? null,
     },
   });
+
+  void listActivePortalUsersForOrgs({
+    includePlatformAdmins: true,
+    clientId: trip.clientId,
+    vendorIds: [vendorId, ...(subVendorId ? [subVendorId] : [])],
+  }).then((recipients) =>
+    emitDomainNotification({
+      eventType: 'TRIP_ALLOCATED',
+      actorUid,
+      recipients: recipients.map((u) => ({ uid: u.uid, name: u.name || u.email })),
+      vars: {
+        tripCode: trip.routeCode ?? trip.id,
+        cabRegNo: vehicle.regNo,
+        driverName: driver.name,
+        date: trip.date,
+        shiftName: trip.shiftTime || trip.shiftId,
+      },
+      link: '/control-desk',
+      fallbackTitle: `Trip ${trip.routeCode ?? trip.id} allocated to ${vehicle.regNo}`,
+      fallbackMessage: `Free cab ${vehicle.regNo} (${driver.name}) allocated to ${trip.routeCode ?? trip.id}.`,
+      excludeActor: true,
+    })
+  );
 }
 
 export async function applyNoRosterDirective(params: {

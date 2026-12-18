@@ -6,12 +6,14 @@ import {
   CalendarClock,
   Car,
   Check,
+  CheckCheck,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
   CreditCard,
   FileBarChart2,
   GitBranch,
+  History,
   LayoutDashboard,
   LogOut,
   MapPin,
@@ -23,6 +25,7 @@ import {
   Settings,
   Shield,
   ShieldCheck,
+  SlidersHorizontal,
   Truck,
   UserCheck,
   Users,
@@ -36,8 +39,13 @@ import {
   hasDailyCheckRunToday,
   runDailyComplianceCheck,
 } from '../../services/compliance.service';
-import { listUserNotifications, markNotificationRead } from '../../services/users.service';
+import {
+  markAllNotificationsRead,
+  markNotificationRead,
+  subscribeUserNotifications,
+} from '../../services/notifications.service';
 import type { AppModule, NotificationRecord } from '../../types/auth';
+import { NOTIFICATION_EVENT_META, type NotificationEventType } from '../../types/notifications';
 import { SupervisorAlertHost } from '../controlDesk/SupervisorAlertHost';
 
 const MODULE_ICONS: Record<AppModule, React.ComponentType<{ className?: string }>> = {
@@ -79,12 +87,17 @@ export const AppShell: React.FC = () => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [loadingNotifs, setLoadingNotifs] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
 
+  const isAdminViewer =
+    userProfile?.role === 'SUPER_ADMIN' || userProfile?.role === 'ADMIN';
+
   const visibleNavItems = NAV_ITEMS.filter((item) => {
     if (!userProfile) return false;
+    if (item.path === '/audit-logs') return isAdminViewer;
     if (userProfile.role === 'SUPER_ADMIN') return true;
     return Boolean(userProfile.permissions?.[item.module]?.view);
   });
@@ -100,37 +113,29 @@ export const AppShell: React.FC = () => {
   useEffect(() => {
     const currentUid = userProfile?.uid;
     if (!currentUid) return;
-    let cancelled = false;
 
-    const loadAndSchedule = async () => {
-      const canCheckCompliance =
-        userProfile.role === 'SUPER_ADMIN' ||
-        Boolean(userProfile.permissions?.compliance?.view);
+    const canCheckCompliance =
+      userProfile.role === 'SUPER_ADMIN' ||
+      Boolean(userProfile.permissions?.compliance?.view);
 
-      if (canCheckCompliance && !hasDailyCheckRunToday(currentUid)) {
-        try {
-          await runDailyComplianceCheck(userProfile);
-        } catch {
-          // Non-blocking background daily compliance sweep
-        }
+    if (canCheckCompliance && !hasDailyCheckRunToday(currentUid)) {
+      void runDailyComplianceCheck(userProfile).catch(() => undefined);
+    }
+
+    setLoadingNotifs(true);
+    const unsub = subscribeUserNotifications(
+      currentUid,
+      (items) => {
+        setNotifications(items);
+        setLoadingNotifs(false);
+      },
+      () => {
+        setLoadingNotifs(false);
       }
-
-      if (cancelled) return;
-      setLoadingNotifs(true);
-      try {
-        const items = await listUserNotifications(currentUid);
-        if (!cancelled) setNotifications(items);
-      } catch {
-        // Silent fallback on notification load so shell remains responsive
-      } finally {
-        if (!cancelled) setLoadingNotifs(false);
-      }
-    };
-
-    void loadAndSchedule();
+    );
 
     return () => {
-      cancelled = true;
+      unsub();
     };
   }, [userProfile]);
 
@@ -144,7 +149,10 @@ export const AppShell: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadNotifications = notifications.filter((n) => !n.read);
+  const unreadCount = unreadNotifications.length;
+  const displayedNotifications =
+    notifFilter === 'unread' ? unreadNotifications : notifications;
 
   const handleMarkRead = async (notif: NotificationRecord) => {
     if (!userProfile?.uid || notif.read) return;
@@ -158,6 +166,30 @@ export const AppShell: React.FC = () => {
         variant: 'error',
         title: 'Could not update notification',
       });
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    if (!userProfile?.uid || unreadNotifications.length === 0) return;
+    try {
+      const ids = unreadNotifications.map((n) => n.id);
+      await markAllNotificationsRead(userProfile.uid, ids);
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    } catch {
+      showToast({
+        variant: 'error',
+        title: 'Could not mark notifications read',
+      });
+    }
+  };
+
+  const handleOpenNotification = async (notif: NotificationRecord) => {
+    if (!notif.read) {
+      await handleMarkRead(notif);
+    }
+    setNotifOpen(false);
+    if (notif.link && notif.link.startsWith('/')) {
+      navigate(notif.link);
     }
   };
 
@@ -229,7 +261,11 @@ export const AppShell: React.FC = () => {
               <ul className="space-y-0.5">
                 {items.map((item) => {
                   const Icon =
-                    item.path === '/tracking' ? Navigation : MODULE_ICONS[item.module];
+                    item.path === '/tracking'
+                      ? Navigation
+                      : item.path === '/audit-logs'
+                      ? History
+                      : MODULE_ICONS[item.module];
                   return (
                     <li key={item.path}>
                       <NavLink
@@ -346,46 +382,115 @@ export const AppShell: React.FC = () => {
               </button>
 
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 rounded-xl border border-slate-200 bg-white shadow-lg z-50">
+                <div className="absolute right-0 mt-2 w-96 max-w-[92vw] rounded-xl border border-slate-200 bg-white shadow-xl z-50">
                   <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-                    <span className="text-sm font-semibold text-slate-900">Notifications</span>
-                    <span className="text-xs text-slate-500 tabular-nums">
-                      {unreadCount} unread
-                    </span>
+                    <div>
+                      <span className="text-sm font-semibold text-slate-900">Notifications</span>
+                      <span className="ml-2 text-xs text-slate-500 tabular-nums">
+                        {unreadCount} unread
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleMarkAllRead()}
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-blue-600 hover:bg-blue-50"
+                        >
+                          <CheckCheck className="h-3.5 w-3.5" />
+                          Mark all read
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifOpen(false);
+                          navigate('/settings?tab=notifications');
+                        }}
+                        className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        title="Notification preferences"
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                  <div className="flex border-b border-slate-100 px-4 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setNotifFilter('all')}
+                      className={`border-b-2 px-2 py-2 font-medium transition-colors ${
+                        notifFilter === 'all'
+                          ? 'border-blue-600 text-blue-600'
+                          : 'border-transparent text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      All ({notifications.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNotifFilter('unread')}
+                      className={`ml-3 border-b-2 px-2 py-2 font-medium transition-colors ${
+                        notifFilter === 'unread'
+                          ? 'border-blue-600 text-blue-600'
+                          : 'border-transparent text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      Unread ({unreadCount})
+                    </button>
+                  </div>
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
                     {loadingNotifs ? (
                       <div className="p-4 text-center text-xs text-slate-500">
                         Loading notifications…
                       </div>
-                    ) : notifications.length === 0 ? (
+                    ) : displayedNotifications.length === 0 ? (
                       <div className="p-6 text-center text-xs text-slate-500">
-                        No notifications yet.
+                        {notifFilter === 'unread'
+                          ? 'You are all caught up.'
+                          : 'No notifications yet.'}
                       </div>
                     ) : (
-                      notifications.map((n) => (
-                        <div
-                          key={n.id}
-                          className={`flex items-start justify-between gap-2 px-4 py-3 text-xs ${
-                            n.read ? 'bg-white text-slate-600' : 'bg-blue-50/40 text-slate-900'
-                          }`}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <p className="font-medium">{n.message}</p>
-                            <p className="mt-1 text-[11px] text-slate-400">{n.type}</p>
-                          </div>
-                          {!n.read && (
+                      displayedNotifications.map((n) => {
+                        const meta =
+                          NOTIFICATION_EVENT_META[
+                            (n.eventType || n.type) as NotificationEventType
+                          ];
+                        return (
+                          <div
+                            key={n.id}
+                            className={`flex items-start justify-between gap-2 px-4 py-3 text-xs transition-colors ${
+                              n.read ? 'bg-white text-slate-600' : 'bg-blue-50/40 text-slate-900'
+                            }`}
+                          >
                             <button
                               type="button"
-                              onClick={() => handleMarkRead(n)}
-                              className="shrink-0 rounded p-1 text-blue-600 hover:bg-blue-100"
-                              title="Mark as read"
+                              onClick={() => void handleOpenNotification(n)}
+                              className="min-w-0 flex-1 text-left hover:opacity-90"
                             >
-                              <Check className="h-3.5 w-3.5" />
+                              {n.title && (
+                                <p className="font-semibold text-slate-900 truncate">{n.title}</p>
+                              )}
+                              <p className={n.title ? 'mt-0.5 text-slate-700' : 'font-medium'}>
+                                {n.message}
+                              </p>
+                              <p className="mt-1 text-[11px] text-slate-400">
+                                {meta?.label || n.type}
+                                {n.link ? ' · Click to open' : ''}
+                              </p>
                             </button>
-                          )}
-                        </div>
-                      ))
+                            {!n.read && (
+                              <button
+                                type="button"
+                                onClick={() => void handleMarkRead(n)}
+                                className="shrink-0 rounded p-1 text-blue-600 hover:bg-blue-100"
+                                title="Mark as read"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
                     )}
                   </div>
                 </div>

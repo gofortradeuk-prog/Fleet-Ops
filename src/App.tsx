@@ -8,6 +8,7 @@ import { NAV_ITEMS } from './config/navigation';
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { LoginPage } from './pages/auth/LoginPage';
+import { AuditLogsPage } from './pages/auditLogs/AuditLogsPage';
 import { BillingPage } from './pages/billing/BillingPage';
 import { CabStatementsPage } from './pages/billing/CabStatementsPage';
 import { CompliancePage } from './pages/compliance/CompliancePage';
@@ -34,15 +35,23 @@ import { PublicTrackCabPage } from './pages/tracking/PublicTrackCabPage';
 import { TripsPage } from './pages/trips/TripsPage';
 import { UsersPage } from './pages/users/UsersPage';
 import { VendorsPage } from './pages/vendors/VendorsPage';
+import { resolveRuntimeMapsApiKey } from './services/mapsConfig.service';
 
-const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() ?? '';
+const ENV_MAPS_API_KEY =
+  (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() ?? '';
 
 export default function App() {
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [mapsApiKey, setMapsApiKey] = useState(ENV_MAPS_API_KEY);
 
   useEffect(() => {
     const handleQuotaExceeded = () => setMapsQuotaExceeded(true);
     window.addEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+    if (!ENV_MAPS_API_KEY) {
+      void resolveRuntimeMapsApiKey().then((k) => {
+        if (k) setMapsApiKey(k);
+      });
+    }
     return () => window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
   }, []);
 
@@ -270,6 +279,14 @@ export default function App() {
             }
           />
           <Route
+            path="/audit-logs"
+            element={
+              <ProtectedRoute module="settings" action="view">
+                <AuditLogsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/users"
             element={
               <ProtectedRoute module="users" action="view">
@@ -301,9 +318,9 @@ export default function App() {
     <ErrorBoundary>
       <ToastProvider>
         <AuthProvider>
-          {MAPS_API_KEY ? (
+          {mapsApiKey ? (
             <APIProvider
-              apiKey={MAPS_API_KEY}
+              apiKey={mapsApiKey}
               libraries={['marker', 'places', 'routes', 'maps']}
               language="en"
               region="IN"

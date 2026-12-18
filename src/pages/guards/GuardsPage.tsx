@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Can } from '../../components/auth/Can';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
@@ -78,6 +79,8 @@ export const GuardsPage: React.FC = () => {
   const [documents, setDocuments] = useState<VendorDocumentRecord[]>([]);
   const [docTypes, setDocTypes] = useState<ComplianceDocTypeRecord[]>([]);
   const [availability, setAvailability] = useState<FleetAvailabilityRecord[]>([]);
+  const [pendingStatusGuard, setPendingStatusGuard] = useState<GuardRecord | null>(null);
+  const [togglingStatus, setTogglingStatus] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -834,7 +837,7 @@ export const GuardsPage: React.FC = () => {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => void handleToggleStatus(g)}
+                                onClick={() => setPendingStatusGuard(g)}
                                 className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100"
                                 title={g.status === 'Active' ? 'Deactivate' : 'Activate'}
                               >
@@ -1548,6 +1551,34 @@ export const GuardsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingStatusGuard)}
+        title={
+          pendingStatusGuard?.status === 'Active'
+            ? `Deactivate guard ${pendingStatusGuard?.name}?`
+            : `Activate guard ${pendingStatusGuard?.name}?`
+        }
+        description={
+          pendingStatusGuard?.status === 'Active'
+            ? 'Deactivated guards cannot be assigned to night escort routes.'
+            : 'Re-enables this guard for night route assignment when compliance documents are valid.'
+        }
+        confirmLabel={pendingStatusGuard?.status === 'Active' ? 'Deactivate' : 'Activate'}
+        variant={pendingStatusGuard?.status === 'Active' ? 'danger' : 'primary'}
+        loading={togglingStatus}
+        onCancel={() => setPendingStatusGuard(null)}
+        onConfirm={async () => {
+          if (!pendingStatusGuard) return;
+          setTogglingStatus(true);
+          try {
+            await handleToggleStatus(pendingStatusGuard);
+            setPendingStatusGuard(null);
+          } finally {
+            setTogglingStatus(false);
+          }
+        }}
+      />
     </div>
   );
 };

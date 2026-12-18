@@ -205,37 +205,6 @@ export async function listScopedGuards(currentUser: UserRecord): Promise<GuardRe
         .sort((a, b) => a.name.localeCompare(b.name));
     }
 
-    if (currentUser.orgType === 'client') {
-      const [ownClientSnap, assignedSnap, globalSnap] = await Promise.all([
-        getDocs(
-          query(
-            collection(db, 'guards'),
-            where('suppliedBy', '==', 'Client'),
-            where('supplierId', '==', currentUser.orgId),
-            limit(200)
-          )
-        ),
-        getDocs(
-          query(
-            collection(db, 'guards'),
-            where('assignedClientIds', 'array-contains', currentUser.orgId),
-            limit(300)
-          )
-        ),
-        getDocs(
-          query(collection(db, 'guards'), where('assignedClientIds', '==', []), limit(300))
-        ),
-      ]);
-      const merged = new Map<string, GuardRecord>();
-      for (const snap of [ownClientSnap, assignedSnap, globalSnap]) {
-        snap.forEach((d) => {
-          const item = d.data() as GuardRecord;
-          if (!item.isDeleted) merged.set(item.id, item);
-        });
-      }
-      return Array.from(merged.values()).sort((a, b) => a.name.localeCompare(b.name));
-    }
-
     return [];
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'guards');

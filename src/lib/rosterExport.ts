@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { RosterRecord } from '../types/roster';
+import { maskPhoneNumber } from '../services/employees.service';
 
 export function exportRosterToExcel(params: {
   roster: RosterRecord;
@@ -9,8 +10,16 @@ export function exportRosterToExcel(params: {
   siteName: string;
   shiftName: string;
   vendorNamesById: Record<string, string>;
+  maskEmployeePhones?: boolean;
 }): void {
-  const { roster, clientName, siteName, shiftName, vendorNamesById } = params;
+  const {
+    roster,
+    clientName,
+    siteName,
+    shiftName,
+    vendorNamesById,
+    maskEmployeePhones = false,
+  } = params;
 
   const routeSummaryRows = roster.routes.map((r) => ({
     'Route Code': r.code,
@@ -54,7 +63,7 @@ export function exportRosterToExcel(params: {
       'Employee ID': s.employeeId,
       'Employee Name': s.employeeName,
       'Gender': s.gender,
-      'Phone': s.phone,
+      'Phone': maskEmployeePhones ? maskPhoneNumber(s.phone) : s.phone,
       'Zone': s.zoneName,
       'Pickup / Drop Point': s.address,
       'Detour (km)': s.detourKm,

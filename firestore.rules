@@ -18,6 +18,20 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isCreateAudit() {
+      return incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedBy == request.auth.uid;
+    }
+
+    function isUpdateAudit() {
+      return incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
@@ -383,10 +397,7 @@ service cloud.firestore {
       allow create: if isVerifiedUser()
         && isValidEmailDocId(userEmail)
         && isValidUserPayload(incoming(), userEmail)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && (
           // Action A: First-run atomic Super Admin bootstrap
           (
@@ -413,10 +424,7 @@ service cloud.firestore {
         && isValidEmailDocId(userEmail)
         && isValidUserPayload(incoming(), userEmail)
         && incoming().email == existing().email
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           // Action A: First-login UID link & login metadata by the user themselves
           (
@@ -469,6 +477,8 @@ service cloud.firestore {
       allow get: if isValidId(settingId)
         && (
           settingId == 'driverApp'
+          || (isSignedIn() && settingId == 'integrations')
+          || (isCallerActive() && settingId in ['notificationTemplates', 'company'])
           || (isVerifiedUser() && (settingId == 'bootstrap' || hasModulePermission('settings', 'view') || (settingId == 'company' && hasModulePermission('billing', 'view'))))
         );
 
@@ -476,10 +486,7 @@ service cloud.firestore {
 
       allow create: if isVerifiedUser()
         && isValidId(settingId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && (
           (
             settingId == 'bootstrap'
@@ -547,10 +554,7 @@ service cloud.firestore {
               ])
               && incoming().enableDriverPhoneOtp is bool)
         )
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid;
+        && isUpdateAudit();
 
       allow delete: if false;
     }
@@ -610,19 +614,7 @@ service cloud.firestore {
     }
 
     match /clients/{clientId} {
-      allow get: if isValidId(clientId)
-        && (
-          isCompliantActiveDriver()
-          || (isCallerActive()
-              && (
-                isPlatformAdmin()
-                || (callerDoc().orgType == 'platform' && (hasPerm('clients', 'view') || hasPerm('sitesZones', 'view') || hasPerm('users', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('rateCards', 'view') || hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('compliance', 'view') || hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('settings', 'view')))
-                || (callerDoc().orgType == 'client' && callerDoc().orgId == clientId)
-                || isVendorAssignedToClient(clientId)
-              ))
-        );
-
-      allow list: if isCompliantActiveDriver()
+      allow read: if isCompliantActiveDriver()
         || (isCallerActive()
             && (
               isPlatformAdmin()
@@ -634,10 +626,7 @@ service cloud.firestore {
       allow create: if isCallerActive()
         && isValidId(clientId)
         && isValidClient(incoming(), clientId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && callerDoc().orgType == 'platform'
         && (hasPerm('clients', 'create') || (isPlatformAdmin() && hasPerm('users', 'create')));
 
@@ -645,10 +634,7 @@ service cloud.firestore {
         && isValidId(clientId)
         && isValidClient(incoming(), clientId)
         && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && callerDoc().orgType == 'platform'
         && (
           hasPerm('clients', 'edit')
@@ -713,14 +699,7 @@ service cloud.firestore {
     }
 
     match /sites/{siteId} {
-      allow get: if isValidId(siteId)
-        && (
-          isCompliantActiveDriver()
-          || (isClientMasterReadable(existing().clientId)
-              && (hasPerm('sitesZones', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('rateCards', 'view') || hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view')))
-        );
-
-      allow list: if isCompliantActiveDriver()
+      allow read: if isCompliantActiveDriver()
         || (isClientMasterReadable(existing().clientId)
             && (hasPerm('sitesZones', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('rateCards', 'view') || hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view')));
 
@@ -728,10 +707,7 @@ service cloud.firestore {
         && isValidId(siteId)
         && isValidSite(incoming(), siteId)
         && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && hasPerm('sitesZones', 'create')
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId));
 
@@ -740,10 +716,7 @@ service cloud.firestore {
         && isValidSite(incoming(), siteId)
         && incoming().id == existing().id
         && incoming().clientId == existing().clientId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           hasPerm('sitesZones', 'edit')
           || (hasPerm('sitesZones', 'delete') && isStatusToggleOnly())
@@ -810,21 +783,14 @@ service cloud.firestore {
     }
 
     match /zones/{zoneId} {
-      allow get: if isValidId(zoneId)
-        && isClientMasterReadable(existing().clientId)
-        && (hasPerm('sitesZones', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('employees', 'view') || hasPerm('rateCards', 'view') || hasPerm('vehicles', 'view') || hasPerm('roster', 'view') || hasPerm('billing', 'view'));
-
-      allow list: if isClientMasterReadable(existing().clientId)
+      allow read: if isClientMasterReadable(existing().clientId)
         && (hasPerm('sitesZones', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('employees', 'view') || hasPerm('rateCards', 'view') || hasPerm('vehicles', 'view') || hasPerm('roster', 'view') || hasPerm('billing', 'view'));
 
       allow create: if isCallerActive()
         && isValidId(zoneId)
         && isValidZone(incoming(), zoneId)
         && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && hasPerm('sitesZones', 'create')
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId));
 
@@ -833,10 +799,7 @@ service cloud.firestore {
         && isValidZone(incoming(), zoneId)
         && incoming().id == existing().id
         && incoming().clientId == existing().clientId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           hasPerm('sitesZones', 'edit')
           || (hasPerm('sitesZones', 'delete') && isStatusToggleOnly())
@@ -901,25 +864,15 @@ service cloud.firestore {
     }
 
     match /shifts/{shiftId} {
-      allow get: if isValidId(shiftId)
-        && (
-          isCompliantActiveDriver()
-          || (isClientMasterReadable(existing().clientId)
-              && (hasPerm('sitesZones', 'view') || hasPerm('rateCards', 'view') || hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view')))
-        );
-
-      allow list: if isCompliantActiveDriver()
+      allow read: if isCompliantActiveDriver()
         || (isClientMasterReadable(existing().clientId)
-            && (hasPerm('sitesZones', 'view') || hasPerm('rateCards', 'view') || hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view')));
+            && (hasPerm('sitesZones', 'view') || hasPerm('rateCards', 'view') || hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view') || hasPerm('billing', 'view')));
 
       allow create: if isCallerActive()
         && isValidId(shiftId)
         && isValidShift(incoming(), shiftId)
         && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && hasPerm('sitesZones', 'create')
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId));
 
@@ -928,10 +881,7 @@ service cloud.firestore {
         && isValidShift(incoming(), shiftId)
         && incoming().id == existing().id
         && incoming().clientId == existing().clientId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           hasPerm('sitesZones', 'edit')
           || (hasPerm('sitesZones', 'delete') && isStatusToggleOnly())
@@ -990,8 +940,7 @@ service cloud.firestore {
     }
 
     match /vehicleTypes/{vehicleTypeId} {
-      allow get: if isValidId(vehicleTypeId)
-        && existing().isDeleted == false
+      allow read: if existing().isDeleted == false
         && (
           isCompliantActiveDriver()
           || (isCallerActive()
@@ -1001,19 +950,7 @@ service cloud.firestore {
                 || hasPerm('rateCards', 'view')
                 || hasPerm('roster', 'view')
                 || hasPerm('trips', 'view')
-              ))
-        );
-
-      allow list: if existing().isDeleted == false
-        && (
-          isCompliantActiveDriver()
-          || (isCallerActive()
-              && (
-                hasPerm('sitesZones', 'view')
-                || hasPerm('vehicles', 'view')
-                || hasPerm('rateCards', 'view')
-                || hasPerm('roster', 'view')
-                || hasPerm('trips', 'view')
+                || hasPerm('billing', 'view')
               ))
         );
 
@@ -1021,10 +958,7 @@ service cloud.firestore {
         && isValidId(vehicleTypeId)
         && isValidVehicleType(incoming(), vehicleTypeId)
         && callerDoc().orgType == 'platform'
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && hasPerm('sitesZones', 'create');
 
       allow update: if isCallerActive()
@@ -1032,10 +966,7 @@ service cloud.firestore {
         && isValidVehicleType(incoming(), vehicleTypeId)
         && callerDoc().orgType == 'platform'
         && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           hasPerm('sitesZones', 'edit')
           || (hasPerm('sitesZones', 'delete') && isStatusToggleOnly())
@@ -1136,10 +1067,7 @@ service cloud.firestore {
       allow create: if isCallerActive()
         && isValidId(vendorId)
         && isValidVendor(incoming(), vendorId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && (
           (incoming().level == 'vendor'
               && callerDoc().orgType == 'platform'
@@ -1157,10 +1085,7 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().level == existing().level
         && incoming().parentVendorId == existing().parentVendorId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           (callerDoc().orgType == 'platform'
               && (
@@ -1271,31 +1196,18 @@ service cloud.firestore {
         || (callerDoc().orgType == 'vendor'
             && (data.ownerVendorId == callerDoc().orgId || data.parentVendorId == callerDoc().orgId))
         || (callerDoc().orgType == 'subvendor'
-            && data.ownerVendorId == callerDoc().orgId)
-        || (callerDoc().orgType == 'client'
-            && data.entityType == 'guard'
             && data.ownerVendorId == callerDoc().orgId);
     }
 
     match /documents/{docId} {
-      allow get: if isValidId(docId) && (
-        (isCallerActive() && isDocumentInCallerScope(existing()))
-        || (hasVerifiedDriverSession()
-            && existing().entityType == 'driver'
-            && existing().entityId == activeDriverId())
-      );
-
-      allow list: if (isCallerActive() && isDocumentInCallerScope(existing()))
+      allow read: if (isCallerActive() && isDocumentInCallerScope(existing()))
         || (hasVerifiedDriverSession()
             && existing().entityType == 'driver'
             && existing().entityId == activeDriverId());
 
       allow create: if isValidId(docId)
         && isValidDocumentRecord(incoming(), docId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && (
           (
             hasVerifiedDriverSession()
@@ -1348,11 +1260,6 @@ service cloud.firestore {
                       || hasPerm('drivers', 'edit')
                       || hasPerm('guards', 'create')
                       || hasPerm('guards', 'edit')))
-              || (callerDoc().orgType == 'client'
-                  && incoming().entityType == 'guard'
-                  && incoming().status in ['Uploaded', 'Pending']
-                  && incoming().ownerVendorId == callerDoc().orgId
-                  && (hasPerm('guards', 'create') || hasPerm('guards', 'edit')))
             )
           )
         );
@@ -1364,10 +1271,7 @@ service cloud.firestore {
         && incoming().entityType == existing().entityType
         && incoming().entityId == existing().entityId
         && incoming().ownerVendorId == existing().ownerVendorId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           (callerDoc().orgType == 'platform'
               && (hasPerm('vendors', 'approve')
@@ -1466,10 +1370,7 @@ service cloud.firestore {
             || hasPerm('compliance', 'edit')
             || hasPerm('settings', 'create')
             || hasPerm('settings', 'edit'))
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isCallerActive()
         && isValidId(docTypeId)
@@ -1479,10 +1380,7 @@ service cloud.firestore {
             || (hasPerm('compliance', 'delete') && isStatusToggleOnly())
             || hasPerm('settings', 'edit'))
         && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid;
+        && isUpdateAudit();
 
       allow delete: if false;
     }
@@ -1540,6 +1438,8 @@ service cloud.firestore {
           'effectiveTo',
           'status',
           'remarks',
+          'billingModel',
+          'monthlyPackage',
           'pricingMode',
           'distanceSlabs',
           'extraPerKm',
@@ -1566,6 +1466,8 @@ service cloud.firestore {
         && (!('effectiveTo' in data) || (data.effectiveTo is string && data.effectiveTo.size() <= 32))
         && data.status in ['Draft', 'Active', 'Expired', 'Archived', 'active', 'inactive']
         && (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 500))
+        && (!('billingModel' in data) || data.billingModel in ['PER_TRIP_ZONE', 'MONTHLY_FIXED_PACKAGE'])
+        && (!('monthlyPackage' in data) || data.monthlyPackage == null || (data.monthlyPackage is map && data.monthlyPackage.size() <= 6))
         && (!('pricingMode' in data) || data.pricingMode in ['ZONE_FIXED', 'DISTANCE_SLAB'])
         && (!('distanceSlabs' in data) || (data.distanceSlabs is list && data.distanceSlabs.size() <= 50))
         && (!('extraPerKm' in data) || (data.extraPerKm is number && data.extraPerKm >= 0))
@@ -1585,10 +1487,7 @@ service cloud.firestore {
         && isValidId(rateCardId)
         && isValidRateCard(incoming(), rateCardId)
         && hasPerm('rateCards', 'create')
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && (
           incoming().status == 'Draft'
           || (incoming().status == 'Active' && (hasPerm('rateCards', 'approve') || hasPerm('rateCards', 'create')))
@@ -1612,10 +1511,7 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().type == existing().type
         && incoming().partyId == existing().partyId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           // Draft cards may be edited or activated
           existing().status == 'Draft'
@@ -1751,17 +1647,10 @@ service cloud.firestore {
     }
 
     match /vehicles/{vehicleId} {
-      allow get: if isValidId(vehicleId) && (
-        isVehicleAccessibleToDriver(existing())
+      allow read: if isVehicleAccessibleToDriver(existing())
         || (isCallerActive()
             && isVendorAssetInScope(existing())
-            && (hasPerm('vehicles', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view') || hasPerm('controlDesk', 'view')))
-      );
-
-      allow list: if isVehicleAccessibleToDriver(existing())
-        || (isCallerActive()
-            && isVendorAssetInScope(existing())
-            && (hasPerm('vehicles', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view') || hasPerm('controlDesk', 'view')));
+            && (hasPerm('vehicles', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view') || hasPerm('controlDesk', 'view') || hasPerm('billing', 'view')));
 
       allow create: if isCallerActive()
         && isValidId(vehicleId)
@@ -1769,18 +1658,12 @@ service cloud.firestore {
         && hasPerm('vehicles', 'create')
         && exists(vendorDocPath(incoming().ownerVendorId))
         && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isValidId(vehicleId)
         && isValidVehicle(incoming(), vehicleId)
         && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           (
             isVehicleAccessibleToDriver(existing())
@@ -1896,17 +1779,10 @@ service cloud.firestore {
     }
 
     match /drivers/{driverId} {
-      allow get: if isValidId(driverId) && (
-        matchesCallerDriverDoc(existing())
+      allow read: if matchesCallerDriverDoc(existing())
         || (isCallerActive()
             && isVendorAssetInScope(existing())
-            && (hasPerm('drivers', 'view') || hasPerm('vehicles', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view')))
-      );
-
-      allow list: if matchesCallerDriverDoc(existing())
-        || (isCallerActive()
-            && isVendorAssetInScope(existing())
-            && (hasPerm('drivers', 'view') || hasPerm('vehicles', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view')));
+            && (hasPerm('drivers', 'view') || hasPerm('vehicles', 'view') || hasPerm('vendors', 'view') || hasPerm('subVendors', 'view') || hasPerm('compliance', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view') || hasPerm('billing', 'view')));
 
       allow create: if isCallerActive()
         && isValidId(driverId)
@@ -1914,18 +1790,12 @@ service cloud.firestore {
         && hasPerm('drivers', 'create')
         && exists(vendorDocPath(incoming().ownerVendorId))
         && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isValidId(driverId)
         && isValidDriver(incoming(), driverId)
         && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           (
             isCompliantActiveDriver()
@@ -2014,24 +1884,14 @@ service cloud.firestore {
     }
 
     match /driverVehicleMappings/{mappingId} {
-      allow get: if isValidId(mappingId) && (
-        (isCompliantActiveDriver() && existing().driverId == activeDriverId())
-        || (isCallerActive()
-            && isVendorAssetInScope(existing())
-            && (hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('trips', 'view')))
-      );
-
-      allow list: if (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+      allow read: if (isCompliantActiveDriver() && existing().driverId == activeDriverId())
         || (isCallerActive()
             && isVendorAssetInScope(existing())
             && (hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('trips', 'view')));
 
       allow create: if isValidId(mappingId)
         && isValidDriverVehicleMapping(incoming(), mappingId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && (
           (isCompliantActiveDriver()
             && incoming().driverId == activeDriverId()
@@ -2046,10 +1906,7 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().vehicleId == existing().vehicleId
         && incoming().driverId == existing().driverId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           (isCompliantActiveDriver()
             && existing().driverId == activeDriverId()
@@ -2116,18 +1973,15 @@ service cloud.firestore {
 
     match /fleetAvailability/{availabilityId} {
       allow read: if isCallerActive()
-        && (isVendorAssetInScope(existing()) || (callerDoc().orgType == 'client' && existing().assetType == 'guard' && existing().ownerVendorId == callerDoc().orgId))
+        && isVendorAssetInScope(existing())
         && (hasPerm('vehicles', 'view') || hasPerm('drivers', 'view') || hasPerm('guards', 'view') || hasPerm('roster', 'view'));
 
       allow create: if isCallerActive()
         && isValidId(availabilityId)
         && isValidFleetAvailability(incoming(), availabilityId)
         && (hasPerm('vehicles', 'create') || hasPerm('vehicles', 'edit') || hasPerm('drivers', 'create') || hasPerm('drivers', 'edit') || hasPerm('guards', 'create') || hasPerm('guards', 'edit'))
-        && (canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId) || (callerDoc().orgType == 'client' && incoming().assetType == 'guard' && incoming().ownerVendorId == callerDoc().orgId))
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && canManageFleetAssetScope(incoming().ownerVendorId, incoming().parentVendorId)
+        && isCreateAudit();
 
       allow update: if isCallerActive()
         && isValidId(availabilityId)
@@ -2135,11 +1989,8 @@ service cloud.firestore {
         && (hasPerm('vehicles', 'edit') || hasPerm('drivers', 'edit') || hasPerm('guards', 'edit') || hasPerm('vehicles', 'delete') || hasPerm('drivers', 'delete') || hasPerm('guards', 'delete'))
         && incoming().id == existing().id
         && incoming().assetId == existing().assetId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
-        && (canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId) || (callerDoc().orgType == 'client' && existing().assetType == 'guard' && existing().ownerVendorId == callerDoc().orgId));
+        && isUpdateAudit()
+        && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId);
 
       allow delete: if false;
     }
@@ -2216,15 +2067,6 @@ service cloud.firestore {
               || hasPerm('roster', 'view')
               || hasPerm('trips', 'view')
               || hasPerm('reports', 'view')))
-        || (callerDoc().orgType == 'client'
-            && (hasPerm('guards', 'view')
-                || hasPerm('roster', 'view')
-                || hasPerm('trips', 'view')
-                || hasPerm('reports', 'view'))
-            && ((data.suppliedBy == 'Client' && data.supplierId == callerDoc().orgId)
-                || !('assignedClientIds' in data)
-                || data.assignedClientIds.size() == 0
-                || callerDoc().orgId in data.assignedClientIds))
         || (callerDoc().orgType == 'vendor'
             && (hasPerm('guards', 'view')
                 || hasPerm('compliance', 'view')
@@ -2254,18 +2096,13 @@ service cloud.firestore {
         || (callerDoc().orgType == 'subvendor'
             && (hasPerm('guards', 'create') || hasPerm('guards', 'edit') || hasPerm('compliance', 'edit'))
             && data.suppliedBy == 'Sub-vendor'
-            && data.supplierId == callerDoc().orgId)
-        || (callerDoc().orgType == 'client'
-            && (hasPerm('guards', 'create') || hasPerm('guards', 'edit'))
-            && data.suppliedBy == 'Client'
             && data.supplierId == callerDoc().orgId);
     }
 
     match /guards/{guardId} {
-      allow get: if isValidId(guardId) && (
-        isCompliantActiveDriver()
-        || (isCallerActive() && isGuardReadable(existing()))
-      );
+      allow get: if isValidId(guardId)
+        && isCallerActive()
+        && isGuardReadable(existing());
 
       allow list: if isCallerActive()
         && isGuardReadable(existing());
@@ -2275,10 +2112,7 @@ service cloud.firestore {
         && isValidGuard(incoming(), guardId)
         && canManageGuardRecord(incoming())
         && (hasPerm('guards', 'create') || hasPerm('guards', 'edit'))
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isCallerActive()
         && isValidId(guardId)
@@ -2292,10 +2126,7 @@ service cloud.firestore {
           || hasPerm('compliance', 'edit')
         )
         && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid;
+        && isUpdateAudit();
 
       allow delete: if false;
     }
@@ -2382,21 +2213,14 @@ service cloud.firestore {
     }
 
     match /employees/{empDocId} {
-      allow get: if isValidId(empDocId)
-        && isClientMasterReadable(existing().clientId)
-        && (hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view'));
-
-      allow list: if isClientMasterReadable(existing().clientId)
+      allow read: if isClientMasterReadable(existing().clientId)
         && (hasPerm('employees', 'view') || hasPerm('roster', 'view') || hasPerm('trips', 'view'));
 
       allow create: if isCallerActive()
         && isValidId(empDocId)
         && isValidEmployee(incoming(), empDocId)
         && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && hasPerm('employees', 'create')
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId));
 
@@ -2405,10 +2229,7 @@ service cloud.firestore {
         && isValidEmployee(incoming(), empDocId)
         && incoming().id == existing().id
         && incoming().clientId == existing().clientId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           hasPerm('employees', 'edit')
           || (hasPerm('employees', 'delete') && isStatusToggleOnly())
@@ -2512,6 +2333,7 @@ service cloud.firestore {
           'quietHoursStart',
           'quietHoursEnd',
           'guardRules',
+          'cabBillingRules',
           'vendorAllocations',
           'isActive',
           'isDeleted',
@@ -2538,20 +2360,16 @@ service cloud.firestore {
         && (!('emergencyContactPhones' in data) || (data.emergencyContactPhones is list && data.emergencyContactPhones.size() <= 10))
         && (!('defaultTripPayableByReason' in data) || (data.defaultTripPayableByReason is map && data.defaultTripPayableByReason.size() <= 15))
         && (!('guardRules' in data) || (data.guardRules is map && data.guardRules.size() <= 15))
+        && (!('cabBillingRules' in data) || (data.cabBillingRules is map && data.cabBillingRules.size() <= 10))
         && data.vendorAllocations is list && data.vendorAllocations.size() <= 100
         && data.isActive is bool
         && data.isDeleted is bool;
     }
 
     match /rosterConfigs/{clientId} {
-      allow get: if isValidId(clientId) && (
-        isCompliantActiveDriver()
+      allow read: if isCompliantActiveDriver()
         || (isClientMasterReadable(clientId)
-            && (hasPerm('roster', 'view') || hasPerm('settings', 'view') || hasPerm('trips', 'view') || hasPerm('controlDesk', 'view') || hasPerm('taxi', 'view') || hasPerm('billing', 'view') || hasPerm('messaging', 'view')))
-      );
-
-      allow list: if isClientMasterReadable(existing().clientId)
-        && (hasPerm('roster', 'view') || hasPerm('settings', 'view') || hasPerm('trips', 'view') || hasPerm('controlDesk', 'view') || hasPerm('taxi', 'view') || hasPerm('billing', 'view') || hasPerm('messaging', 'view'));
+            && (hasPerm('roster', 'view') || hasPerm('settings', 'view') || hasPerm('trips', 'view') || hasPerm('controlDesk', 'view') || hasPerm('taxi', 'view') || hasPerm('billing', 'view') || hasPerm('messaging', 'view')));
 
       allow create: if isCallerActive()
         && isValidId(clientId)
@@ -2559,10 +2377,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/clients/$(clientId))
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == clientId))
         && (hasPerm('settings', 'edit') || hasPerm('roster', 'edit') || hasPerm('roster', 'create'))
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isCallerActive()
         && isValidId(clientId)
@@ -2571,10 +2386,7 @@ service cloud.firestore {
         && (hasPerm('settings', 'edit') || hasPerm('roster', 'edit') || hasPerm('roster', 'create'))
         && incoming().id == existing().id
         && incoming().clientId == existing().clientId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid;
+        && isUpdateAudit();
 
       allow delete: if false;
     }
@@ -2674,7 +2486,7 @@ service cloud.firestore {
     match /rosters/{rosterId} {
       allow read: if isCallerActive()
         && isRosterInCallerScope(existing())
-        && hasPerm('roster', 'view');
+        && (hasPerm('roster', 'view') || hasPerm('billing', 'view'));
 
       allow create: if isCallerActive()
         && isValidId(rosterId)
@@ -2682,20 +2494,14 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId))
         && hasPerm('roster', 'create')
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isCallerActive()
         && isValidId(rosterId)
         && isValidRoster(incoming(), rosterId)
         && incoming().id == existing().id
         && incoming().clientId == existing().clientId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           (
             (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId))
@@ -2843,6 +2649,7 @@ service cloud.firestore {
           'gpsExempt',
           'originalTripPayableMode',
           'originalTripPayableAmount',
+          'billingOverride',
           'isActive',
           'isDeleted',
           'createdBy',
@@ -2903,6 +2710,7 @@ service cloud.firestore {
         && (!('gpsExempt' in data) || data.gpsExempt is bool)
         && (!('originalTripPayableMode' in data) || data.originalTripPayableMode == null || data.originalTripPayableMode in ['NOT_PAYABLE', 'PAYABLE', 'PARTIAL'])
         && (!('originalTripPayableAmount' in data) || data.originalTripPayableAmount == null || (data.originalTripPayableAmount is number && data.originalTripPayableAmount >= 0 && data.originalTripPayableAmount <= 1000000))
+        && (!('billingOverride' in data) || data.billingOverride == null || (data.billingOverride is map && data.billingOverride.size() <= 10))
         && data.isActive is bool
         && data.isDeleted is bool;
     }
@@ -2929,10 +2737,7 @@ service cloud.firestore {
         && isValidTrip(incoming(), tripId)
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == incoming().clientId))
         && (hasPerm('roster', 'approve') || hasPerm('roster', 'edit') || hasPerm('roster', 'create') || hasPerm('trips', 'create'))
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isValidId(tripId)
         && isValidTrip(incoming(), tripId)
@@ -2944,10 +2749,7 @@ service cloud.firestore {
         && incoming().shiftId == existing().shiftId
         && incoming().date == existing().date
         && incoming().direction == existing().direction
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           (
             isCompliantActiveDriver()
@@ -3149,10 +2951,7 @@ service cloud.firestore {
 
       allow create: if isValidId(alertId)
         && isValidAlert(incoming(), alertId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && (
           isCompliantActiveDriver()
           || (isCallerActive()
@@ -3177,10 +2976,7 @@ service cloud.firestore {
             || hasPerm('taxi', 'approve')
             || hasPerm('roster', 'approve'))
         && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid;
+        && isUpdateAudit();
 
       allow delete: if false;
     }
@@ -3189,11 +2985,7 @@ service cloud.firestore {
     // /notifications/{notificationId}
     // -------------------------------------------------------------------------
     match /notifications/{notificationId} {
-      allow get: if isCallerActive()
-        && isValidId(notificationId)
-        && existing().userId == request.auth.uid;
-
-      allow list: if isCallerActive()
+      allow read: if isCallerActive()
         && existing().userId == request.auth.uid;
 
       allow create: if isCallerActive()
@@ -3211,9 +3003,13 @@ service cloud.firestore {
             || hasPerm('trips', 'create')
             || hasPerm('trips', 'edit')
             || hasPerm('trips', 'approve')
+            || hasPerm('billing', 'create')
+            || hasPerm('billing', 'edit')
+            || hasPerm('billing', 'approve')
             || hasPerm('controlDesk', 'edit')
             || hasPerm('taxi', 'create')
-            || hasPerm('taxi', 'approve'))
+            || hasPerm('taxi', 'approve')
+            || isPlatformAdmin())
         && incoming().keys().hasAll([
           'userId',
           'type',
@@ -3230,9 +3026,12 @@ service cloud.firestore {
           'id',
           'userId',
           'type',
+          'eventType',
+          'title',
           'message',
           'read',
           'link',
+          'metadata',
           'isActive',
           'isDeleted',
           'createdBy',
@@ -3243,13 +3042,13 @@ service cloud.firestore {
         && (!('id' in incoming()) || incoming().id == notificationId)
         && incoming().userId is string && incoming().userId.size() <= 128
         && incoming().type is string && incoming().type.size() <= 48
-        && incoming().message is string && incoming().message.size() <= 300
+        && (!('eventType' in incoming()) || (incoming().eventType is string && incoming().eventType.size() <= 48))
+        && (!('title' in incoming()) || (incoming().title is string && incoming().title.size() <= 160))
+        && incoming().message is string && incoming().message.size() <= 600
         && (!('link' in incoming()) || (incoming().link is string && incoming().link.size() <= 200))
+        && (!('metadata' in incoming()) || (incoming().metadata is map && incoming().metadata.size() <= 20))
         && incoming().read is bool
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isCallerActive()
         && isValidId(notificationId)
@@ -3258,6 +3057,52 @@ service cloud.firestore {
         && incoming().read is bool
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid;
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /notificationPreferences/{uid}
+    // -------------------------------------------------------------------------
+    match /notificationPreferences/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isPlatformAdmin());
+      allow list: if isPlatformAdmin();
+
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidId(uid)
+        && incoming().keys().hasAll([
+          'id', 'uid', 'digestMode', 'soundEnabled', 'pushEnabled', 'events',
+          'isActive', 'isDeleted', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'uid', 'digestMode', 'soundEnabled', 'pushEnabled', 'events',
+          'isActive', 'isDeleted', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && incoming().id == uid
+        && incoming().uid == uid
+        && incoming().digestMode in ['IMMEDIATE', 'DAILY_DIGEST']
+        && incoming().soundEnabled is bool
+        && incoming().pushEnabled is bool
+        && incoming().events is map
+        && incoming().events.size() <= 24
+        && incoming().isActive is bool
+        && incoming().isDeleted is bool
+        && isCreateAudit();
+
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidId(uid)
+        && incoming().id == uid
+        && incoming().uid == uid
+        && incoming().digestMode in ['IMMEDIATE', 'DAILY_DIGEST']
+        && incoming().soundEnabled is bool
+        && incoming().pushEnabled is bool
+        && incoming().events is map
+        && incoming().events.size() <= 24
+        && incoming().isActive is bool
+        && incoming().isDeleted is bool
+        && isUpdateAudit();
 
       allow delete: if false;
     }
@@ -3286,28 +3131,27 @@ service cloud.firestore {
     match /deviceTokens/{tokenId} {
       allow get, list: if isValidId(tokenId) && (
         (hasVerifiedDriverSession() && existing().driverId == activeDriverId())
+        || (isCallerActive() && existing().authUid == request.auth.uid)
         || (isCallerActive() && isPlatformAdmin())
       );
 
       allow create: if isValidId(tokenId)
         && incoming().id == tokenId
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
-        && hasVerifiedDriverSession()
-        && incoming().driverId == activeDriverId()
-        && incoming().authUid == request.auth.uid;
+        && isCreateAudit()
+        && incoming().authUid == request.auth.uid
+        && (
+          (hasVerifiedDriverSession() && incoming().driverId == activeDriverId())
+          || (isCallerActive() && incoming().userType == 'portal')
+        );
 
       allow update: if isValidId(tokenId)
         && incoming().id == existing().id
         && incoming().driverId == existing().driverId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
-        && hasVerifiedDriverSession()
-        && existing().driverId == activeDriverId();
+        && isUpdateAudit()
+        && (
+          (hasVerifiedDriverSession() && existing().driverId == activeDriverId())
+          || (isCallerActive() && existing().authUid == request.auth.uid)
+        );
 
       allow delete: if false;
     }
@@ -3323,10 +3167,7 @@ service cloud.firestore {
 
       allow create: if isValidId(logId)
         && incoming().id == logId
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && (
           (isCompliantActiveDriver() && incoming().driverId == activeDriverId())
           || (isCallerActive()
@@ -3337,10 +3178,7 @@ service cloud.firestore {
       allow update: if isValidId(logId)
         && incoming().id == existing().id
         && incoming().driverId == existing().driverId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           (isCompliantActiveDriver() && existing().driverId == activeDriverId())
           || (isCallerActive()
@@ -3355,8 +3193,7 @@ service cloud.firestore {
     // /auditLogs/{logId}
     // -------------------------------------------------------------------------
     match /auditLogs/{logId} {
-      allow read: if isCallerActive()
-        && (isPlatformAdmin() || hasPerm('settings', 'view') || existing().userId == request.auth.uid);
+      allow read: if isPlatformAdmin();
 
       allow create: if (isVerifiedUser() || hasVerifiedDriverSession())
         && isValidId(logId)
@@ -3393,10 +3230,7 @@ service cloud.firestore {
         && incoming().entity is string && incoming().entity.size() <= 64
         && incoming().entityId is string && incoming().entityId.size() <= 160
         && incoming().timestamp == request.time
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update, delete: if false;
     }
@@ -3489,31 +3323,31 @@ service cloud.firestore {
         && data.updatedAtEpochMs is number;
     }
 
-    match /liveLocations/{vehicleId} {
-      allow get: if isValidId(vehicleId) && (
-        (isCompliantActiveDriver() && existing().driverId == activeDriverId())
-        || (isCallerActive()
-            && (hasPerm('trips', 'view') || hasPerm('controlDesk', 'view'))
-            && isLiveLocationInCallerScope(existing()))
-      );
+    function isAssignedDriverTrip(tripId, vehicleId, requireClosingFallback) {
+      let tripPath = /databases/$(database)/documents/trips/$(tripId);
+      return exists(tripPath)
+        && get(tripPath).data.driverId == activeDriverId()
+        && get(tripPath).data.vehicleId == vehicleId
+        && (
+          get(tripPath).data.status in ['Dispatched', 'In Progress']
+          || (requireClosingFallback && resource != null && existing().activeTrip == true && incoming().activeTrip == false)
+        );
+    }
 
-      allow list: if (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+    match /liveLocations/{vehicleId} {
+      allow read: if (isCompliantActiveDriver() && existing().driverId == activeDriverId())
         || (isCallerActive()
             && (hasPerm('trips', 'view') || hasPerm('controlDesk', 'view'))
-            && (
-              callerDoc().orgType == 'platform'
-              || (callerDoc().orgType == 'vendor'
-                  && (existing().ownerVendorId == callerDoc().orgId || existing().parentVendorId == callerDoc().orgId))
-              || (callerDoc().orgType == 'subvendor'
-                  && existing().ownerVendorId == callerDoc().orgId)
-            ));
+            && isLiveLocationInCallerScope(existing()));
 
       allow create, update: if isValidId(vehicleId)
         && isValidLiveLocation(incoming(), vehicleId)
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid
         && (
-          (isCompliantActiveDriver() && incoming().driverId == activeDriverId())
+          (isCompliantActiveDriver()
+            && incoming().driverId == activeDriverId()
+            && isAssignedDriverTrip(incoming().tripId, vehicleId, true))
           || (isCallerActive()
               && (hasPerm('trips', 'edit') || hasPerm('trips', 'approve') || hasPerm('controlDesk', 'edit') || isPlatformAdmin()))
         );
@@ -3602,12 +3436,11 @@ service cloud.firestore {
 
       allow create: if isValidId(chunkId)
         && isValidTrackPointChunk(incoming(), chunkId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && (
-          (isCompliantActiveDriver() && incoming().driverId == activeDriverId())
+          (isCompliantActiveDriver()
+            && incoming().driverId == activeDriverId()
+            && isAssignedDriverTrip(incoming().tripId, incoming().vehicleId, false))
           || (isCallerActive()
               && (hasPerm('trips', 'edit') || hasPerm('trips', 'approve') || isPlatformAdmin()))
         );
@@ -3616,12 +3449,11 @@ service cloud.firestore {
         && isValidTrackPointChunk(incoming(), chunkId)
         && incoming().id == existing().id
         && incoming().tripId == existing().tripId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
-          (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+          (isCompliantActiveDriver()
+            && existing().driverId == activeDriverId()
+            && isAssignedDriverTrip(existing().tripId, existing().vehicleId, false))
           || (isCallerActive()
               && (hasPerm('trips', 'edit') || hasPerm('trips', 'approve') || isPlatformAdmin()))
         );
@@ -3715,10 +3547,7 @@ service cloud.firestore {
         && (callerDoc().orgType == 'platform'
             || (callerDoc().orgType == 'client' && incoming().clientId == callerDoc().orgId)
             || callerDoc().orgType in ['vendor', 'subvendor'])
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isValidId(token)
         && isValidTrackingLink(incoming(), token)
@@ -3726,10 +3555,7 @@ service cloud.firestore {
         && incoming().token == existing().token
         && incoming().tripId == existing().tripId
         && incoming().clientId == existing().clientId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           (isCompliantActiveDriver()
             && 'driverId' in existing()
@@ -3836,16 +3662,14 @@ service cloud.firestore {
     }
 
     match /cabStatus/{vehicleId} {
-      allow get, list: if isValidId(vehicleId) && (
-        (isCompliantActiveDriver()
+      allow read: if (isCompliantActiveDriver()
           && (
             ('driverId' in existing() && existing().driverId == activeDriverId())
             || ('vendorId' in existing() && existing().vendorId == activeDriverRecord().ownerVendorId)
           ))
         || (isCallerActive()
             && (hasPerm('controlDesk', 'view') || hasPerm('trips', 'view') || hasPerm('roster', 'view'))
-            && isCabStatusInCallerScope(existing()))
-      );
+            && isCabStatusInCallerScope(existing()));
 
       allow create, update: if isValidId(vehicleId)
         && isValidCabStatus(incoming(), vehicleId)
@@ -3982,19 +3806,14 @@ service cloud.firestore {
     }
 
     match /freeCabEvents/{eventId} {
-      allow get, list: if isValidId(eventId) && (
-        (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+      allow read: if (isCompliantActiveDriver() && existing().driverId == activeDriverId())
         || (isCallerActive()
             && (hasPerm('controlDesk', 'view') || hasPerm('trips', 'view') || hasPerm('reports', 'view'))
-            && isFreeCabEventInCallerScope(existing()))
-      );
+            && isFreeCabEventInCallerScope(existing()));
 
       allow create: if isValidId(eventId)
         && isValidFreeCabEvent(incoming(), eventId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid
+        && isCreateAudit()
         && incoming().acknowledged == false
         && incoming().escalationLevel == 0
         && (
@@ -4011,10 +3830,7 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().vehicleId == existing().vehicleId
         && incoming().driverId == existing().driverId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           (isCompliantActiveDriver()
             && existing().driverId == activeDriverId()
@@ -4078,15 +3894,7 @@ service cloud.firestore {
     }
 
     match /taxiSuppliers/{supplierId} {
-      allow get: if isCallerActive()
-        && isValidId(supplierId)
-        && existing().isDeleted == false
-        && (hasPerm('taxi', 'view')
-            || hasPerm('controlDesk', 'view')
-            || hasPerm('trips', 'view')
-            || hasPerm('billing', 'view'));
-
-      allow list: if isCallerActive()
+      allow read: if isCallerActive()
         && existing().isDeleted == false
         && (hasPerm('taxi', 'view')
             || hasPerm('controlDesk', 'view')
@@ -4100,10 +3908,7 @@ service cloud.firestore {
         && (hasPerm('taxi', 'create')
             || hasPerm('taxi', 'approve')
             || hasPerm('controlDesk', 'edit'))
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isCallerActive()
         && isValidId(supplierId)
@@ -4111,10 +3916,7 @@ service cloud.firestore {
         && callerDoc().orgType == 'platform'
         && (hasPerm('taxi', 'edit') || hasPerm('taxi', 'approve'))
         && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid;
+        && isUpdateAudit();
 
       allow delete: if false;
     }
@@ -4264,14 +4066,7 @@ service cloud.firestore {
     }
 
     match /taxiDeployments/{deploymentId} {
-      allow get: if isValidId(deploymentId) && (
-        (isCompliantActiveDriver() && existing().originalDriverId == activeDriverId())
-        || (isCallerActive()
-            && isTaxiDeploymentInCallerScope(existing())
-            && canViewTaxiDeployment())
-      );
-
-      allow list: if (isCompliantActiveDriver() && existing().originalDriverId == activeDriverId())
+      allow read: if (isCompliantActiveDriver() && existing().originalDriverId == activeDriverId())
         || (isCallerActive()
             && isTaxiDeploymentInCallerScope(existing())
             && canViewTaxiDeployment());
@@ -4284,10 +4079,7 @@ service cloud.firestore {
             || hasPerm('taxi', 'approve')
             || hasPerm('controlDesk', 'edit')
             || hasPerm('trips', 'edit'))
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isCallerActive()
         && isValidId(deploymentId)
@@ -4295,10 +4087,7 @@ service cloud.firestore {
         && callerDoc().orgType == 'platform'
         && hasPerm('taxi', 'approve')
         && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid;
+        && isUpdateAudit();
 
       allow delete: if false;
     }
@@ -4423,12 +4212,7 @@ service cloud.firestore {
     }
 
     match /cabDeductions/{deductionId} {
-      allow get: if isCallerActive()
-        && isValidId(deductionId)
-        && isCabDeductionInCallerScope(existing())
-        && canViewCabDeduction();
-
-      allow list: if isCallerActive()
+      allow read: if isCallerActive()
         && isCabDeductionInCallerScope(existing())
         && canViewCabDeduction();
 
@@ -4441,20 +4225,14 @@ service cloud.firestore {
             || hasPerm('taxi', 'approve')
             || hasPerm('controlDesk', 'edit')
             || hasPerm('trips', 'edit'))
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isCallerActive()
         && isValidId(deductionId)
         && isValidCabDeduction(incoming(), deductionId)
         && incoming().id == existing().id
         && incoming().deploymentId == existing().deploymentId
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && existing().status != 'Applied'
         && (!('appliedInvoiceId' in existing()) || existing().appliedInvoiceId == null)
         && (
@@ -4508,10 +4286,7 @@ service cloud.firestore {
         && isValidMessageTemplate(incoming(), templateId)
         && hasPerm('messaging', 'edit')
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && incoming().clientId == callerDoc().orgId))
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isCallerActive()
         && isValidId(templateId)
@@ -4519,10 +4294,7 @@ service cloud.firestore {
         && hasPerm('messaging', 'edit')
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && existing().clientId == callerDoc().orgId && incoming().clientId == existing().clientId))
         && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid;
+        && isUpdateAudit();
 
       allow delete: if false;
     }
@@ -4590,10 +4362,7 @@ service cloud.firestore {
         && isValidMessage(incoming(), messageId)
         && canWriteMessages()
         && isMessageInCallerScope(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isValidId(messageId) && (
         (isCallerActive()
@@ -4674,20 +4443,14 @@ service cloud.firestore {
         && isValidId(invoiceId)
         && isValidInvoice(incoming(), invoiceId)
         && incoming().status == 'Draft'
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update: if isCallerActive()
         && isValidId(invoiceId)
         && isValidInvoice(incoming(), invoiceId)
         && incoming().id == existing().id
         && incoming().invoiceNumber == existing().invoiceNumber
-        && incoming().createdAt == existing().createdAt
-        && incoming().createdBy == existing().createdBy
-        && incoming().updatedAt == request.time
-        && incoming().updatedBy == request.auth.uid
+        && isUpdateAudit()
         && (
           (
             isInvoiceInCallerScope(existing())
@@ -4738,12 +4501,145 @@ service cloud.firestore {
         && incoming().id == noteId
         && incoming().kind in ['CREDIT_NOTE', 'DEBIT_NOTE']
         && incoming().baseAmount is number && incoming().baseAmount > 0
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().createdBy == request.auth.uid
-        && incoming().updatedBy == request.auth.uid;
+        && isCreateAudit();
 
       allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /billingMonthLocks/{lockId} — Phase 10A Month-End Reconciliation Locks
+    // -------------------------------------------------------------------------
+    function isValidBillingMonthLock(data, lockId) {
+      return data.keys().hasAll([
+          'id',
+          'billingMonth',
+          'scopeKey',
+          'scopeName',
+          'locked',
+          'lockedAt',
+          'lockedBy',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'billingMonth',
+          'scopeKey',
+          'scopeName',
+          'locked',
+          'lockedAt',
+          'lockedBy',
+          'lockedByName',
+          'cabCount',
+          'billableTripCount',
+          'netPayableTotal',
+          'appliedDeductionsCount',
+          'remarks',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == lockId
+        && data.billingMonth is string && data.billingMonth.size() == 7
+        && data.scopeKey is string && data.scopeKey.size() >= 1 && data.scopeKey.size() <= 128
+        && data.scopeName is string && data.scopeName.size() >= 1 && data.scopeName.size() <= 120
+        && data.locked is bool
+        && data.lockedAt is string && data.lockedAt.size() <= 64
+        && data.lockedBy is string && data.lockedBy.size() <= 128
+        && (!('remarks' in data) || data.remarks == null || (data.remarks is string && data.remarks.size() <= 240))
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    function canWriteBillingMonthLock(lockId) {
+      return isCallerActive()
+        && isValidId(lockId)
+        && isValidBillingMonthLock(incoming(), lockId)
+        && callerDoc().orgType == 'platform'
+        && hasPerm('billing', 'approve')
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+    }
+
+    match /billingMonthLocks/{lockId} {
+      allow read: if isCallerActive()
+        && hasPerm('billing', 'view')
+        && (
+          resource == null
+          || callerDoc().orgType == 'platform'
+          || (callerDoc().orgType in ['vendor', 'subvendor'] && (existing().scopeKey == 'ALL' || existing().scopeKey == callerDoc().orgId))
+        );
+
+      allow create: if canWriteBillingMonthLock(lockId)
+        && incoming().createdAt == request.time
+        && incoming().createdBy == request.auth.uid;
+
+      allow update: if canWriteBillingMonthLock(lockId)
+        && (!('locked' in existing()) || existing().locked == false)
+        && incoming().id == existing().id
+        && incoming().billingMonth == existing().billingMonth
+        && incoming().scopeKey == existing().scopeKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy;
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /reportSchedules/{scheduleId} — Phase 11 Report Schedules
+    // -------------------------------------------------------------------------
+    function isValidReportSchedule(data, scheduleId) {
+      return data.keys().hasAll([
+          'id', 'orgType', 'orgId', 'reportKey', 'reportTitle',
+          'frequency', 'runTime', 'format', 'recipients', 'filters',
+          'status', 'nextRunAt', 'isActive', 'isDeleted',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.id == scheduleId
+        && data.orgType in ['platform', 'client', 'vendor', 'subvendor']
+        && isValidId(data.orgId)
+        && data.frequency in ['DAILY', 'WEEKLY', 'MONTHLY']
+        && data.format in ['EXCEL', 'CSV', 'PDF']
+        && data.status in ['active', 'paused']
+        && data.recipients is list && data.recipients.size() >= 1 && data.recipients.size() <= 20
+        && data.filters is map
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    function canWriteReportSchedule(scheduleId) {
+      return isCallerActive()
+        && hasPerm('reports', 'export')
+        && isValidId(scheduleId)
+        && isValidReportSchedule(incoming(), scheduleId)
+        && (callerDoc().orgType == 'platform' || (incoming().orgType == callerDoc().orgType && incoming().orgId == callerDoc().orgId))
+        && incoming().updatedAt == request.time
+        && incoming().updatedBy == request.auth.uid;
+    }
+
+    match /reportSchedules/{scheduleId} {
+      allow read: if isCallerActive()
+        && hasPerm('reports', 'view')
+        && (resource == null || callerDoc().orgType == 'platform' || existing().orgId == callerDoc().orgId);
+
+      allow create: if canWriteReportSchedule(scheduleId)
+        && incoming().createdAt == request.time
+        && incoming().createdBy == request.auth.uid;
+
+      allow update: if canWriteReportSchedule(scheduleId)
+        && (callerDoc().orgType == 'platform' || existing().orgId == callerDoc().orgId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy;
+
+      allow delete: if false;
     }
   }
 }

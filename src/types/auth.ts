@@ -139,9 +139,12 @@ export interface NotificationRecord extends AuditFields {
   id: string;
   userId: string;
   type: string;
+  eventType?: string;
+  title?: string;
   message: string;
   read: boolean;
   link?: string;
+  metadata?: Record<string, unknown>;
 }
 
 export interface AuditLogRecord extends AuditFields {
