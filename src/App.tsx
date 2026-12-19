@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from './components/auth/Can';
@@ -79,9 +80,13 @@ export default function App() {
 
         <Route
           element={
-            <ProtectedRoute>
-              <AppShell />
-            </ProtectedRoute>
+            Capacitor.isNativePlatform() ? (
+              <Navigate to="/driver" replace />
+            ) : (
+              <ProtectedRoute>
+                <AppShell />
+              </ProtectedRoute>
+            )
           }
         >
           <Route

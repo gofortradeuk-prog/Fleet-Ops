@@ -24,6 +24,7 @@ import { DriverAuthGate } from '../../components/driver/DriverAuthGate';
 import { DriverDutyPanel } from '../../components/driver/DriverDutyPanel';
 import { DriverProfileTab } from '../../components/driver/DriverProfileTab';
 import { DriverSosModal } from '../../components/driver/DriverSosModal';
+import { DriverTrackingHealth } from '../../components/driver/DriverTrackingHealth';
 import { DriverTripExecutionView } from '../../components/driver/DriverTripExecutionView';
 import { DriverTripListCard } from '../../components/driver/DriverTripListCard';
 import { PWAInstallButton } from '../../components/driver/PWAInstallButton';
@@ -83,11 +84,31 @@ import { playTripAssignedPing } from '../../lib/soundAlerts';
 import {
   finalizeTripGpsMetrics,
   flushOfflineTrackPoints,
-  haversineMeters,
   publishDriverLivePositionAndTrack,
   runInstantSimulatedTripGps,
   saveDriverTrackingConsent,
 } from '../../services/tracking.service';
+import {
+  ANDROID_FOREGROUND_NOTIFICATION_BODY,
+  ANDROID_FOREGROUND_NOTIFICATION_TITLE,
+  checkDriverPushPermission,
+  createAdaptiveGpsState,
+  evaluateAdaptiveGpsSample,
+  getDeviceBatteryPct,
+  getNativePlatform,
+  initDriverPushNotifications,
+  isNativeDriverApp,
+  listenNativeAppState,
+  probeWebLocationPermission,
+  readAlwaysLocationConfirmed,
+  readBatteryExemptionConfirmed,
+  saveAlwaysLocationConfirmed,
+  saveBatteryExemptionConfirmed,
+  startDriverLocationWatch,
+  type HealthStatusState,
+  type TrackingCadenceMode,
+  type TrackingHealthSnapshot,
+} from '../../services/nativeDriver.service';
 import type {
   CabStatusRecord,
   DriverDutyLogRecord,
@@ -104,7 +125,7 @@ import type { TaxiDeploymentRecord } from '../../types/taxi';
 import type { MessageRecord } from '../../types/messaging';
 import type { VendorDocumentRecord } from '../../types/vendor';
 
-type DriverBottomTab = 'today' | 'upcoming' | 'active' | 'profile';
+type DriverBottomTab = 'today' | 'upcoming' | 'active' | 'health' | 'profile';
 
 export const DriverAppPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -156,6 +177,23 @@ export const DriverAppPage: React.FC = () => {
   const [backgroundedWarning, setBackgroundedWarning] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [liveSpeedKmph, setLiveSpeedKmph] = useState<number | null>(null);
+  const [liveAccuracyM, setLiveAccuracyM] = useState<number | null>(null);
+  const [lastFixAtMs, setLastFixAtMs] = useState<number | null>(null);
+  const [cadenceMode, setCadenceMode] = useState<TrackingCadenceMode>('moving');
+  const [cadenceIntervalSec, setCadenceIntervalSec] = useState<number>(12);
+  const [batteryPctState, setBatteryPctState] = useState<number | null>(null);
+  const [locPermissionState, setLocPermissionState] = useState<HealthStatusState>('unknown');
+  const [alwaysLocConfirmed, setAlwaysLocConfirmed] = useState<boolean>(() =>
+    readAlwaysLocationConfirmed()
+  );
+  const [batteryExemptConfirmed, setBatteryExemptConfirmed] = useState<boolean>(() =>
+    readBatteryExemptionConfirmed()
+  );
+  const [pushPermission, setPushPermission] = useState<
+    'granted' | 'denied' | 'prompt' | 'unsupported'
+  >('prompt');
+  const [pushTokenActive, setPushTokenActive] = useState(false);
+  const [pushReason, setPushReason] = useState<string | null>(null);
   const [geofencePrompt, setGeofencePrompt] = useState<TripGeofenceSuggestion | null>(null);
   const [dismissedGeofenceIds, setDismissedGeofenceIds] = useState<Set<string>>(() => new Set());
   const [taxiReassignments, setTaxiReassignments] = useState<TaxiDeploymentRecord[]>([]);
@@ -164,11 +202,13 @@ export const DriverAppPage: React.FC = () => {
   const [driverMessages, setDriverMessages] = useState<MessageRecord[]>([]);
   const [messagesOpen, setMessagesOpen] = useState(false);
 
+  const isNativeApp = useMemo(() => isNativeDriverApp(), []);
+  const driverPlatform = useMemo(() => getNativePlatform(), []);
+
   const seenTripIdsRef = useRef<Set<string> | null>(null);
   const seenMsgIdsRef = useRef<Set<string> | null>(null);
   const lastDirectiveRef = useRef<string>('NONE');
-  const lastGpsPushMsRef = useRef<number>(0);
-  const lastPushCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const adaptiveGpsRef = useRef(createAdaptiveGpsState());
   const latestCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const wakeLockSentinelRef = useRef<{ release: () => Promise<void> } | null>(null);
 
@@ -570,9 +610,12 @@ export const DriverAppPage: React.FC = () => {
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        setBackgroundedWarning(true);
+        if (!isNativeApp) {
+          setBackgroundedWarning(true);
+        }
         setWakeLockActive(false);
       } else {
+        setBackgroundedWarning(false);
         void requestWakeLock();
       }
     };
@@ -586,84 +629,150 @@ export const DriverAppPage: React.FC = () => {
       }
       setWakeLockActive(false);
     };
-  }, [trackingActive]);
+  }, [isNativeApp, trackingActive]);
 
-  // High-accuracy GPS watchPosition (every 10-15s OR 50m) + geofencing + alert triggers
+  // Refresh tracking health probes (permissions, battery, native foreground state)
+  const refreshTrackingHealth = useCallback(async () => {
+    const [pushPerm, batPct, webLoc] = await Promise.all([
+      checkDriverPushPermission(),
+      getDeviceBatteryPct(),
+      isNativeApp ? Promise.resolve<HealthStatusState>('unknown') : probeWebLocationPermission(),
+    ]);
+    setPushPermission(pushPerm);
+    setBatteryPctState(batPct);
+    if (!isNativeApp) {
+      setLocPermissionState(webLoc);
+    } else if (lastFixAtMs && !gpsHealthError) {
+      setLocPermissionState('ok');
+    }
+    setAlwaysLocConfirmed(readAlwaysLocationConfirmed());
+    setBatteryExemptConfirmed(readBatteryExemptionConfirmed());
+  }, [gpsHealthError, isNativeApp, lastFixAtMs]);
+
+  useEffect(() => {
+    if (!driver) return;
+    void refreshTrackingHealth();
+    let cleanup: () => void = () => undefined;
+    void listenNativeAppState((isActive) => {
+      if (isActive) {
+        setBackgroundedWarning(false);
+        void refreshTrackingHealth();
+      }
+    }).then((unsub) => {
+      cleanup = unsub;
+    });
+    return () => cleanup();
+  }, [driver, refreshTrackingHealth]);
+
+  // Initialize native FCM push notifications (or Web Push fallback) using existing /deviceTokens
+  useEffect(() => {
+    if (!driver || !fbUser || isSimulationMode) return;
+    let disposed = false;
+    let cleanupPush: () => void = () => undefined;
+
+    void initDriverPushNotifications({
+      uid: fbUser.uid,
+      driverId: driver.id,
+      requestPermission: false,
+      onToken: () => {
+        if (!disposed) setPushTokenActive(true);
+      },
+      onNotificationReceived: (title, body) => {
+        if (disposed) return;
+        playNewTripChime();
+        setNewTripAlertBanner(body ? `${title}: ${body}` : title);
+      },
+      onNotificationTapped: () => {
+        if (!disposed) setActiveTab('today');
+      },
+    }).then(({ result, cleanup }) => {
+      if (disposed) {
+        cleanup();
+        return;
+      }
+      cleanupPush = cleanup;
+      setPushPermission(result.permission);
+      setPushTokenActive(Boolean(result.token));
+      setPushReason(result.reason ?? null);
+    });
+
+    return () => {
+      disposed = true;
+      cleanupPush();
+    };
+  }, [driver, fbUser, isSimulationMode]);
+
+  const handleRequestPushPermission = useCallback(async () => {
+    if (!driver || !fbUser) return;
+    const { result } = await initDriverPushNotifications({
+      uid: fbUser.uid,
+      driverId: driver.id,
+      requestPermission: true,
+      onToken: () => setPushTokenActive(true),
+      onNotificationReceived: (title, body) => {
+        playNewTripChime();
+        setNewTripAlertBanner(body ? `${title}: ${body}` : title);
+      },
+    });
+    setPushPermission(result.permission);
+    setPushTokenActive(Boolean(result.token));
+    setPushReason(result.reason ?? null);
+  }, [driver, fbUser]);
+
+  // Background geolocation (Capacitor foreground service on native, Web Geolocation fallback)
+  // + adaptive battery-saving cadence (reduces writes when stationary, ramps up when moving)
+  // Reuses existing pushDriverLiveGps & publishDriverLivePositionAndTrack (liveLocations + trackPoints)
   useEffect(() => {
     if (!driver || !trackingActive) {
       setGpsHealthError(null);
       return;
     }
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGpsHealthError('GPS hardware or browser Geolocation API is unavailable on this device.');
-      return;
-    }
 
     const activeCfg = trackedTrip ? lookups.rosterConfigs[trackedTrip.clientId] ?? null : null;
-    const minIntervalMs = Math.max(10, Math.min(15, activeCfg?.gpsUpdateIntervalSec ?? 12)) * 1000;
-    const minDistanceM = activeCfg?.gpsUpdateDistanceM ?? 50;
+    let disposed = false;
+    let stopWatcher: (() => Promise<void>) | null = null;
 
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
+    void startDriverLocationWatch({
+      backgroundTitle: ANDROID_FOREGROUND_NOTIFICATION_TITLE,
+      backgroundMessage: ANDROID_FOREGROUND_NOTIFICATION_BODY,
+      distanceFilterM: Math.min(25, activeCfg?.gpsUpdateDistanceM ?? 25),
+      requestPermissions: true,
+      onLocation: (sample) => {
+        if (disposed) return;
         setGpsHealthError(null);
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        latestCoordsRef.current = { lat, lng };
+        setLocPermissionState('ok');
+        latestCoordsRef.current = { lat: sample.lat, lng: sample.lng };
+        setLiveSpeedKmph(sample.speedKmph);
+        setLiveAccuracyM(sample.accuracyM);
+        setLastFixAtMs(sample.timestampMs);
 
-        const speedKmph =
-          typeof pos.coords.speed === 'number' && Number.isFinite(pos.coords.speed)
-            ? Math.max(0, Math.round(pos.coords.speed * 3.6))
-            : 0;
-        const heading =
-          typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
-            ? pos.coords.heading
-            : 0;
-        const accuracyM =
-          typeof pos.coords.accuracy === 'number' && Number.isFinite(pos.coords.accuracy)
-            ? pos.coords.accuracy
-            : 15;
-        setLiveSpeedKmph(speedKmph);
+        const decision = evaluateAdaptiveGpsSample({
+          state: adaptiveGpsRef.current,
+          sample,
+          configuredIntervalSec: activeCfg?.gpsUpdateIntervalSec ?? 12,
+          configuredDistanceM: activeCfg?.gpsUpdateDistanceM ?? 50,
+          noSignalAlertMin: activeCfg?.noSignalAlertMin ?? 5,
+        });
+        setCadenceMode(decision.mode);
+        setCadenceIntervalSec(Math.round(decision.intervalMs / 1000));
 
-        const now = Date.now();
-        const elapsedMs = now - lastGpsPushMsRef.current;
-        const movedM = lastPushCoordsRef.current
-          ? haversineMeters(
-              lastPushCoordsRef.current.lat,
-              lastPushCoordsRef.current.lng,
-              lat,
-              lng
-            )
-          : 999;
-
-        if (elapsedMs < minIntervalMs && movedM < minDistanceM) {
+        if (!decision.shouldPublish) {
           return;
         }
-        lastGpsPushMsRef.current = now;
-        lastPushCoordsRef.current = { lat, lng };
 
         const readBatteryAndPublish = async () => {
-          let batteryPct: number | null = null;
-          try {
-            const nav = navigator as Navigator & {
-              getBattery?: () => Promise<{ level: number }>;
-            };
-            if (typeof nav.getBattery === 'function') {
-              const bat = await nav.getBattery();
-              batteryPct = Math.round(bat.level * 100);
-            }
-          } catch {
-            batteryPct = null;
-          }
+          const batteryPct = await getDeviceBatteryPct();
+          if (!disposed) setBatteryPctState(batteryPct);
 
           await pushDriverLiveGps({
             actorUid,
             driver,
             tripId: trackedTrip?.id ?? null,
             vehicleId: activeDutyLog?.vehicleId ?? trackedTrip?.vehicleId ?? null,
-            lat,
-            lng,
-            speedKmph,
-            heading,
+            lat: sample.lat,
+            lng: sample.lng,
+            speedKmph: sample.speedKmph,
+            heading: sample.heading,
           });
 
           if (trackedTrip) {
@@ -677,11 +786,11 @@ export const DriverAppPage: React.FC = () => {
               },
               site,
               config: activeCfg,
-              lat,
-              lng,
-              speedKmph,
-              heading,
-              accuracyM,
+              lat: sample.lat,
+              lng: sample.lng,
+              speedKmph: sample.speedKmph,
+              heading: sample.heading,
+              accuracyM: sample.accuracyM,
               batteryPct,
             });
             if (
@@ -695,25 +804,27 @@ export const DriverAppPage: React.FC = () => {
 
         void readBatteryAndPublish();
       },
-      (err) => {
-        if (err.code === 1) {
-          setGpsHealthError(
-            'Location permission denied. Enable GPS permission in browser settings immediately for live trip tracking.'
-          );
-        } else if (err.code === 2) {
-          setGpsHealthError(
-            'GPS signal unavailable or device Location is switched OFF. Turn ON GPS immediately.'
-          );
-        } else {
-          setGpsHealthError(
-            'GPS fix timed out. Move to an open sky view or check location accuracy.'
-          );
+      onError: (err) => {
+        if (disposed) return;
+        if (err.code === 'NOT_AUTHORIZED') {
+          setLocPermissionState('error');
         }
+        setGpsHealthError(err.message);
       },
-      { enableHighAccuracy: true, maximumAge: 4000, timeout: 12000 }
-    );
+    }).then((handle) => {
+      if (disposed) {
+        void handle.stop();
+        return;
+      }
+      stopWatcher = handle.stop;
+    });
 
-    return () => navigator.geolocation.clearWatch(watchId);
+    return () => {
+      disposed = true;
+      if (stopWatcher) {
+        void stopWatcher();
+      }
+    };
   }, [
     activeDutyLog?.vehicleId,
     actorUid,
@@ -1661,18 +1772,26 @@ export const DriverAppPage: React.FC = () => {
 
       {/* Persistent Live Tracking & Health Banners */}
       {trackingActive && (
-        <div className="bg-emerald-900 text-white px-3 py-2 text-xs">
+        <button
+          type="button"
+          onClick={() => setActiveTab('health')}
+          className="w-full bg-teal-900 text-white px-3 py-2 text-xs text-left hover:bg-teal-950 transition-colors"
+        >
           <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 font-semibold">
-              <LocateFixed className="w-3.5 h-3.5 text-emerald-300 animate-pulse shrink-0" />
-              Keep this app open for live tracking
+            <span className="inline-flex items-center gap-1.5 font-semibold truncate">
+              <LocateFixed className="w-3.5 h-3.5 text-teal-300 animate-pulse shrink-0" />
+              <span className="truncate">
+                {isNativeApp
+                  ? ANDROID_FOREGROUND_NOTIFICATION_BODY
+                  : 'Keep this app open for live tracking'}
+              </span>
             </span>
-            <span className="font-mono tabular-nums text-[11px] text-emerald-200 shrink-0">
+            <span className="font-mono tabular-nums text-[11px] text-teal-200 shrink-0">
               {liveSpeedKmph !== null ? `${liveSpeedKmph} km/h` : 'GPS'} ·{' '}
-              {wakeLockActive ? 'Screen Awake' : 'Active'}
+              {cadenceMode === 'stationary' ? `Save ${cadenceIntervalSec}s` : `${cadenceIntervalSec}s`}
             </span>
           </div>
-        </div>
+        </button>
       )}
 
       {gpsHealthError && (
@@ -1924,6 +2043,56 @@ export const DriverAppPage: React.FC = () => {
           </>
         )}
 
+        {activeTab === 'health' && (
+          <DriverTrackingHealth
+            health={
+              {
+                platform: driverPlatform,
+                isNative: isNativeApp,
+                locationPermission: locPermissionState,
+                locationPermissionLabel:
+                  locPermissionState === 'ok'
+                    ? 'Allowed'
+                    : locPermissionState === 'error'
+                    ? 'Denied'
+                    : locPermissionState === 'warning'
+                    ? 'Prompt Needed'
+                    : 'Verify',
+                alwaysLocationConfirmed: alwaysLocConfirmed,
+                batteryOptimizationConfirmed: batteryExemptConfirmed,
+                pushPermission,
+                pushTokenActive,
+                foregroundServiceActive: isNativeApp && trackingActive,
+                wakeLockActive,
+                cadenceMode,
+                cadenceIntervalSec,
+                lastFixAtMs,
+                lastAccuracyM: liveAccuracyM,
+                currentSpeedKmph: liveSpeedKmph,
+                online: onlineStatus.isOnline,
+                queuedCount: onlineStatus.pendingCount,
+                batteryPct: batteryPctState,
+                gpsError: gpsHealthError,
+              } satisfies TrackingHealthSnapshot
+            }
+            trackingActive={trackingActive}
+            pushReason={pushReason}
+            onRequestPushPermission={handleRequestPushPermission}
+            onConfirmAlwaysLocation={(val) => {
+              saveAlwaysLocationConfirmed(val);
+              setAlwaysLocConfirmed(val);
+            }}
+            onConfirmBatteryExempt={(val) => {
+              saveBatteryExemptionConfirmed(val);
+              setBatteryExemptConfirmed(val);
+            }}
+            onRefreshHealth={refreshTrackingHealth}
+            onSyncQueue={async () => {
+              await onlineStatus.runSync();
+            }}
+          />
+        )}
+
         {activeTab === 'profile' && (
           <DriverProfileTab
             driver={driver}
@@ -1940,22 +2109,35 @@ export const DriverAppPage: React.FC = () => {
 
       {/* Bottom Thumb Tab Bar */}
       <nav className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 pb-[env(safe-area-inset-bottom)]">
-        <div className="max-w-lg mx-auto grid grid-cols-4">
+        <div className="max-w-lg mx-auto grid grid-cols-5">
           {[
-            { id: 'today' as const, label: 'Today', icon: Clock, count: todayTrips.length },
+            { id: 'today' as const, label: 'Today', icon: Clock, count: todayTrips.length, warn: false },
             {
               id: 'upcoming' as const,
               label: 'Upcoming',
               icon: CalendarDays,
               count: upcomingTrips.length,
+              warn: false,
             },
             {
               id: 'active' as const,
               label: 'Trip',
               icon: Navigation,
               count: inProgressTrip ? 1 : 0,
+              warn: false,
             },
-            { id: 'profile' as const, label: 'Profile', icon: UserCircle2, count: 0 },
+            {
+              id: 'health' as const,
+              label: 'Health',
+              icon: ShieldCheck,
+              count: 0,
+              warn:
+                Boolean(gpsHealthError) ||
+                locPermissionState === 'error' ||
+                (isNativeApp && (!alwaysLocConfirmed || (driverPlatform === 'android' && !batteryExemptConfirmed))) ||
+                pushPermission === 'denied',
+            },
+            { id: 'profile' as const, label: 'Profile', icon: UserCircle2, count: 0, warn: false },
           ].map((tab) => {
             const Icon = tab.icon;
             const selected = activeTab === tab.id;
@@ -1974,6 +2156,12 @@ export const DriverAppPage: React.FC = () => {
                     <span className="absolute -top-1 -right-2.5 px-1 min-w-[16px] h-[16px] rounded-full bg-slate-900 text-white text-[10px] font-mono flex items-center justify-center">
                       {tab.count}
                     </span>
+                  )}
+                  {tab.warn && (
+                    <span
+                      className="absolute -top-0.5 -right-1.5 h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-white"
+                      aria-label="Action needed"
+                    />
                   )}
                 </div>
                 <span>{tab.label}</span>
