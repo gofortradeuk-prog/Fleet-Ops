@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import {
   AlertTriangle,
   Bell,
@@ -101,13 +101,20 @@ export const SupervisorAlertHost: React.FC = () => {
       userProfile?.permissions?.taxi?.create
   );
 
-  const [prefs, setPrefs] = useState<SupervisorSoundPrefs>(() => getSoundPrefs());
+  const userKey = userProfile?.uid ?? userProfile?.email ?? null;
+  const [prefs, setPrefs] = useState<SupervisorSoundPrefs>(() => getSoundPrefs(userKey));
+  const prefsRef = useRef<SupervisorSoundPrefs>(prefs);
+  prefsRef.current = prefs;
   const [audioUnlocked, setAudioUnlocked] = useState<boolean>(() => isWebAudioUnlocked());
   const [notifPerm, setNotifPerm] = useState<NotificationPermission>(() =>
     typeof window !== 'undefined' && 'Notification' in window
       ? Notification.permission
       : 'denied'
   );
+
+  useEffect(() => {
+    setPrefs(getSoundPrefs(userKey));
+  }, [userKey]);
 
   const [openEvents, setOpenEvents] = useState<FreeCabEventRecord[]>([]);
   const [cabStatuses, setCabStatuses] = useState<CabStatusRecord[]>([]);
@@ -146,6 +153,9 @@ export const SupervisorAlertHost: React.FC = () => {
   const prevCabStatusRef = useRef<Map<string, CabStatusRecord>>(new Map());
   const prevUrgentAlertIdsRef = useRef<Set<string>>(new Set());
   const escalatedIdsRef = useRef<Set<string>>(new Set());
+  const selfHandledIdsRef = useRef<Set<string>>(new Set());
+  const drawerEventRef = useRef<FreeCabEventRecord | null>(null);
+  drawerEventRef.current = drawerEvent;
   const baseTitleRef = useRef<string>(
     typeof document !== 'undefined' ? document.title : 'FleetOps – Employee Transport'
   );
@@ -204,29 +214,58 @@ export const SupervisorAlertHost: React.FC = () => {
         const prevMap = prevEventsRef.current;
         const selfUid = userProfile.uid ?? userProfile.email;
 
-        // Detect events handled by ANOTHER supervisor while open on our screen
+        // Detect events acknowledged OR allocated by ANOTHER supervisor while open on our screen
         if (prevMap.size > 0) {
           for (const [id, prevEv] of prevMap.entries()) {
+            if (prevEv.acknowledged) continue;
             const stillOpen = rows.find((r) => r.id === id && !r.acknowledged);
-            if (!stillOpen && !prevEv.acknowledged) {
-              // If acknowledged by another supervisor, notify quietly
+            if (!stillOpen && !selfHandledIdsRef.current.has(id)) {
               const updated = rows.find((r) => r.id === id);
               if (updated && updated.acknowledgedBy && updated.acknowledgedBy !== selfUid) {
+                const handler =
+                  updated.allocatedByName || updated.acknowledgedByName || 'another supervisor';
                 showToast({
                   variant: 'info',
-                  title: `Handled by ${updated.acknowledgedByName || 'another supervisor'}`,
-                  description: `${updated.regNo} alert was resolved.`,
+                  title: `Handled by ${handler}`,
+                  description: `${updated.regNo} alert was closed.`,
                 });
+                if (drawerEventRef.current?.id === id) {
+                  setDrawerEvent(null);
+                }
+              } else if (!updated) {
+                // Event left the active == true query (likely allocated/closed by another supervisor)
+                void getDoc(doc(db, 'freeCabEvents', id))
+                  .then((snap) => {
+                    if (!snap.exists()) return;
+                    const resolved = snap.data() as FreeCabEventRecord;
+                    const handlerUid = resolved.allocatedBy || resolved.acknowledgedBy;
+                    if (handlerUid && handlerUid !== selfUid) {
+                      const handler =
+                        resolved.allocatedByName ||
+                        resolved.acknowledgedByName ||
+                        'another supervisor';
+                      showToast({
+                        variant: 'info',
+                        title: `Handled by ${handler}`,
+                        description: `${resolved.regNo} alert was closed.`,
+                      });
+                      if (drawerEventRef.current?.id === id) {
+                        setDrawerEvent(null);
+                      }
+                    }
+                  })
+                  .catch(() => undefined);
               }
             }
           }
         }
 
         // Trigger instant notification + sound on brand-new unacknowledged alert
+        const livePrefs = prefsRef.current;
         for (const ev of rows) {
           if (!prevMap.has(ev.id) && !ev.acknowledged) {
-            if (!prefs.muted && isWebAudioUnlocked()) {
-              playCabFreeChime(prefs.volumePct, prefs.muted);
+            if (!livePrefs.muted && isWebAudioUnlocked()) {
+              playCabFreeChime(livePrefs.volumePct, livePrefs.muted);
             }
             if (typeof document !== 'undefined' && document.hidden) {
               showDesktopNotification(
@@ -260,8 +299,9 @@ export const SupervisorAlertHost: React.FC = () => {
               )}.`,
             });
           } else if ((!prev || prev.status !== 'SOS') && c.status === 'SOS') {
-            if (!prefs.muted && isWebAudioUnlocked()) {
-              playSosSiren(prefs.volumePct, prefs.muted);
+            const livePrefs = prefsRef.current;
+            if (!livePrefs.muted && isWebAudioUnlocked()) {
+              playSosSiren(livePrefs.volumePct, livePrefs.muted);
             }
             showToast({
               variant: 'error',
@@ -309,10 +349,11 @@ export const SupervisorAlertHost: React.FC = () => {
           .filter((a) => !a.isDeleted && URGENT_TRIP_ALERT_CATEGORIES.has(a.category));
 
         const prevIds = prevUrgentAlertIdsRef.current;
+        const livePrefs = prefsRef.current;
         for (const a of list) {
           if (!prevIds.has(a.id)) {
-            if (!prefs.muted && isWebAudioUnlocked()) {
-              playEscalationAlarm(prefs.volumePct, prefs.muted);
+            if (!livePrefs.muted && isWebAudioUnlocked()) {
+              playEscalationAlarm(livePrefs.volumePct, livePrefs.muted);
             }
             if (typeof document !== 'undefined' && document.hidden) {
               showDesktopNotification(
@@ -338,7 +379,7 @@ export const SupervisorAlertHost: React.FC = () => {
       unsubCabs();
       unsubUrgentAlerts();
     };
-  }, [userProfile, isSupervisorCapable, prefs.muted, prefs.volumePct]);
+  }, [userProfile, isSupervisorCapable]);
 
   // Live 1s ticker for elapsed free-since timers
   useEffect(() => {
@@ -393,6 +434,17 @@ export const SupervisorAlertHost: React.FC = () => {
         if ((ev.escalationLevel ?? 0) >= 1 || escalatedIdsRef.current.has(ev.id)) continue;
         if (Date.now() - ev.freeAtMs >= thresholdMs) {
           escalatedIdsRef.current.add(ev.id);
+          const livePrefs = prefsRef.current;
+          if (!livePrefs.muted && isWebAudioUnlocked()) {
+            playEscalationAlarm(livePrefs.volumePct, livePrefs.muted);
+          }
+          if (typeof document !== 'undefined' && document.hidden) {
+            showDesktopNotification(
+              `ESCALATED · ${ev.regNo}`,
+              `Unacknowledged Cab Free alert exceeded ${timingCfg.escalationMin} min: ${formatCabFreeHeadline(ev)}`,
+              `cab-free-esc-${ev.id}`
+            );
+          }
           void escalateFreeCabEvent(ev, userProfile, alertUsers).catch(() => {
             escalatedIdsRef.current.delete(ev.id);
           });
@@ -466,7 +518,7 @@ export const SupervisorAlertHost: React.FC = () => {
     setAudioUnlocked(ok || (await unlockWebAudio()));
     const perm = await requestDesktopNotificationPermission();
     setNotifPerm(perm);
-    const updated = saveSoundPrefs({ unlocked: true, muted: false });
+    const updated = saveSoundPrefs({ unlocked: true, muted: false }, userKey);
     setPrefs(updated);
     showToast({
       variant: 'success',
@@ -480,22 +532,23 @@ export const SupervisorAlertHost: React.FC = () => {
       await handleEnableAlerts();
       return;
     }
-    const next = saveSoundPrefs({ muted: !prefs.muted });
+    const next = saveSoundPrefs({ muted: !prefs.muted }, userKey);
     setPrefs(next);
   };
 
   const handleVolumeChange = (val: number) => {
-    const next = saveSoundPrefs({ volumePct: val });
+    const next = saveSoundPrefs({ volumePct: val }, userKey);
     setPrefs(next);
   };
 
   const handleTogglePopups = () => {
-    const next = saveSoundPrefs({ popupsEnabled: !prefs.popupsEnabled });
+    const next = saveSoundPrefs({ popupsEnabled: !prefs.popupsEnabled }, userKey);
     setPrefs(next);
   };
 
   const handleAcknowledge = async (ev: FreeCabEventRecord) => {
     setBusyId(ev.id);
+    selfHandledIdsRef.current.add(ev.id);
     try {
       await acknowledgeFreeCabEvent(ev, userProfile);
       showToast({
@@ -504,6 +557,7 @@ export const SupervisorAlertHost: React.FC = () => {
         description: 'Cab remains FREE on Control Desk until allocated.',
       });
     } catch (err) {
+      selfHandledIdsRef.current.delete(ev.id);
       showToast({
         variant: 'error',
         title: 'Acknowledge failed',
@@ -551,14 +605,24 @@ export const SupervisorAlertHost: React.FC = () => {
       >
         <div className="flex flex-wrap items-center gap-3">
           {!audioUnlocked ? (
-            <button
-              type="button"
-              onClick={() => void handleEnableAlerts()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-white px-2.5 py-1 text-xs font-bold text-red-700 shadow-sm hover:bg-red-50"
-            >
-              <Volume2 className="h-3.5 w-3.5" />
-              Sound alerts are OFF — Click to Enable alerts
-            </button>
+            <div className="inline-flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleEnableAlerts()}
+                className="inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-red-800 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-900 transition-colors"
+              >
+                <VolumeX className="h-3.5 w-3.5" />
+                Sound blocked - click to enable
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleEnableAlerts()}
+                className="inline-flex items-center gap-1.5 rounded-md bg-white px-2.5 py-1 text-xs font-bold text-red-700 shadow-sm hover:bg-red-50 transition-colors"
+              >
+                <Volume2 className="h-3.5 w-3.5" />
+                Enable alerts
+              </button>
+            </div>
           ) : (
             <button
               type="button"
@@ -941,8 +1005,14 @@ export const SupervisorAlertHost: React.FC = () => {
             : null
         }
         onClose={() => setDrawerEvent(null)}
-        onAllocated={() => setDrawerEvent(null)}
-        onDirectiveSent={() => setDrawerEvent(null)}
+        onAllocated={() => {
+          if (drawerEvent) selfHandledIdsRef.current.add(drawerEvent.id);
+          setDrawerEvent(null);
+        }}
+        onDirectiveSent={() => {
+          if (drawerEvent) selfHandledIdsRef.current.add(drawerEvent.id);
+          setDrawerEvent(null);
+        }}
       />
 
       {/* Deploy Taxi Modal opened directly from Urgent Denial / Delay Popup */}

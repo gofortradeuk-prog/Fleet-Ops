@@ -21,8 +21,15 @@ export function downloadCabStatementPdf(params: {
   statements: CabMonthlyStatementRecord[];
   companySettings: CompanyBillingSettings;
   titleOverride?: string;
+  includeRateInfo?: boolean;
 }): void {
-  const { billingMonth, statements, companySettings, titleOverride } = params;
+  const {
+    billingMonth,
+    statements,
+    companySettings,
+    titleOverride,
+    includeRateInfo = true,
+  } = params;
   if (statements.length === 0) return;
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -90,58 +97,97 @@ export function downloadCabStatementPdf(params: {
       37,
       { align: 'right' }
     );
-    doc.text(
-      `Rate Card: ${cab.rateCardName || 'Standard'}`,
-      pageWidth - 18,
-      42.5,
-      { align: 'right' }
-    );
+    if (includeRateInfo) {
+      doc.text(
+        `Rate Card: ${cab.rateCardName || 'Standard'}`,
+        pageWidth - 18,
+        42.5,
+        { align: 'right' }
+      );
+    }
 
     // Date-grouped trips table
-    const tripRows = cab.tripLines.map((t) => [
-      t.date,
-      `${t.routeCode} (${t.shiftTime} ${t.direction})`,
-      t.zoneName,
-      String(t.employeesCarried),
-      `${t.plannedKm.toFixed(1)} / ${t.gpsKm != null ? t.gpsKm.toFixed(1) : '-'}`,
-      t.gpsVerification,
-      fmtPdfInr(t.rateApplied),
-      fmtPdfInr(t.guardRouteCharge),
-      fmtPdfInr(t.nightCharge + t.waitingCharge + t.tollParkingCharge + t.otherAddOns - t.penaltyAmount),
-      fmtPdfInr(t.totalTripAmount),
-    ]);
+    const tripRows = cab.tripLines.map((t) =>
+      includeRateInfo
+        ? [
+            t.date,
+            `${t.routeCode} (${t.shiftTime} ${t.direction})`,
+            t.zoneName,
+            String(t.employeesCarried),
+            `${t.plannedKm.toFixed(1)} / ${t.gpsKm != null ? t.gpsKm.toFixed(1) : '-'}`,
+            t.gpsVerification,
+            fmtPdfInr(t.rateApplied),
+            fmtPdfInr(t.guardRouteCharge),
+            fmtPdfInr(
+              t.nightCharge + t.waitingCharge + t.tollParkingCharge + t.otherAddOns - t.penaltyAmount
+            ),
+            fmtPdfInr(t.totalTripAmount),
+          ]
+        : [
+            t.date,
+            `${t.routeCode} (${t.shiftTime} ${t.direction})`,
+            t.zoneName,
+            String(t.employeesCarried),
+            `${t.plannedKm.toFixed(1)} / ${t.gpsKm != null ? t.gpsKm.toFixed(1) : '-'}`,
+            t.gpsVerification,
+            fmtPdfInr(t.guardRouteCharge),
+            fmtPdfInr(t.totalTripAmount),
+          ]
+    );
 
     autoTable(doc, {
       startY: 53,
       head: [
-        [
-          'Date',
-          'Route / Shift',
-          'Zone',
-          'Pax',
-          'Plan / GPS Km',
-          'GPS Status',
-          'Base',
-          'Guard',
-          'Sur / Pen',
-          'Trip Total',
-        ],
+        includeRateInfo
+          ? [
+              'Date',
+              'Route / Shift',
+              'Zone',
+              'Pax',
+              'Plan / GPS Km',
+              'GPS Status',
+              'Base',
+              'Guard',
+              'Sur / Pen',
+              'Trip Total',
+            ]
+          : [
+              'Date',
+              'Route / Shift',
+              'Zone',
+              'Pax',
+              'Plan / GPS Km',
+              'GPS Status',
+              'Guard',
+              'Trip Total',
+            ],
       ],
       body:
         tripRows.length > 0
           ? tripRows
-          : [['-', 'No billable trips in period', '-', '0', '-', '-', '-', '-', '-', 'Rs. 0.00']],
+          : [
+              includeRateInfo
+                ? ['-', 'No billable trips in period', '-', '0', '-', '-', '-', '-', '-', 'Rs. 0.00']
+                : ['-', 'No billable trips in period', '-', '0', '-', '-', '-', 'Rs. 0.00'],
+            ],
       theme: 'grid',
       styles: { fontSize: 7.5, cellPadding: 2, textColor: [30, 41, 59] },
       headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontSize: 7.5 },
-      columnStyles: {
-        3: { halign: 'right' },
-        4: { halign: 'right' },
-        6: { halign: 'right' },
-        7: { halign: 'right' },
-        8: { halign: 'right' },
-        9: { halign: 'right', fontStyle: 'bold' },
-      },
+      columnStyles: includeRateInfo
+        ? {
+            3: { halign: 'right' },
+            4: { halign: 'right' },
+            6: { halign: 'right' },
+            7: { halign: 'right' },
+            8: { halign: 'right' },
+            9: { halign: 'right', fontStyle: 'bold' },
+          }
+        : {
+            3: { halign: 'right' },
+            4: { halign: 'right' },
+            6: { halign: 'right' },
+            7: { halign: 'right', fontStyle: 'bold' },
+          },
       margin: { left: 14, right: 14 },
     });
 
@@ -205,15 +251,21 @@ export function downloadCabStatementPdf(params: {
     }
 
     formulaRows.push([
-      `+ Guard Route Charges (${cab.guardRoutesCount} boarded guard routes)`,
+      `+ Guard Route Charges (${cab.guardRoutesCount} chargeable & boarded)`,
       fmtPdfInr(cab.guardChargesTotal),
     ]);
     formulaRows.push(['+ Other Add-ons (Cancellation / Manual)', fmtPdfInr(cab.otherAddOnsTotal)]);
     formulaRows.push(['- Penalties', `-${fmtPdfInr(cab.penaltiesTotal)}`]);
-    formulaRows.push([
-      `- Approved Taxi Deductions (${cab.deductionLines.length})`,
-      `-${fmtPdfInr(cab.taxiDeductionsTotal)}`,
-    ]);
+    if (cab.deductionLines.length === 0) {
+      formulaRows.push(['- Approved Taxi Deductions', fmtPdfInr(0)]);
+    } else {
+      for (const d of cab.deductionLines) {
+        formulaRows.push([
+          `- Taxi Deduction: ${d.taxiRegNo} (${d.date} · ${d.reason})`,
+          `-${fmtPdfInr(d.amount)}`,
+        ]);
+      }
+    }
     formulaRows.push(['NET PAYABLE FOR CAB', fmtPdfInr(cab.netPayable)]);
 
     autoTable(doc, {
@@ -251,6 +303,7 @@ export function exportCabStatementsToExcel(params: {
   vendorRollups: CabPartyRollupSummary[];
   subVendorRollups: CabPartyRollupSummary[];
   includeMarginColumns?: boolean;
+  includeRateInfo?: boolean;
 }): void {
   const {
     billingMonth,
@@ -258,6 +311,7 @@ export function exportCabStatementsToExcel(params: {
     vendorRollups,
     subVendorRollups,
     includeMarginColumns = false,
+    includeRateInfo = true,
   } = params;
 
   const summaryRows = statements.map((c) => {
@@ -292,30 +346,35 @@ export function exportCabStatementsToExcel(params: {
   });
 
   const tripDetailRows = statements.flatMap((c) =>
-    c.tripLines.map((t) => ({
-      'Cab Reg No': c.vehicleRegNo,
-      'Owner Party': c.ownerPartyName,
-      Date: t.date,
-      'Route Code': t.routeCode,
-      Shift: t.shiftTime,
-      Direction: t.direction,
-      Zone: t.zoneName,
-      'Employees Carried': t.employeesCarried,
-      'Planned Km': t.plannedKm,
-      'GPS Km': t.gpsKm ?? '',
-      'GPS Status': t.gpsVerification,
-      'Special Case': t.specialCase,
-      'Base Rate (INR)': t.rateApplied,
-      'Night Charge (INR)': t.nightCharge,
-      'Waiting Charge (INR)': t.waitingCharge,
-      'Toll/Parking (INR)': t.tollParkingCharge,
-      'Trip Ex-Guard (INR)': t.tripAmountExGuard,
-      'Guard Route Charge (INR)': t.guardRouteCharge,
-      'Add-ons (INR)': t.otherAddOns,
-      'Penalty (INR)': t.penaltyAmount,
-      'Total Trip (INR)': t.totalTripAmount,
-      Note: t.note ?? '',
-    }))
+    c.tripLines.map((t) => {
+      const row: Record<string, string | number> = {
+        'Cab Reg No': c.vehicleRegNo,
+        'Owner Party': c.ownerPartyName,
+        Date: t.date,
+        'Route Code': t.routeCode,
+        Shift: t.shiftTime,
+        Direction: t.direction,
+        Zone: t.zoneName,
+        'Employees Carried': t.employeesCarried,
+        'Planned Km': t.plannedKm,
+        'GPS Km': t.gpsKm ?? '',
+        'GPS Status': t.gpsVerification,
+        'Special Case': t.specialCase,
+      };
+      if (includeRateInfo) {
+        row['Base Rate (INR)'] = t.rateApplied;
+        row['Night Charge (INR)'] = t.nightCharge;
+        row['Waiting Charge (INR)'] = t.waitingCharge;
+        row['Toll/Parking (INR)'] = t.tollParkingCharge;
+      }
+      row['Trip Ex-Guard (INR)'] = t.tripAmountExGuard;
+      row['Guard Route Charge (INR)'] = t.guardRouteCharge;
+      row['Add-ons (INR)'] = t.otherAddOns;
+      row['Penalty (INR)'] = t.penaltyAmount;
+      row['Total Trip (INR)'] = t.totalTripAmount;
+      row.Note = t.note ?? '';
+      return row;
+    })
   );
 
   const deductionRows = statements.flatMap((c) =>

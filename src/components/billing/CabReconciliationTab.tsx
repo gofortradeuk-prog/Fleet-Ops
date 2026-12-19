@@ -90,6 +90,17 @@ export const CabReconciliationTab: React.FC<CabReconciliationTabProps> = ({
   const isPlatform = currentUser.orgType === 'platform';
   const isLocked = Boolean(monthLock?.locked);
   const tripById = useMemo(() => new Map(trips.map((t) => [t.id, t])), [trips]);
+  const approvedDeductionTripIds = useMemo(() => {
+    const s = new Set<string>();
+    deductions.forEach((d) => {
+      if (!d.isDeleted && (d.status === 'Approved' || d.status === 'Applied')) {
+        (d.tripIds ?? []).forEach((tid) => {
+          if (tid) s.add(tid);
+        });
+      }
+    });
+    return s;
+  }, [deductions]);
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -464,14 +475,65 @@ export const CabReconciliationTab: React.FC<CabReconciliationTabProps> = ({
               emptyText="No replacement taxi deployments for this month."
               rows={queues.taxi}
               isPlatform={isPlatform}
-              canApprove={false}
+              canApprove={canApproveBilling && !isLocked}
               onReplay={(trip) => setPlaybackTrip(trip)}
-              renderActions={(trip) => (
-                <span className="text-[11px] text-slate-600 font-mono">
-                  {trip.taxiDetails?.cabRegNo || 'External Taxi'} ·{' '}
-                  {trip.originalTripPayableMode || 'NOT_PAYABLE'}
-                </span>
-              )}
+              renderActions={(trip) => {
+                const hasApprovedDed = approvedDeductionTripIds.has(trip.id);
+                const hasNoShow = Boolean(trip.noShow);
+                const choice = trip.billingOverride?.penaltyResolution;
+                return (
+                  <div className="flex flex-col items-end gap-1.5">
+                    <span className="text-[11px] text-slate-600 font-mono">
+                      {trip.taxiDetails?.cabRegNo || 'External Taxi'} ·{' '}
+                      {trip.originalTripPayableMode || 'NOT_PAYABLE'}
+                    </span>
+                    {hasApprovedDed && hasNoShow && isPlatform && canApproveBilling && !isLocked && (
+                      <div className="flex flex-wrap items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActionReason('');
+                            setActionModal({
+                              trip,
+                              action: 'CHOOSE_TAXI_DEDUCTION',
+                              title: 'Keep Approved Taxi Deduction',
+                              subtitle:
+                                'Skip driver no-show penalty for this trip so the vendor is not double-penalized.',
+                            });
+                          }}
+                          className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
+                            choice === 'TAXI_DEDUCTION'
+                              ? 'border-emerald-400 bg-emerald-100 text-emerald-900'
+                              : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                          }`}
+                        >
+                          Keep Taxi Deduction
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActionReason('');
+                            setActionModal({
+                              trip,
+                              action: 'CHOOSE_NO_SHOW_PENALTY',
+                              title: 'Apply Driver No-Show Penalty',
+                              subtitle:
+                                'Apply the driver no-show penalty instead of deducting the approved taxi cost.',
+                            });
+                          }}
+                          className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
+                            choice === 'NO_SHOW_PENALTY'
+                              ? 'border-rose-400 bg-rose-100 text-rose-900'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          Use No-Show Penalty
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              }}
             />
           )}
 
@@ -649,6 +711,63 @@ export const CabReconciliationTab: React.FC<CabReconciliationTabProps> = ({
                         {[...ev.exclusionReasons, ...ev.flagNotes].join(' · ')}
                       </div>
                     )}
+
+                    {ev.specialCase === 'DRIVER_NO_SHOW' &&
+                      approvedDeductionTripIds.has(trip.id) && (
+                        <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2 text-[11px] text-amber-900">
+                          <div className="flex items-start gap-1.5 font-semibold">
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                            <span>
+                              Double-Penalty Guard: Approved taxi deduction exists for this no-show
+                              trip. Only one penalty can apply — choose which to keep.
+                            </span>
+                          </div>
+                          {isPlatform && canApproveBilling && !isLocked && (
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActionReason('');
+                                  setActionModal({
+                                    trip,
+                                    action: 'CHOOSE_TAXI_DEDUCTION',
+                                    title: 'Keep Approved Taxi Deduction',
+                                    subtitle:
+                                      'Driver no-show penalty will remain skipped for this trip.',
+                                  });
+                                }}
+                                className={`rounded border px-2.5 py-1 font-medium ${
+                                  trip.billingOverride?.penaltyResolution === 'TAXI_DEDUCTION'
+                                    ? 'border-emerald-400 bg-emerald-100 text-emerald-900'
+                                    : 'border-amber-400 bg-white text-amber-900 hover:bg-amber-100'
+                                }`}
+                              >
+                                Keep Taxi Deduction
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActionReason('');
+                                  setActionModal({
+                                    trip,
+                                    action: 'CHOOSE_NO_SHOW_PENALTY',
+                                    title: 'Apply Driver No-Show Penalty',
+                                    subtitle:
+                                      'Approved taxi deduction will be skipped in favour of the no-show penalty.',
+                                  });
+                                }}
+                                className={`rounded border px-2.5 py-1 font-medium ${
+                                  trip.billingOverride?.penaltyResolution === 'NO_SHOW_PENALTY'
+                                    ? 'border-rose-400 bg-rose-100 text-rose-900'
+                                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                                }`}
+                              >
+                                Apply No-Show Penalty
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                     {/* Driver Events Timeline */}
                     <div>

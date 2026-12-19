@@ -131,6 +131,7 @@ export interface AdminDashboardMetrics {
   cabsAvailableCount: number;
   cabsOnDutyCount: number;
   onTimePct: number;
+  ratedOnTimeTripsCount: number;
   complianceAlertCount: number;
   expiredDocsCount: number;
   expiringSoonDocsCount: number;
@@ -174,6 +175,7 @@ export interface VendorDashboardMetrics {
   pendingVehicleAssignCount: number;
   completedTripsMtd: number;
   onTimePct: number;
+  ratedOnTimeTripsCount: number;
   totalVehicles: number;
   compliantVehicles: number;
   totalDrivers: number;
@@ -206,6 +208,7 @@ export interface ClientDashboardMetrics {
   tripsToday: number;
   tripsMtd: number;
   onTimePct: number;
+  ratedOnTimeTripsCount: number;
   costMtd: number;
   openComplaintsCount: number;
   resolvedComplaintsCount: number;

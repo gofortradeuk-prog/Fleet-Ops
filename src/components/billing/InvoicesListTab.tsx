@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Eye, FileSpreadsheet, Mail } from 'lucide-react';
+import { Download, Eye, FileSpreadsheet, Lock, Mail } from 'lucide-react';
 import { computeAgeingBucket, formatInr } from '../../lib/billingMath';
 import {
   buildInvoiceEmailMailtoHref,
@@ -30,6 +30,8 @@ export const InvoicesListTab: React.FC<InvoicesListTabProps> = ({
   onOpenInvoice,
 }) => {
   const isPlatform = currentUser.orgType === 'platform';
+  const isVendorSide =
+    currentUser.orgType === 'vendor' || currentUser.orgType === 'subvendor';
   const [typeFilter, setTypeFilter] = useState<'ALL' | InvoiceType>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | InvoiceStatus | 'DISPUTED'>('ALL');
   const [search, setSearch] = useState('');
@@ -106,7 +108,9 @@ export const InvoicesListTab: React.FC<InvoicesListTabProps> = ({
           <table className="min-w-full divide-y divide-slate-200 text-xs">
             <thead className="bg-slate-50 text-slate-500">
               <tr>
-                <th className="px-4 py-2.5 text-left font-semibold">Invoice / Statement</th>
+                <th className="px-4 py-2.5 text-left font-semibold">
+                  {isVendorSide ? 'Statement No' : 'Invoice / Statement'}
+                </th>
                 <th className="px-4 py-2.5 text-left font-semibold">Party</th>
                 <th className="px-4 py-2.5 text-right font-semibold">Trips / Km</th>
                 <th className="px-4 py-2.5 text-right font-semibold">Taxable + GST</th>
@@ -129,7 +133,14 @@ export const InvoicesListTab: React.FC<InvoicesListTabProps> = ({
                   return (
                     <tr key={inv.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3">
-                        <p className="font-mono font-bold text-slate-900">{inv.invoiceNumber}</p>
+                        <p className="font-mono font-bold text-slate-900 inline-flex items-center gap-1.5">
+                          {inv.invoiceNumber}
+                          {['Approved', 'Sent', 'Partially Paid', 'Paid'].includes(inv.status) && (
+                            <span title="Approved & Read-Only (Corrections via Credit/Debit Notes)">
+                              <Lock className="h-3 w-3 text-emerald-700" />
+                            </span>
+                          )}
+                        </p>
                         <p className="text-[11px] text-slate-500">
                           {inv.invoiceType === 'CLIENT_INVOICE'
                             ? 'Client Invoice'
@@ -199,7 +210,11 @@ export const InvoicesListTab: React.FC<InvoicesListTabProps> = ({
                           <button
                             type="button"
                             title="Download PDF"
-                            onClick={() => void downloadInvoicePdf(inv, notes)}
+                            onClick={() =>
+                              void downloadInvoicePdf(inv, notes, {
+                                includeRateInfo: !isVendorSide,
+                              })
+                            }
                             className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                           >
                             <Download className="h-3.5 w-3.5" />
@@ -207,7 +222,11 @@ export const InvoicesListTab: React.FC<InvoicesListTabProps> = ({
                           <button
                             type="button"
                             title="Export Excel"
-                            onClick={() => exportInvoiceToExcel(inv, notes)}
+                            onClick={() =>
+                              exportInvoiceToExcel(inv, notes, {
+                                includeRateInfo: !isVendorSide,
+                              })
+                            }
                             className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                           >
                             <FileSpreadsheet className="h-3.5 w-3.5" />

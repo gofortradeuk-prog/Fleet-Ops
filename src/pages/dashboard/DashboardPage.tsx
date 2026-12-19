@@ -6,7 +6,6 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Database,
   RefreshCw,
   ShieldCheck,
   Users,
@@ -143,17 +142,6 @@ export const DashboardPage: React.FC = () => {
               Users
             </Link>
           </Can>
-
-          {userProfile.orgType === 'platform' &&
-            (userProfile.role === 'SUPER_ADMIN' || userProfile.role === 'ADMIN') && (
-              <Link
-                to="/settings?tab=demo"
-                className="inline-flex items-center gap-2 rounded-lg border border-teal-200 bg-teal-50 px-3.5 py-2 text-sm font-medium text-teal-800 hover:bg-teal-100 transition-colors whitespace-nowrap"
-              >
-                <Database className="h-4 w-4" />
-                Load Demo Data
-              </Link>
-            )}
         </div>
       </div>
 

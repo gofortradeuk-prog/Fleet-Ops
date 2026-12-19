@@ -16,15 +16,18 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  Route,
   Search,
   Sun,
   WifiOff,
   X,
 } from 'lucide-react';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { AllocateRosterDrawer } from '../../components/controlDesk/AllocateRosterDrawer';
 import { DualMapViewport, type DualMapCabMarker } from '../../components/maps/DualMapViewport';
 import { SendQueueModal } from '../../components/messaging/SendQueueModal';
 import { DeployTaxiModal } from '../../components/taxi/DeployTaxiModal';
+import { TripPlaybackModal } from '../../components/trips/TripPlaybackModal';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
@@ -89,10 +92,17 @@ export const ControlDeskPage: React.FC = () => {
   const { userProfile } = useAuth();
   const { showToast } = useToast();
 
-  const initialPrefs = getSoundPrefs();
+  const userKey = userProfile?.uid ?? userProfile?.email ?? null;
+  const initialPrefs = getSoundPrefs(userKey);
   const [darkMode, setDarkMode] = useState(initialPrefs.darkMode);
   const [wallboard, setWallboard] = useState(initialPrefs.wallboardMode);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const p = getSoundPrefs(userKey);
+    setDarkMode(p.darkMode);
+    setWallboard(p.wallboardMode);
+  }, [userKey]);
 
   const [cabStatuses, setCabStatuses] = useState<CabStatusRecord[]>([]);
   const [openEvents, setOpenEvents] = useState<FreeCabEventRecord[]>([]);
@@ -111,8 +121,11 @@ export const ControlDeskPage: React.FC = () => {
   });
 
   const [loading, setLoading] = useState(true);
+  const [testMode, setTestMode] = useState(false);
+  const [confirmSimAction, setConfirmSimAction] = useState<'DUTY_COMPLETE' | 'DENIAL' | null>(null);
   const [simulating, setSimulating] = useState(false);
   const [simulatingDenial, setSimulatingDenial] = useState(false);
+  const [replayTrip, setReplayTrip] = useState<TripRecord | null>(null);
 
   // Filters
   const [tileFilter, setTileFilter] = useState<StatusTileFilter>('ALL');
@@ -202,8 +215,8 @@ export const ControlDeskPage: React.FC = () => {
       userProfile?.role === 'ADMIN' ||
       userProfile?.permissions?.taxi?.create
   );
-  const isAdmin = Boolean(
-    userProfile?.role === 'SUPER_ADMIN' || userProfile?.role === 'ADMIN'
+  const isSuperAdmin = Boolean(
+    userProfile?.orgType === 'platform' && userProfile?.role === 'SUPER_ADMIN'
   );
 
   const loadReferenceData = async () => {
@@ -272,13 +285,13 @@ export const ControlDeskPage: React.FC = () => {
   const toggleDarkMode = () => {
     const next = !darkMode;
     setDarkMode(next);
-    saveSoundPrefs({ darkMode: next });
+    saveSoundPrefs({ darkMode: next }, userKey);
   };
 
   const toggleWallboard = () => {
     const next = !wallboard;
     setWallboard(next);
-    saveSoundPrefs({ wallboardMode: next });
+    saveSoundPrefs({ wallboardMode: next }, userKey);
   };
 
   // Merge live cabStatus records with any active vehicles that don't have a cabStatus doc yet
@@ -483,6 +496,25 @@ export const ControlDeskPage: React.FC = () => {
     [mergedCabs, selectedCabId]
   );
 
+  const clientFocusPoints = useMemo(() => {
+    if (clientFilter === 'ALL') return undefined;
+    const pts = sites
+      .filter(
+        (s) =>
+          !s.isDeleted &&
+          s.clientId === clientFilter &&
+          Number.isFinite(s.lat) &&
+          Number.isFinite(s.lng)
+      )
+      .map((s) => ({ lat: Number(s.lat), lng: Number(s.lng) }));
+    return pts.length > 0 ? pts : undefined;
+  }, [clientFilter, sites]);
+
+  const clientFocusKey =
+    clientFilter === 'ALL'
+      ? ''
+      : `${clientFilter}:${clientFocusPoints?.length ?? 0}`;
+
   const unallocatedTodayTrips = useMemo(
     () =>
       trips.filter(
@@ -614,27 +646,44 @@ export const ControlDeskPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {isAdmin && (
-              <>
+            {isSuperAdmin && (
+              <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1">
                 <button
                   type="button"
-                  disabled={simulating}
-                  onClick={() => void handleSimulateDutyComplete()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/50 px-3 py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-200 hover:bg-teal-100"
+                  role="switch"
+                  aria-checked={testMode}
+                  onClick={() => setTestMode((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold transition-colors ${
+                    testMode
+                      ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
                 >
                   <FlaskConical className="h-3.5 w-3.5" />
-                  {simulating ? 'Simulating…' : 'Simulate Duty Complete'}
+                  Test mode {testMode ? 'ON' : 'OFF'}
                 </button>
-                <button
-                  type="button"
-                  disabled={simulatingDenial}
-                  onClick={() => void handleSimulateDenial()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/50 px-3 py-1.5 text-xs font-semibold text-rose-800 dark:text-rose-200 hover:bg-rose-100 disabled:opacity-50"
-                >
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  {simulatingDenial ? 'Simulating…' : 'Simulate Denial'}
-                </button>
-              </>
+                {testMode && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={simulating}
+                      onClick={() => setConfirmSimAction('DUTY_COMPLETE')}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-teal-300 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/50 px-2.5 py-1 text-xs font-semibold text-teal-800 dark:text-teal-200 hover:bg-teal-100 disabled:opacity-50"
+                    >
+                      {simulating ? 'Simulating…' : 'Simulate Duty Complete'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={simulatingDenial}
+                      onClick={() => setConfirmSimAction('DENIAL')}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-rose-300 dark:border-rose-700 bg-rose-50 dark:bg-rose-950/50 px-2.5 py-1 text-xs font-semibold text-rose-800 dark:text-rose-200 hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      {simulatingDenial ? 'Simulating…' : 'Simulate Denial'}
+                    </button>
+                  </>
+                )}
+              </div>
             )}
 
             {canDeployTaxi && (
@@ -871,6 +920,8 @@ export const ControlDeskPage: React.FC = () => {
               cabMarkers={mapMarkers}
               selectedMarkerId={selectedCabId}
               onSelectMarker={(id) => setSelectedCabId(id)}
+              focusPoints={clientFocusPoints}
+              focusKey={clientFocusKey}
               heightClass="h-[340px]"
               defaultZoom={11}
             />
@@ -1188,7 +1239,56 @@ export const ControlDeskPage: React.FC = () => {
                       {formatAlertTime(selectedCab.lastUpdated)}
                     </span>
                   </div>
+                  <div className="rounded-lg bg-slate-50 dark:bg-slate-800 p-2.5">
+                    <span className="text-[10px] text-slate-500 block">Free Since</span>
+                    <span className="font-semibold tabular-nums">
+                      {selectedCab.status === 'FREE' && selectedCab.freeSinceMs
+                        ? formatFreeDuration(selectedCab.freeSinceMs, nowMs)
+                        : '—'}
+                    </span>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 dark:bg-slate-800 p-2.5">
+                    <span className="text-[10px] text-slate-500 block">Current / Last Trip</span>
+                    <span className="font-semibold truncate block">
+                      {selectedCab.tripCode || selectedCab.lastTripSummary || '—'}
+                    </span>
+                  </div>
                 </div>
+
+                {selectedCab.address && (
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 flex items-start gap-1.5">
+                    <MapPin className="h-3.5 w-3.5 shrink-0 text-emerald-600 mt-0.5" />
+                    <span>{selectedCab.address}</span>
+                  </p>
+                )}
+
+                {(() => {
+                  const replayCandidate =
+                    (selectedCab.tripId
+                      ? trips.find((t) => t.id === selectedCab.tripId)
+                      : null) ??
+                    (selectedCab.lastTripId
+                      ? trips.find((t) => t.id === selectedCab.lastTripId)
+                      : null) ??
+                    trips.find(
+                      (t) =>
+                        !t.isDeleted &&
+                        (t.vehicleId === selectedCab.vehicleId ||
+                          (selectedCab.driverId && t.driverId === selectedCab.driverId))
+                    ) ??
+                    null;
+                  if (!replayCandidate) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setReplayTrip(replayCandidate)}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-teal-300 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/50 px-3 py-2 text-xs font-semibold text-teal-800 dark:text-teal-200 hover:bg-teal-100"
+                    >
+                      <Route className="h-3.5 w-3.5" />
+                      Open Route Replay ({replayCandidate.routeCode || replayCandidate.routeId})
+                    </button>
+                  );
+                })()}
 
                 {selectedCab.supervisorDirective && selectedCab.supervisorDirective !== 'NONE' && (
                   <div className="rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-800 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
@@ -1439,6 +1539,44 @@ export const ControlDeskPage: React.FC = () => {
           }
         />
       )}
+
+      {replayTrip && (
+        <TripPlaybackModal
+          trip={replayTrip}
+          site={sites.find((s) => s.id === replayTrip.siteId) ?? null}
+          config={configsMap.get(replayTrip.clientId) ?? null}
+          actorUid={isSuperAdmin && testMode ? userProfile?.uid ?? userProfile?.email : undefined}
+          onClose={() => setReplayTrip(null)}
+          onSimulated={loadReferenceData}
+        />
+      )}
+
+      <ConfirmDialog
+        open={confirmSimAction !== null}
+        title={
+          confirmSimAction === 'DENIAL'
+            ? 'Run Simulated Driver Denial?'
+            : 'Run Simulated Duty Complete?'
+        }
+        description={
+          confirmSimAction === 'DENIAL'
+            ? 'This creates a simulated urgent denial alert on a live trip for testing Supervisor popups and taxi deployment. Continue?'
+            : 'This creates a simulated Cab Free event and triggers the live popup, chime, and dispatch ranking. Continue?'
+        }
+        confirmLabel={confirmSimAction === 'DENIAL' ? 'Simulate Denial' : 'Simulate Duty Complete'}
+        variant="primary"
+        busy={simulating || simulatingDenial}
+        onCancel={() => setConfirmSimAction(null)}
+        onConfirm={() => {
+          const action = confirmSimAction;
+          setConfirmSimAction(null);
+          if (action === 'DUTY_COMPLETE') {
+            void handleSimulateDutyComplete();
+          } else if (action === 'DENIAL') {
+            void handleSimulateDenial();
+          }
+        }}
+      />
     </div>
   );
 };

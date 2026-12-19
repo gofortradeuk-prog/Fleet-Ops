@@ -506,6 +506,9 @@ export interface TripGuardBillingAmounts {
   clientGuardAmount: number;
   vendorGuardAmount: number;
   subVendorGuardAmount: number;
+  clientGuardChargeOnlyIfBoarded?: boolean;
+  vendorGuardChargeOnlyIfBoarded?: boolean;
+  subVendorGuardChargeOnlyIfBoarded?: boolean;
 }
 
 /**
@@ -556,23 +559,18 @@ export function computeTripGuardAmounts(
     };
   }
 
-  const chargeOnlyIfBoarded = guardRules?.chargeOnlyIfBoarded ?? true;
+  const defaultChargeOnlyIfBoarded = guardRules?.chargeOnlyIfBoarded ?? true;
   const boarded = guard ? Boolean(guard.boarded) : Boolean(escortVerified);
-  if (!assumeBoardedForEstimate && chargeOnlyIfBoarded && !boarded) {
-    return {
-      eligibleForBilling: false,
-      reason: 'Chargeable only if guard boarded',
-      clientGuardAmount: 0,
-      vendorGuardAmount: 0,
-      subVendorGuardAmount: 0,
-    };
-  }
-
   const shiftArg: ShiftRecord | RateShiftType | 'day' | 'night' =
     shift ?? (nightShift ? 'NIGHT' : 'DAY');
 
-  const resolveForParty = (type: RateCardType, partyId?: string | null): number => {
-    if (!partyId || !zoneId || !vehicleTypeId) return 0;
+  const resolveForParty = (
+    type: RateCardType,
+    partyId?: string | null
+  ): { amount: number; chargeOnlyIfBoarded: boolean } => {
+    if (!partyId || !zoneId || !vehicleTypeId) {
+      return { amount: 0, chargeOnlyIfBoarded: defaultChargeOnlyIfBoarded };
+    }
     const res = getRate(
       { type, partyId, clientId },
       zoneId,
@@ -582,16 +580,62 @@ export function computeTripGuardAmounts(
       tripDate,
       { rateCards, siteId, escortRequired: true }
     );
-    if (!res.found) return 0;
-    return Number(res.guardCharge) || 0;
+    if (!res.found) {
+      return { amount: 0, chargeOnlyIfBoarded: defaultChargeOnlyIfBoarded };
+    }
+    const matchedCard = res.rateCardId
+      ? rateCards.find((c) => c.id === res.rateCardId)
+      : undefined;
+    const cardOnlyIfBoarded =
+      matchedCard?.clubbingRule?.guardChargeOnlyIfBoarded ?? defaultChargeOnlyIfBoarded;
+    if (!assumeBoardedForEstimate && cardOnlyIfBoarded && !boarded) {
+      return { amount: 0, chargeOnlyIfBoarded: cardOnlyIfBoarded };
+    }
+    return {
+      amount: Number(res.guardCharge) || 0,
+      chargeOnlyIfBoarded: cardOnlyIfBoarded,
+    };
   };
+
+  const clientGuardRes = resolveForParty('CLIENT', clientId);
+  const vendorGuardRes = resolveForParty('VENDOR', vendorId);
+  const subVendorGuardRes = resolveForParty('SUB_VENDOR', subVendorId);
+  const clientGuardAmount = clientGuardRes.amount;
+  const vendorGuardAmount = vendorGuardRes.amount;
+  const subVendorGuardAmount = subVendorGuardRes.amount;
+
+  if (
+    !assumeBoardedForEstimate &&
+    !boarded &&
+    clientGuardAmount === 0 &&
+    vendorGuardAmount === 0 &&
+    subVendorGuardAmount === 0
+  ) {
+    return {
+      eligibleForBilling: false,
+      reason: 'Chargeable only if guard boarded',
+      clientGuardAmount: 0,
+      vendorGuardAmount: 0,
+      subVendorGuardAmount: 0,
+      clientGuardChargeOnlyIfBoarded: clientGuardRes.chargeOnlyIfBoarded,
+      vendorGuardChargeOnlyIfBoarded: vendorGuardRes.chargeOnlyIfBoarded,
+      subVendorGuardChargeOnlyIfBoarded: subVendorGuardRes.chargeOnlyIfBoarded,
+    };
+  }
 
   return {
     eligibleForBilling: true,
-    reason: assumeBoardedForEstimate ? 'Estimated guard route charge' : 'Eligible (Guard boarded)',
-    clientGuardAmount: resolveForParty('CLIENT', clientId),
-    vendorGuardAmount: resolveForParty('VENDOR', vendorId),
-    subVendorGuardAmount: resolveForParty('SUB_VENDOR', subVendorId),
+    reason: assumeBoardedForEstimate
+      ? 'Estimated guard route charge'
+      : boarded
+      ? 'Eligible (Guard boarded)'
+      : 'Eligible (Rate card allows unboarded guard charge)',
+    clientGuardAmount,
+    vendorGuardAmount,
+    subVendorGuardAmount,
+    clientGuardChargeOnlyIfBoarded: clientGuardRes.chargeOnlyIfBoarded,
+    vendorGuardChargeOnlyIfBoarded: vendorGuardRes.chargeOnlyIfBoarded,
+    subVendorGuardChargeOnlyIfBoarded: subVendorGuardRes.chargeOnlyIfBoarded,
   };
 }
 

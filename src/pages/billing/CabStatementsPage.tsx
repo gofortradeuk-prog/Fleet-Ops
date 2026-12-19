@@ -10,6 +10,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { usePermission } from '../../hooks/usePermission';
+import { isTripGuardEligibleForCharge } from '../../lib/billingMath';
 import { exportToExcel } from '../../lib/excel';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
 import { getTodayIso } from '../../services/fleet.service';
@@ -30,6 +31,8 @@ export const CabStatementsPage: React.FC = () => {
   const { userProfile } = useAuth();
   const { showToast } = useToast();
 
+  const isVendorSide =
+    userProfile?.orgType === 'vendor' || userProfile?.orgType === 'subvendor';
   const canApproveBilling = usePermission('billing', 'approve');
   const canApproveTaxi = usePermission('taxi', 'approve');
   const canLockStatement = Boolean(
@@ -91,6 +94,36 @@ export const CabStatementsPage: React.FC = () => {
   }, [loadStatements]);
 
   const clientMap = useMemo(() => new Map(clients.map((c) => [c.id, c])), [clients]);
+  const tripMap = useMemo(() => new Map(trips.map((t) => [t.id, t])), [trips]);
+
+  const rateCardMap = useMemo(() => new Map(rateCards.map((rc) => [rc.id, rc])), [rateCards]);
+
+  const getEligibleGuardCharge = useCallback(
+    (tripId: string, partyLevel: 'platform' | 'vendor' | 'subvendor'): number => {
+      if (partyLevel === 'platform') return 0;
+      const trip = tripMap.get(tripId);
+      if (!trip) return 0;
+      const snap = trip.rateSnapshot;
+      if (!snap) return 0;
+      const partyCardId =
+        partyLevel === 'subvendor' ? snap.subVendorRateCardId : snap.vendorRateCardId;
+      const partyCard = partyCardId ? rateCardMap.get(partyCardId) : undefined;
+      const effectiveChargeOnlyIfBoarded =
+        partyCard?.clubbingRule?.guardChargeOnlyIfBoarded ??
+        (partyLevel === 'subvendor'
+          ? snap.subVendorGuardChargeOnlyIfBoarded
+          : snap.vendorGuardChargeOnlyIfBoarded) ??
+        configsMap.get(trip.clientId)?.guardRules?.chargeOnlyIfBoarded ??
+        true;
+      if (!isTripGuardEligibleForCharge(trip, effectiveChargeOnlyIfBoarded)) return 0;
+      const amount =
+        partyLevel === 'subvendor'
+          ? snap.subVendorGuardAmount ?? 0
+          : snap.vendorGuardAmount ?? 0;
+      return Math.max(0, Number(amount) || 0);
+    },
+    [tripMap, rateCardMap, configsMap]
+  );
 
   const statements = useMemo(() => {
     const raw = buildMonthlyCabStatements({
@@ -170,32 +203,45 @@ export const CabStatementsPage: React.FC = () => {
   const handleExportStatement = (st?: CabStatementSummary) => {
     const targetList = st ? [st] : statements;
     const rows = targetList.flatMap((summary) => [
-      ...summary.tripLines.map((t) => ({
-        Statement: summary.partyName,
-        Month: summary.billingMonth,
-        Section: 'TRIP',
-        Date: t.date,
-        Route: t.routeCode,
-        Client: clientMap.get(t.clientId)?.name ?? t.clientId,
-        'Cab Reg': t.vehicleRegNo,
-        'Taxi / Driver': t.driverName,
-        Note: t.payableNote,
-        Status: t.status,
-        'Amount (INR)': t.grossAmount,
-      })),
-      ...summary.deductionLines.map((d) => ({
-        Statement: summary.partyName,
-        Month: summary.billingMonth,
-        Section: 'TAXI_DEDUCTION',
-        Date: d.date,
-        Route: d.routeCodes.join(', '),
-        Client: '',
-        'Cab Reg': d.vehicleRegNo,
-        'Taxi / Driver': `Taxi ${d.taxiRegNo}`,
-        Note: `${d.reasonLabel} — ${d.remarks}`,
-        Status: d.status,
-        'Amount (INR)': -d.amount,
-      })),
+      ...summary.tripLines.map((t) => {
+        const guardCharge = getEligibleGuardCharge(t.tripId, summary.partyLevel);
+        const row: Record<string, string | number> = {
+          Statement: summary.partyName,
+          Month: summary.billingMonth,
+          Section: 'TRIP',
+          Date: t.date,
+          Route: t.routeCode,
+        };
+        if (!isVendorSide) {
+          row.Client = clientMap.get(t.clientId)?.name ?? t.clientId;
+        }
+        row['Cab Reg'] = t.vehicleRegNo;
+        row['Taxi / Driver'] = t.driverName;
+        row.Note = t.payableNote;
+        row.Status = t.status;
+        row['Guard Charge (INR)'] = guardCharge;
+        row['Amount (INR)'] = t.grossAmount;
+        return row;
+      }),
+      ...summary.deductionLines.map((d) => {
+        const row: Record<string, string | number> = {
+          Statement: summary.partyName,
+          Month: summary.billingMonth,
+          Section: 'TAXI_DEDUCTION',
+          Date: d.date,
+          Route: d.routeCodes.join(', '),
+        };
+        if (!isVendorSide) {
+          row.Client = '';
+        }
+        row['Cab Reg'] = d.vehicleRegNo;
+        row['Taxi / Driver'] = `Taxi ${d.taxiRegNo}`;
+        row.Note = `${d.reasonLabel} — ${d.remarks}`;
+        row.Status = d.status;
+        row['Guard Charge (INR)'] = 0;
+        row['Amount (INR)'] = -d.amount;
+        return row;
+      }),
     ]);
     exportToExcel(
       rows,
@@ -319,6 +365,17 @@ export const CabStatementsPage: React.FC = () => {
         <div className="space-y-6">
           {statements.map((st) => {
             const hasPendingToLock = st.deductionLines.some((d) => d.status === 'Approved');
+            const partyGuardStats = st.tripLines.reduce(
+              (acc, line) => {
+                const g = getEligibleGuardCharge(line.tripId, st.partyLevel);
+                if (g > 0) {
+                  acc.total += g;
+                  acc.count += 1;
+                }
+                return acc;
+              },
+              { total: 0, count: 0 }
+            );
             return (
               <div
                 key={st.partyId}
@@ -370,11 +427,19 @@ export const CabStatementsPage: React.FC = () => {
                 </div>
 
                 {/* Party Summary Bar */}
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 px-5 py-3 border-b border-slate-100 bg-white text-xs font-mono tabular-nums">
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 px-5 py-3 border-b border-slate-100 bg-white text-xs font-mono tabular-nums">
                   <div>
                     <div className="font-sans text-slate-500">Gross Trips</div>
                     <div className="text-sm font-bold text-slate-900">
                       ₹{st.grossTripPayable.toLocaleString()}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-sans text-slate-500">
+                      Guard Route ({partyGuardStats.count} · incl.)
+                    </div>
+                    <div className="text-sm font-bold text-teal-700">
+                      ₹{partyGuardStats.total.toLocaleString()}
                     </div>
                   </div>
                   <div>
@@ -420,37 +485,44 @@ export const CabStatementsPage: React.FC = () => {
                               <th className="px-3 py-2">Route</th>
                               <th className="px-3 py-2">Original Cab</th>
                               <th className="px-3 py-2">Status &amp; Payability</th>
+                              <th className="px-3 py-2 text-right">Guard Route</th>
                               <th className="px-3 py-2 text-right">Gross (INR)</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {st.tripLines.map((line) => (
-                              <tr key={line.tripId}>
-                                <td className="px-3 py-2 font-mono">{line.date}</td>
-                                <td className="px-3 py-2 font-semibold text-slate-900">
-                                  {line.routeCode}
-                                </td>
-                                <td className="px-3 py-2 font-mono text-slate-700">
-                                  {line.vehicleRegNo} · {line.driverName}
-                                </td>
-                                <td className="px-3 py-2">
-                                  <span
-                                    className={`inline-flex px-2 py-0.5 rounded border text-[11px] font-semibold ${
-                                      line.payableMode === 'NOT_PAYABLE'
-                                        ? 'bg-rose-50 text-rose-800 border-rose-200'
-                                        : line.servedByTaxi
-                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                        : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                    }`}
-                                  >
-                                    {line.payableNote}
-                                  </span>
-                                </td>
-                                <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold text-slate-900">
-                                  ₹{line.grossAmount.toLocaleString()}
-                                </td>
-                              </tr>
-                            ))}
+                            {st.tripLines.map((line) => {
+                              const guardCharge = getEligibleGuardCharge(line.tripId, st.partyLevel);
+                              return (
+                                <tr key={line.tripId}>
+                                  <td className="px-3 py-2 font-mono">{line.date}</td>
+                                  <td className="px-3 py-2 font-semibold text-slate-900">
+                                    {line.routeCode}
+                                  </td>
+                                  <td className="px-3 py-2 font-mono text-slate-700">
+                                    {line.vehicleRegNo} · {line.driverName}
+                                  </td>
+                                  <td className="px-3 py-2">
+                                    <span
+                                      className={`inline-flex px-2 py-0.5 rounded border text-[11px] font-semibold ${
+                                        line.payableMode === 'NOT_PAYABLE'
+                                          ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                          : line.servedByTaxi
+                                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                          : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                      }`}
+                                    >
+                                      {line.payableNote}
+                                    </span>
+                                  </td>
+                                  <td className="px-3 py-2 text-right font-mono tabular-nums text-teal-700">
+                                    {guardCharge > 0 ? `₹${guardCharge.toLocaleString()}` : '₹0'}
+                                  </td>
+                                  <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold text-slate-900">
+                                    ₹{line.grossAmount.toLocaleString()}
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>

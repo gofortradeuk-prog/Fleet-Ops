@@ -27,6 +27,8 @@ import {
   formatIndianRupeesInWords,
   getBillingMonthEndIso,
   getIndianFinancialYear,
+  isValidBillingMonth,
+  validateCompanyBillingProfile,
 } from '../lib/billingMath';
 import { evaluateTripCabEligibility } from '../lib/cabBillingEngine';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
@@ -412,6 +414,31 @@ export function buildBillingRunPreviews(params: {
   const previews: BillingRunCandidatePreview[] = [];
   const globalIssues: BillingValidationIssue[] = [];
 
+  if (!isValidBillingMonth(billingMonth)) {
+    globalIssues.push({
+      id: 'invalid_billing_month',
+      severity: 'ERROR',
+      code: 'NO_BILLABLE_TRIPS',
+      partyId: 'SYSTEM',
+      partyName: 'Billing Run Configuration',
+      message: 'Select one specific billing month (YYYY-MM). Blank or "All" periods are not allowed.',
+    });
+    return { previews: [], globalIssues };
+  }
+
+  const profileCheck = validateCompanyBillingProfile(companySettings);
+  if (!profileCheck.complete) {
+    globalIssues.push({
+      id: 'incomplete_company_profile',
+      severity: 'ERROR',
+      code: 'NO_BILLABLE_TRIPS',
+      partyId: 'COMPANY',
+      partyName: 'Company GST & Bank Profile',
+      message: `Complete Company GST & Bank Profile before generating invoices. Missing: ${profileCheck.missingFields.join(', ')}.`,
+      actionLink: '/billing',
+    });
+  }
+
   for (const invType of invoiceTypes) {
     // Collect distinct parties present in monthTrips/monthDeductions
     const partyIds = new Set<string>();
@@ -559,14 +586,14 @@ export function buildBillingRunPreviews(params: {
         }
 
         if (!t.rateLocked || t.closure?.closureStatus !== 'Approved') {
-          warnings.push({
-            id: `unapp_${t.id}`,
-            severity: 'WARNING',
+          blockedErrors.push({
+            id: `unapp_${t.id}_${invType}`,
+            severity: 'ERROR',
             code: 'UNAPPROVED_TRIP',
             partyId,
             partyName,
             tripId: t.id,
-            message: `Trip ${t.routeCode || t.routeId} (${t.date}) closure is not yet approved/rate-locked; excluded until approved.`,
+            message: `Unapproved trip ${t.routeCode || t.routeId} (${t.date}): closure must be Approved and rate-locked before billing run.`,
             actionLink: '/trips',
           });
           continue;
@@ -670,6 +697,8 @@ export function buildBillingRunPreviews(params: {
         manualAdjustments: adjustments,
         zoneMap,
         vehicleTypeMap: vtMap,
+        rateCards,
+        configsMap,
       });
 
       const grossBeforeDeductions = Number(
@@ -770,37 +799,13 @@ export function buildBillingRunPreviews(params: {
 // ---------------------------------------------------------------------------
 // GENERATE MONTHLY INVOICES WITH GAP-FREE ATOMIC NUMBERING
 // ---------------------------------------------------------------------------
-async function allocateNextInvoiceNumber(params: {
-  prefix: string;
-  financialYear: string;
-  actorUid: string;
-}): Promise<{ invoiceNumber: string; seriesKey: string; sequenceNumber: number }> {
-  const { prefix, financialYear, actorUid } = params;
+function getSequenceSeriesRef(prefix: string, financialYear: string) {
   const cleanPrefix = sanitizePrefix(prefix, 'INV');
   const seriesKey = `${cleanPrefix}_${financialYear.replace(/[^0-9-]/g, '')}`;
-  const seqRef = doc(db, 'invoiceSequences', seriesKey);
-
-  const nextSeq = await runTransaction(db, async (tx) => {
-    const snap = await tx.get(seqRef);
-    const current = snap.exists() ? Number(snap.data().lastSeq || 0) : 0;
-    const next = current + 1;
-    tx.set(seqRef, {
-      id: seriesKey,
-      seriesKey,
-      prefix: cleanPrefix,
-      financialYear,
-      lastSeq: next,
-      updatedBy: actorUid,
-      updatedAt: new Date().toISOString(),
-    });
-    return next;
-  });
-
-  const padded = String(nextSeq).padStart(4, '0');
   return {
-    invoiceNumber: `${cleanPrefix}/${financialYear}/${padded}`,
+    cleanPrefix,
     seriesKey,
-    sequenceNumber: nextSeq,
+    seqRef: doc(db, 'invoiceSequences', seriesKey),
   };
 }
 
@@ -823,6 +828,24 @@ export async function generateMonthlyInvoices(params: {
     companySettings,
   } = params;
 
+  if (!isValidBillingMonth(billingMonth)) {
+    throw new Error('Select one specific billing month (YYYY-MM) before running billing.');
+  }
+
+  const profileCheck = validateCompanyBillingProfile(companySettings);
+  if (!profileCheck.complete) {
+    throw new Error(
+      `Company GST & Bank Profile is incomplete (${profileCheck.missingFields.join(', ')}). Update it before running billing.`
+    );
+  }
+
+  const blocked = previews.flatMap((p) => p.blockedErrors ?? []);
+  if (blocked.length > 0) {
+    throw new Error(
+      `Cannot run billing while ${blocked.length} blocking trip/rate error(s) remain. Resolve them first.`
+    );
+  }
+
   const actorUid = currentUser.uid ?? currentUser.email;
   const fy = getIndianFinancialYear(invoiceDate);
   const clientMap = new Map(clients.map((c) => [c.id, c]));
@@ -840,21 +863,6 @@ export async function generateMonthlyInvoices(params: {
         : prev.invoiceType === 'VENDOR_STATEMENT'
         ? companySettings.defaultVendorPrefix
         : companySettings.defaultSubVendorPrefix;
-
-    const { invoiceNumber, seriesKey, sequenceNumber } = await allocateNextInvoiceNumber({
-      prefix,
-      financialYear: fy,
-      actorUid,
-    });
-
-    const dupSnap = await getDocs(
-      query(collection(db, 'invoices'), where('invoiceNumber', '==', invoiceNumber), limit(1))
-    );
-    if (!dupSnap.empty) {
-      throw new Error(
-        `Duplicate invoice number detected (${invoiceNumber}). Adjust your invoice sequence or prefix in Settings.`
-      );
-    }
 
     const termsDays =
       prev.invoiceType === 'CLIENT_INVOICE'
@@ -900,94 +908,121 @@ export async function generateMonthlyInvoices(params: {
             ifsc: vnd?.bank?.ifsc ?? null,
           };
 
-    const invoiceId = makeBillingDocId('inv', invoiceNumber);
     const totalTaxAmount = Number(
       (prev.cgstAmount + prev.sgstAmount + prev.igstAmount).toFixed(2)
     );
     const preRoundTotal = Number((prev.grandTotal - prev.roundOff).toFixed(2));
     const totalKm = Number(prev.cabAnnexure.reduce((s, c) => s + c.totalKm, 0).toFixed(1));
-
-    const docPayload = {
-      id: invoiceId,
-      invoiceNumber,
-      seriesKey,
-      financialYear: fy,
-      sequenceNumber,
-      invoiceType: prev.invoiceType,
-      billingMonth,
-      invoiceDate,
-      dueDate,
-      clientId: prev.invoiceType === 'CLIENT_INVOICE' ? prev.partyId : prev.clientId ?? null,
-      partyId: prev.partyId,
-      partyName: partySnapshot.partyName,
-      parentVendorId: prev.parentVendorId ?? null,
-      partySnapshot,
-      companySnapshot: {
-        legalName: companySettings.legalName,
-        address: companySettings.address,
-        stateCode: companySettings.stateCode,
-        stateName: companySettings.stateName,
-        gstin: companySettings.gstin,
-        pan: companySettings.pan,
-        email: companySettings.email,
-        phone: companySettings.phone,
-        logoUrl: companySettings.logoUrl ?? null,
-        bankName: companySettings.bankName,
-        accountHolder: companySettings.accountHolder,
-        accountNumber: companySettings.accountNumber,
-        ifsc: companySettings.ifsc,
-        branchName: companySettings.branchName ?? '',
-        termsAndConditions: companySettings.defaultTermsAndConditions,
-      },
-      status: 'Draft' as InvoiceStatus,
-      groupedLines: prev.groupedLines,
-      tripIds: prev.trips.map((t) => t.id),
-      appliedDeductionIds: prev.appliedDeductionIds,
-      cabAnnexure: prev.cabAnnexure,
-      tripCount: prev.tripCount,
-      totalKm,
-      tripsSubtotal: prev.tripsSubtotal,
-      guardChargesSubtotal: prev.guardChargesSubtotal,
-      deductionsTotal: prev.deductionsTotal,
-      adjustmentsTotal: prev.adjustmentsTotal,
-      taxableSubtotal: prev.taxableSubtotal,
-      supplyType: prev.supplyType,
-      gstPct: prev.gstPct,
-      cgstPct: prev.supplyType === 'INTRA_STATE' ? Number((prev.gstPct / 2).toFixed(2)) : 0,
-      cgstAmount: prev.cgstAmount,
-      sgstPct: prev.supplyType === 'INTRA_STATE' ? Number((prev.gstPct / 2).toFixed(2)) : 0,
-      sgstAmount: prev.sgstAmount,
-      igstPct: prev.supplyType === 'INTER_STATE' ? prev.gstPct : 0,
-      igstAmount: prev.igstAmount,
-      totalTaxAmount,
-      tdsApplicable: prev.tdsApplicable,
-      tdsPct: prev.tdsPct,
-      tdsAmount: prev.tdsAmount,
-      preRoundTotal,
-      roundOff: prev.roundOff,
-      grandTotal: prev.grandTotal,
-      amountInWords: prev.amountInWords,
-      creditDebitAdjustmentTotal: 0,
-      netPayableAmount: prev.grandTotal,
-      paidAmount: 0,
-      outstandingAmount: prev.grandTotal,
-      payments: [] as InvoicePaymentRecord[],
-      disputes: [] as InvoiceDisputeLine[],
-      hasOpenDispute: false,
-      approvedAt: null,
-      approvedBy: null,
-      approvedByName: null,
-      sentAt: null,
-      sentBy: null,
-      cancelledAt: null,
-      cancelledBy: null,
-      cancellationReason: null,
-      notes: null,
-      ...buildCreateAuditFields(actorUid),
-    };
+    const { cleanPrefix, seriesKey, seqRef } = getSequenceSeriesRef(prefix, fy);
 
     try {
-      await setDoc(doc(db, 'invoices', invoiceId), docPayload);
+      // Allocate the running number AND write the invoice document in ONE atomic transaction
+      // so failed writes never burn a sequence number or leave gaps.
+      const { invoiceId, invoiceNumber, docPayload } = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(seqRef);
+        const current = snap.exists() ? Number(snap.data().lastSeq || 0) : 0;
+        const nextSeq = current + 1;
+        const padded = String(nextSeq).padStart(4, '0');
+        const nextInvoiceNumber = `${cleanPrefix}/${fy}/${padded}`;
+        const nextInvoiceId = makeBillingDocId('inv', nextInvoiceNumber);
+        const invRef = doc(db, 'invoices', nextInvoiceId);
+
+        const payload = {
+          id: nextInvoiceId,
+          invoiceNumber: nextInvoiceNumber,
+          seriesKey,
+          financialYear: fy,
+          sequenceNumber: nextSeq,
+          invoiceType: prev.invoiceType,
+          billingMonth,
+          invoiceDate,
+          dueDate,
+          clientId: prev.invoiceType === 'CLIENT_INVOICE' ? prev.partyId : prev.clientId ?? null,
+          partyId: prev.partyId,
+          partyName: partySnapshot.partyName,
+          parentVendorId: prev.parentVendorId ?? null,
+          partySnapshot,
+          companySnapshot: {
+            legalName: companySettings.legalName,
+            address: companySettings.address,
+            stateCode: extractGstinStateCode(companySettings.gstin) || companySettings.stateCode,
+            stateName: companySettings.stateName,
+            gstin: companySettings.gstin,
+            pan: companySettings.pan,
+            email: companySettings.email,
+            phone: companySettings.phone,
+            logoUrl: companySettings.logoUrl ?? null,
+            bankName: companySettings.bankName,
+            accountHolder: companySettings.accountHolder,
+            accountNumber: companySettings.accountNumber,
+            ifsc: companySettings.ifsc,
+            branchName: companySettings.branchName ?? '',
+            termsAndConditions: companySettings.defaultTermsAndConditions,
+          },
+          status: 'Draft' as InvoiceStatus,
+          groupedLines: prev.groupedLines,
+          tripIds: prev.trips.map((t) => t.id),
+          appliedDeductionIds: prev.appliedDeductionIds,
+          cabAnnexure: prev.cabAnnexure,
+          tripCount: prev.tripCount,
+          totalKm,
+          tripsSubtotal: prev.tripsSubtotal,
+          guardChargesSubtotal: prev.guardChargesSubtotal,
+          deductionsTotal: prev.deductionsTotal,
+          adjustmentsTotal: prev.adjustmentsTotal,
+          taxableSubtotal: prev.taxableSubtotal,
+          supplyType: prev.supplyType,
+          gstPct: prev.gstPct,
+          cgstPct: prev.supplyType === 'INTRA_STATE' ? Number((prev.gstPct / 2).toFixed(2)) : 0,
+          cgstAmount: prev.cgstAmount,
+          sgstPct: prev.supplyType === 'INTRA_STATE' ? Number((prev.gstPct / 2).toFixed(2)) : 0,
+          sgstAmount: prev.sgstAmount,
+          igstPct: prev.supplyType === 'INTER_STATE' ? prev.gstPct : 0,
+          igstAmount: prev.igstAmount,
+          totalTaxAmount,
+          tdsApplicable: prev.tdsApplicable,
+          tdsPct: prev.tdsPct,
+          tdsAmount: prev.tdsAmount,
+          preRoundTotal,
+          roundOff: prev.roundOff,
+          grandTotal: prev.grandTotal,
+          amountInWords: prev.amountInWords,
+          creditDebitAdjustmentTotal: 0,
+          netPayableAmount: prev.grandTotal,
+          paidAmount: 0,
+          outstandingAmount: prev.grandTotal,
+          payments: [] as InvoicePaymentRecord[],
+          disputes: [] as InvoiceDisputeLine[],
+          hasOpenDispute: false,
+          approvedAt: null,
+          approvedBy: null,
+          approvedByName: null,
+          sentAt: null,
+          sentBy: null,
+          cancelledAt: null,
+          cancelledBy: null,
+          cancellationReason: null,
+          notes: null,
+          ...buildCreateAuditFields(actorUid),
+        };
+
+        tx.set(seqRef, {
+          id: seriesKey,
+          seriesKey,
+          prefix: cleanPrefix,
+          financialYear: fy,
+          lastSeq: nextSeq,
+          updatedBy: actorUid,
+          updatedAt: new Date().toISOString(),
+        });
+        tx.set(invRef, payload);
+
+        return {
+          invoiceId: nextInvoiceId,
+          invoiceNumber: nextInvoiceNumber,
+          docPayload: payload,
+        };
+      });
 
       // Mark included trips with per-ledger billed pointer to prevent duplicate billing
       const billedField =
@@ -1055,7 +1090,7 @@ export async function generateMonthlyInvoices(params: {
         ...(docPayload as unknown as InvoiceRecord),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `invoices/${invoiceId}`);
+      handleFirestoreError(err, OperationType.WRITE, `invoices/${seriesKey}`);
     }
   }
 
@@ -1078,6 +1113,14 @@ export async function transitionInvoiceStatus(params: {
 
   if (invoice.status === 'Paid' || invoice.status === 'Cancelled') {
     throw new Error(`Cannot change status of a ${invoice.status} invoice.`);
+  }
+  if (
+    nextStatus === 'Cancelled' &&
+    ['Approved', 'Sent', 'Partially Paid', 'Paid'].includes(invoice.status)
+  ) {
+    throw new Error(
+      'Approved invoices are read-only and cannot be cancelled. Issue a Credit Note for any adjustments.'
+    );
   }
   if (nextStatus === 'Cancelled' && invoice.paidAmount > 0) {
     throw new Error('Cannot cancel an invoice that already has recorded payments.');
@@ -1408,11 +1451,7 @@ export async function createAndApplyCreditDebitNote(params: {
   const nowIso = new Date().toISOString();
   const fy = getIndianFinancialYear(nowIso.slice(0, 10));
   const prefix = kind === 'CREDIT_NOTE' ? 'CN' : 'DN';
-  const { invoiceNumber: noteNumber } = await allocateNextInvoiceNumber({
-    prefix,
-    financialYear: fy,
-    actorUid,
-  });
+  const { cleanPrefix, seriesKey, seqRef } = getSequenceSeriesRef(prefix, fy);
 
   const gstPct = Number(invoice.gstPct || 0);
   let cgstAmount = 0;
@@ -1427,56 +1466,88 @@ export async function createAndApplyCreditDebitNote(params: {
   const totalAmount = Number((cleanBase + cgstAmount + sgstAmount + igstAmount).toFixed(2));
   const signedImpact = kind === 'CREDIT_NOTE' ? -totalAmount : totalAmount;
 
-  const noteId = makeBillingDocId('cdn', noteNumber);
-  const notePayload = {
-    id: noteId,
-    noteNumber,
-    financialYear: fy,
-    kind,
-    invoiceId: invoice.id,
-    invoiceNumber: invoice.invoiceNumber,
-    invoiceType: invoice.invoiceType,
-    billingMonth: invoice.billingMonth,
-    clientId: invoice.clientId ?? null,
-    partyId: invoice.partyId,
-    partyName: invoice.partyName,
-    parentVendorId: invoice.parentVendorId ?? null,
-    reason: reason.trim().slice(0, 360),
-    baseAmount: cleanBase,
-    supplyType: invoice.supplyType,
-    gstPct,
-    cgstAmount,
-    sgstAmount,
-    igstAmount,
-    totalAmount,
-    status: 'Applied' as const,
-    approvedBy: actorUid,
-    approvedAt: nowIso,
-    appliedAt: nowIso,
-    ...buildCreateAuditFields(actorUid),
-  };
-
-  const nextAdjTotal = Number(
-    ((invoice.creditDebitAdjustmentTotal ?? 0) + signedImpact).toFixed(2)
-  );
-  const nextNetPayable = Math.max(0, Number((invoice.grandTotal + nextAdjTotal).toFixed(2)));
-  const nextOutstanding = Math.max(0, Number((nextNetPayable - invoice.paidAmount).toFixed(2)));
-  const nextStatus: InvoiceStatus =
-    invoice.status === 'Paid' && nextOutstanding > 0.5
-      ? 'Partially Paid'
-      : nextOutstanding <= 0.5 && invoice.paidAmount > 0
-      ? 'Paid'
-      : invoice.status;
-
   try {
-    await setDoc(doc(db, 'creditDebitNotes', noteId), notePayload);
-    await updateDoc(doc(db, 'invoices', invoice.id), {
-      creditDebitAdjustmentTotal: nextAdjTotal,
-      netPayableAmount: nextNetPayable,
-      outstandingAmount: nextOutstanding,
-      status: nextStatus,
-      ...buildUpdateAuditFields(actorUid),
-    });
+    const { noteId, noteNumber, notePayload, nextNetPayable } = await runTransaction(
+      db,
+      async (tx) => {
+        const seqSnap = await tx.get(seqRef);
+        const invRef = doc(db, 'invoices', invoice.id);
+        const invSnap = await tx.get(invRef);
+        if (!invSnap.exists()) {
+          throw new Error('Invoice document not found.');
+        }
+        const liveInv = invSnap.data() as InvoiceRecord;
+        const currentSeq = seqSnap.exists() ? Number(seqSnap.data().lastSeq || 0) : 0;
+        const nextSeq = currentSeq + 1;
+        const nextNoteNumber = `${cleanPrefix}/${fy}/${String(nextSeq).padStart(4, '0')}`;
+        const nextNoteId = makeBillingDocId('cdn', nextNoteNumber);
+
+        const payload = {
+          id: nextNoteId,
+          noteNumber: nextNoteNumber,
+          financialYear: fy,
+          kind,
+          invoiceId: invoice.id,
+          invoiceNumber: invoice.invoiceNumber,
+          invoiceType: invoice.invoiceType,
+          billingMonth: invoice.billingMonth,
+          clientId: invoice.clientId ?? null,
+          partyId: invoice.partyId,
+          partyName: invoice.partyName,
+          parentVendorId: invoice.parentVendorId ?? null,
+          reason: reason.trim().slice(0, 360),
+          baseAmount: cleanBase,
+          supplyType: invoice.supplyType,
+          gstPct,
+          cgstAmount,
+          sgstAmount,
+          igstAmount,
+          totalAmount,
+          status: 'Applied' as const,
+          approvedBy: actorUid,
+          approvedAt: nowIso,
+          appliedAt: nowIso,
+          ...buildCreateAuditFields(actorUid),
+        };
+
+        const adjTotal = Number(
+          ((liveInv.creditDebitAdjustmentTotal ?? 0) + signedImpact).toFixed(2)
+        );
+        const netPayable = Math.max(0, Number((liveInv.grandTotal + adjTotal).toFixed(2)));
+        const outstanding = Math.max(0, Number((netPayable - liveInv.paidAmount).toFixed(2)));
+        const nextStatus: InvoiceStatus =
+          liveInv.status === 'Paid' && outstanding > 0.5
+            ? 'Partially Paid'
+            : outstanding <= 0.5 && liveInv.paidAmount > 0
+            ? 'Paid'
+            : liveInv.status;
+
+        tx.set(seqRef, {
+          id: seriesKey,
+          seriesKey,
+          prefix: cleanPrefix,
+          financialYear: fy,
+          lastSeq: nextSeq,
+          updatedBy: actorUid,
+          updatedAt: nowIso,
+        });
+        tx.set(doc(db, 'creditDebitNotes', nextNoteId), payload);
+        tx.update(invRef, {
+          creditDebitAdjustmentTotal: adjTotal,
+          netPayableAmount: netPayable,
+          outstandingAmount: outstanding,
+          status: nextStatus,
+          ...buildUpdateAuditFields(actorUid),
+        });
+
+        return {
+          noteId: nextNoteId,
+          noteNumber: nextNoteNumber,
+          notePayload: payload,
+          nextNetPayable: netPayable,
+        };
+      }
+    );
 
     await writeAuditLog({
       userId: actorUid,
@@ -1488,6 +1559,6 @@ export async function createAndApplyCreditDebitNote(params: {
 
     return notePayload as unknown as CreditDebitNoteRecord;
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `creditDebitNotes/${noteId}`);
+    handleFirestoreError(err, OperationType.WRITE, `creditDebitNotes/${seriesKey}`);
   }
 }

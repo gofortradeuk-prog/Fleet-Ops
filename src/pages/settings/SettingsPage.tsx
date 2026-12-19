@@ -63,10 +63,14 @@ export const SettingsPage: React.FC = () => {
     userProfile?.orgType === 'platform' &&
     (userProfile?.role === 'SUPER_ADMIN' || userProfile?.role === 'ADMIN' || canEditSettings);
 
+  const isSuperAdmin =
+    userProfile?.orgType === 'platform' && userProfile?.role === 'SUPER_ADMIN';
+
   const rawTab = (searchParams.get('tab') || 'roster') as SettingsTabKey;
-  const activeTab: SettingsTabKey = (
-    ['company', 'doctypes', 'roster', 'maps', 'notifications', 'demo'] as SettingsTabKey[]
-  ).includes(rawTab)
+  const allowedTabs: SettingsTabKey[] = isSuperAdmin
+    ? ['company', 'doctypes', 'roster', 'maps', 'notifications', 'demo']
+    : ['company', 'doctypes', 'roster', 'maps', 'notifications'];
+  const activeTab: SettingsTabKey = allowedTabs.includes(rawTab)
     ? rawTab
     : 'roster';
 
@@ -491,7 +495,9 @@ export const SettingsPage: React.FC = () => {
           { key: 'roster' as const, label: 'Roster, Safety & Vendors', icon: Settings2 },
           { key: 'maps' as const, label: 'Maps & GPS Retention', icon: Navigation },
           { key: 'notifications' as const, label: 'Notifications & Templates', icon: Bell },
-          { key: 'demo' as const, label: 'Demo Data', icon: Database },
+          ...(isSuperAdmin
+            ? [{ key: 'demo' as const, label: 'Demo Data', icon: Database }]
+            : []),
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.key;
@@ -541,7 +547,7 @@ export const SettingsPage: React.FC = () => {
         <NotificationsSettingsTab canEditAdminTemplates={isPlatformAdmin} />
       )}
 
-      {activeTab === 'demo' && <DemoDataPanel />}
+      {activeTab === 'demo' && isSuperAdmin && <DemoDataPanel />}
 
       {activeTab === 'maps' && (
         <div className="space-y-6">

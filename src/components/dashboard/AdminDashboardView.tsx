@@ -17,6 +17,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  Legend,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -38,6 +39,10 @@ function formatInrCompact(val: number): string {
 
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ metrics }) => {
   const cabGap = metrics.cabsRequiredToday - metrics.cabsAvailableCount;
+  const noCabDemand =
+    metrics.cabsRequiredToday === 0 && metrics.cabsAvailableCount === 0;
+  const hasOnTimeData = metrics.ratedOnTimeTripsCount > 0;
+  const hasSevenDayTrips = metrics.sevenDayTrend.some((d) => d.trips > 0);
 
   return (
     <div className="space-y-6">
@@ -88,18 +93,31 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ metrics 
           className="group card-interactive rounded-xl border border-slate-200 bg-white p-4"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Cabs Req vs Free</span>
+            <span>Cabs required / free now</span>
             <Car className="h-4 w-4 text-teal-600/80 group-hover:text-teal-700 transition-colors" />
           </div>
-          <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900">
-            {metrics.cabsRequiredToday}{' '}
-            <span className="text-sm font-normal text-slate-400">/</span>{' '}
-            <span className="text-teal-700">{metrics.cabsAvailableCount}</span>
-          </div>
-          <div className="mt-1 text-xs text-slate-500 tabular-nums">
-            {metrics.cabsOnDutyCount} on duty ·{' '}
-            {cabGap > 0 ? `${cabGap} more needed` : 'Supply covers demand'}
-          </div>
+          {noCabDemand ? (
+            <>
+              <div className="mt-2 font-display text-xl font-bold text-slate-400">
+                No demand
+              </div>
+              <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                {metrics.cabsOnDutyCount} on duty · No active requests
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900">
+                {metrics.cabsRequiredToday}{' '}
+                <span className="text-sm font-normal text-slate-400">/</span>{' '}
+                <span className="text-teal-700">{metrics.cabsAvailableCount}</span>
+              </div>
+              <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                {metrics.cabsOnDutyCount} on duty ·{' '}
+                {cabGap > 0 ? `${cabGap} more needed` : 'Supply covers demand'}
+              </div>
+            </>
+          )}
         </Link>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -109,17 +127,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ metrics 
           </div>
           <div
             className={`mt-2 font-mono text-2xl font-bold tabular-nums ${
-              metrics.onTimePct >= 92
+              !hasOnTimeData
+                ? 'text-slate-400'
+                : metrics.onTimePct >= 92
                 ? 'text-emerald-700'
                 : metrics.onTimePct >= 80
                 ? 'text-amber-700'
                 : 'text-rose-700'
             }`}
           >
-            {metrics.onTimePct.toFixed(1)}%
+            {hasOnTimeData ? `${metrics.onTimePct.toFixed(1)}%` : '–'}
           </div>
           <div className="mt-1 text-xs text-slate-500 tabular-nums">
-            {metrics.todayCancelledOrNoShow} cancel / no-show today
+            {hasOnTimeData
+              ? `${metrics.todayCancelledOrNoShow} cancel / no-show today`
+              : 'No trips recorded yet'}
           </div>
         </div>
 
@@ -187,83 +209,93 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ metrics 
               Margin Report <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={metrics.sevenDayTrend} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#0d9488" stopOpacity={0.22} />
-                    <stop offset="95%" stopColor="#0d9488" stopOpacity={0.02} />
-                  </linearGradient>
-                  <linearGradient id="marginGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#059669" stopOpacity={0.25} />
-                    <stop offset="95%" stopColor="#059669" stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fontSize: 11, fill: '#64748b' }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <YAxis
-                  yAxisId="left"
-                  tick={{ fontSize: 11, fill: '#64748b' }}
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))}
-                />
-                <YAxis
-                  yAxisId="right"
-                  orientation="right"
-                  tick={{ fontSize: 11, fill: '#64748b' }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: '8px',
-                    border: '1px solid #e2e8f0',
-                    fontSize: '12px',
-                  }}
-                  formatter={(value, name) => {
-                    const label = String(name ?? '');
-                    if (label === 'Trips') return [String(value ?? 0), label];
-                    return [`₹${Number(value ?? 0).toLocaleString('en-IN')}`, label];
-                  }}
-                />
-                <Area
-                  yAxisId="left"
-                  type="monotone"
-                  dataKey="revenue"
-                  name="Revenue"
-                  stroke="#0d9488"
-                  strokeWidth={2}
-                  fill="url(#revGrad)"
-                />
-                <Area
-                  yAxisId="left"
-                  type="monotone"
-                  dataKey="margin"
-                  name="Margin"
-                  stroke="#059669"
-                  strokeWidth={2}
-                  fill="url(#marginGrad)"
-                />
-                <Area
-                  yAxisId="right"
-                  type="monotone"
-                  dataKey="trips"
-                  name="Trips"
-                  stroke="#0f172a"
-                  strokeWidth={1.5}
-                  strokeDasharray="4 3"
-                  fill="transparent"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          {!hasSevenDayTrips ? (
+            <div className="flex h-64 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-200 text-sm text-slate-500">
+              <span>No trips in the last 7 days</span>
+              <span className="text-xs text-slate-400">
+                Revenue, margin, and trip volume will appear here once trips are operated.
+              </span>
+            </div>
+          ) : (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={metrics.sevenDayTrend} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#0d9488" stopOpacity={0.22} />
+                      <stop offset="95%" stopColor="#0d9488" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="marginGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#059669" stopOpacity={0.25} />
+                      <stop offset="95%" stopColor="#059669" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    yAxisId="left"
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))}
+                  />
+                  <YAxis
+                    yAxisId="right"
+                    orientation="right"
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      borderRadius: '8px',
+                      border: '1px solid #e2e8f0',
+                      fontSize: '12px',
+                    }}
+                    formatter={(value, name) => {
+                      const label = String(name ?? '');
+                      if (label === 'Trips') return [String(value ?? 0), label];
+                      return [`₹${Number(value ?? 0).toLocaleString('en-IN')}`, label];
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
+                  <Area
+                    yAxisId="left"
+                    type="monotone"
+                    dataKey="revenue"
+                    name="Revenue"
+                    stroke="#0d9488"
+                    strokeWidth={2}
+                    fill="url(#revGrad)"
+                  />
+                  <Area
+                    yAxisId="left"
+                    type="monotone"
+                    dataKey="margin"
+                    name="Margin"
+                    stroke="#059669"
+                    strokeWidth={2}
+                    fill="url(#marginGrad)"
+                  />
+                  <Area
+                    yAxisId="right"
+                    type="monotone"
+                    dataKey="trips"
+                    name="Trips"
+                    stroke="#0f172a"
+                    strokeWidth={1.5}
+                    strokeDasharray="4 3"
+                    fill="transparent"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-5">

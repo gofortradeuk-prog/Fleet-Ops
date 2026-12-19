@@ -105,9 +105,50 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          // Ensure dev/AI Studio folders never leak into production build output
+          for (const unwanted of [
+            path.resolve(distDir, '.aistudio'),
+            path.resolve(distDir, 'assets/aistudio'),
+          ]) {
+            if (fs.existsSync(unwanted)) {
+              fs.rmSync(unwanted, {recursive: true, force: true});
+            }
+          }
         },
       },
     ],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            const norm = id.replace(/\\/g, '/');
+            if (
+              norm.includes('/node_modules/recharts/') ||
+              norm.includes('/node_modules/d3-') ||
+              norm.includes('/node_modules/victory-vendor/')
+            ) {
+              return 'recharts';
+            }
+            if (
+              norm.includes('/node_modules/@vis.gl/react-google-maps/') ||
+              norm.includes('/node_modules/leaflet/') ||
+              norm.includes('/src/components/maps/')
+            ) {
+              return 'maps';
+            }
+            if (
+              norm.includes('/src/pages/driver/') ||
+              norm.includes('/src/components/driver/') ||
+              norm.includes('/src/services/driverApp.service') ||
+              norm.includes('/src/services/nativeDriver.service')
+            ) {
+              return 'driver-app';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

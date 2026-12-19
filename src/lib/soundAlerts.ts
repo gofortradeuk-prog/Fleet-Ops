@@ -1,4 +1,4 @@
-const SOUND_PREFS_KEY = 'fleetops_sound_prefs_v1';
+const SOUND_PREFS_PREFIX = 'fleetops_sound_prefs_v1';
 
 export interface SupervisorSoundPrefs {
   unlocked: boolean;
@@ -20,6 +20,11 @@ const DEFAULT_PREFS: SupervisorSoundPrefs = {
 
 let sharedAudioCtx: AudioContext | null = null;
 
+function resolvePrefsStorageKey(userKey?: string | null): string {
+  const clean = (userKey || '').trim().toLowerCase().replace(/[^a-z0-9_@.-]/g, '_');
+  return clean ? `${SOUND_PREFS_PREFIX}_${clean}` : SOUND_PREFS_PREFIX;
+}
+
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const Ctor =
@@ -32,9 +37,10 @@ function getAudioContext(): AudioContext | null {
   return sharedAudioCtx;
 }
 
-export function getSoundPrefs(): SupervisorSoundPrefs {
+export function getSoundPrefs(userKey?: string | null): SupervisorSoundPrefs {
   try {
-    const raw = localStorage.getItem(SOUND_PREFS_KEY);
+    const key = resolvePrefsStorageKey(userKey);
+    const raw = localStorage.getItem(key) ?? (userKey ? localStorage.getItem(SOUND_PREFS_PREFIX) : null);
     if (!raw) return { ...DEFAULT_PREFS };
     return { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<SupervisorSoundPrefs>) };
   } catch {
@@ -42,10 +48,13 @@ export function getSoundPrefs(): SupervisorSoundPrefs {
   }
 }
 
-export function saveSoundPrefs(partial: Partial<SupervisorSoundPrefs>): SupervisorSoundPrefs {
-  const next = { ...getSoundPrefs(), ...partial };
+export function saveSoundPrefs(
+  partial: Partial<SupervisorSoundPrefs>,
+  userKey?: string | null
+): SupervisorSoundPrefs {
+  const next = { ...getSoundPrefs(userKey), ...partial };
   try {
-    localStorage.setItem(SOUND_PREFS_KEY, JSON.stringify(next));
+    localStorage.setItem(resolvePrefsStorageKey(userKey), JSON.stringify(next));
   } catch {
     // ignore storage quota errors
   }
@@ -53,9 +62,7 @@ export function saveSoundPrefs(partial: Partial<SupervisorSoundPrefs>): Supervis
 }
 
 export function isWebAudioUnlocked(): boolean {
-  const ctx = sharedAudioCtx;
-  if (ctx && ctx.state === 'running') return true;
-  return getSoundPrefs().unlocked && ctx?.state !== 'suspended';
+  return Boolean(sharedAudioCtx && sharedAudioCtx.state === 'running');
 }
 
 export async function unlockWebAudio(): Promise<boolean> {
@@ -65,11 +72,7 @@ export async function unlockWebAudio(): Promise<boolean> {
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
-    const ok = ctx.state === 'running';
-    if (ok) {
-      saveSoundPrefs({ unlocked: true });
-    }
-    return ok;
+    return ctx.state === 'running';
   } catch {
     return false;
   }

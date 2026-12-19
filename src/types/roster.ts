@@ -455,6 +455,9 @@ export interface TripRateSnapshot {
   vendorRateMissing?: boolean;
   subVendorRateMissing?: boolean;
   ratingMissingReason?: string | null;
+  clientGuardChargeOnlyIfBoarded?: boolean;
+  vendorGuardChargeOnlyIfBoarded?: boolean;
+  subVendorGuardChargeOnlyIfBoarded?: boolean;
 }
 
 export interface TripDisputeComment {
@@ -632,6 +635,7 @@ export interface TripBillingOverride {
   unauthorizedDecision?: 'APPROVED' | 'REJECTED' | 'PENDING';
   cancelledAfterDispatch?: boolean;
   cancellationCharge?: number | null;
+  penaltyResolution?: 'TAXI_DEDUCTION' | 'NO_SHOW_PENALTY' | null;
   reason?: string | null;
   actorUid?: string | null;
   actorName?: string | null;

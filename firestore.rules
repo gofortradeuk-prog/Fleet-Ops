@@ -1474,7 +1474,7 @@ service cloud.firestore {
         && (!('clubbingRule' in data) || (data.clubbingRule is map && data.clubbingRule.size() <= 10))
         && (!('guardBillingBasis' in data) || data.guardBillingBasis in ['PER_ROUTE', 'PER_GUARD'])
         && data.slabs is list && data.slabs.size() <= 500
-        && (!('penalties' in data) || (data.penalties is list && data.penalties.size() <= 50))
+        && (!('penalties' in data) || (data.penalties is list && data.penalties.size() <= 50 && (data.type != 'CLIENT' || data.penalties.size() == 0)))
         && data.isActive is bool
         && data.isDeleted is bool;
     }
@@ -4574,7 +4574,7 @@ service cloud.firestore {
         && (
           resource == null
           || callerDoc().orgType == 'platform'
-          || (callerDoc().orgType in ['vendor', 'subvendor'] && (existing().scopeKey == 'ALL' || existing().scopeKey == callerDoc().orgId))
+          || (callerDoc().orgType in ['vendor', 'subvendor'] && existing().scopeKey == callerDoc().orgId)
         );
 
       allow create: if canWriteBillingMonthLock(lockId)

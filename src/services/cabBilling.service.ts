@@ -35,7 +35,7 @@ export async function listScopedBillingMonthLocks(
         ? query(collection(db, 'billingMonthLocks'), where('isDeleted', '==', false), limit(120))
         : query(
             collection(db, 'billingMonthLocks'),
-            where('scopeKey', 'in', ['ALL', currentUser.orgId]),
+            where('scopeKey', '==', currentUser.orgId),
             limit(120)
           );
     const snap = await getDocs(q);
@@ -128,7 +128,9 @@ export type CabReconciliationAction =
   | 'APPROVE_GPS'
   | 'APPROVE_UNAUTHORIZED'
   | 'REJECT_UNAUTHORIZED'
-  | 'MARK_CANCELLED_AFTER_DISPATCH';
+  | 'MARK_CANCELLED_AFTER_DISPATCH'
+  | 'CHOOSE_TAXI_DEDUCTION'
+  | 'CHOOSE_NO_SHOW_PENALTY';
 
 export async function approveOrRejectTripReconciliation(params: {
   currentUser: UserRecord;
@@ -173,6 +175,10 @@ export async function approveOrRejectTripReconciliation(params: {
     nextOverride.cancelledAfterDispatch = true;
     nextOverride.cancellationCharge =
       cancellationCharge != null ? Math.max(0, Number(cancellationCharge) || 0) : null;
+  } else if (action === 'CHOOSE_TAXI_DEDUCTION') {
+    nextOverride.penaltyResolution = 'TAXI_DEDUCTION';
+  } else if (action === 'CHOOSE_NO_SHOW_PENALTY') {
+    nextOverride.penaltyResolution = 'NO_SHOW_PENALTY';
   }
 
   try {

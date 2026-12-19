@@ -388,7 +388,7 @@ export const DriverDutyPanel: React.FC<DriverDutyPanelProps> = ({
         )}
 
         {/* Blocked Hint if Employees Not Dropped */}
-        {blockedHintOpen && dutyCompleteBlockMessage && (
+        {(!dutyCompleteAllowed || blockedHintOpen) && dutyCompleteBlockMessage && (
           <div className="rounded-xl bg-rose-950/90 border border-rose-500/70 px-3.5 py-2.5 text-xs text-rose-100 space-y-1">
             <div className="flex items-center gap-1.5 font-extrabold text-rose-300">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -414,11 +414,15 @@ export const DriverDutyPanel: React.FC<DriverDutyPanelProps> = ({
                 ? 'bg-emerald-700/80 border border-emerald-500 text-emerald-100 hover:bg-emerald-700'
                 : dutyCompleteAllowed
                 ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400 shadow-sm'
-                : 'bg-slate-800 border border-slate-600 text-slate-300'
+                : 'bg-slate-800 border border-rose-500/60 text-rose-200 cursor-not-allowed'
             }`}
           >
             <CheckCircle2 className="w-5 h-5" />
-            {isMarkedFree ? 'CAB FREE SENT (TAP TO REFRESH GPS)' : 'DUTY COMPLETE — CAB IS FREE'}
+            {!dutyCompleteAllowed
+              ? 'Drop all employees first'
+              : isMarkedFree
+              ? 'CAB FREE SENT (TAP TO REFRESH GPS)'
+              : 'DUTY COMPLETE — CAB IS FREE'}
           </button>
 
           <button

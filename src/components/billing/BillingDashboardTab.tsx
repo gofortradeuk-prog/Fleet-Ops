@@ -82,7 +82,7 @@ export const BillingDashboardTab: React.FC<BillingDashboardTabProps> = ({
       0
     );
 
-    // Trip-level gross margin across rated trips in period
+    // Trip-level gross margin computed strictly for Platform Admin only
     let ratedClientRev = 0;
     let ratedVendorCost = 0;
     let ratedSubVendorCost = 0;
@@ -90,17 +90,20 @@ export const BillingDashboardTab: React.FC<BillingDashboardTabProps> = ({
     let missingRateCount = 0;
 
     for (const t of scopedTrips) {
-      if (t.billingStatus === 'Rate Missing') missingRateCount += 1;
+      if (isPlatform && t.billingStatus === 'Rate Missing') missingRateCount += 1;
       if (t.rateSnapshot) {
         ratedTripCount += 1;
-        ratedClientRev += Number(t.rateSnapshot.clientTotalBillable || 0);
-        ratedVendorCost += Number(t.rateSnapshot.vendorTotalPayable || 0);
-        ratedSubVendorCost += Number(t.rateSnapshot.subVendorTotalPayable || 0);
+        if (isPlatform) {
+          ratedClientRev += Number(t.rateSnapshot.clientTotalBillable || 0);
+          ratedVendorCost += Number(t.rateSnapshot.vendorTotalPayable || 0);
+          ratedSubVendorCost += Number(t.rateSnapshot.subVendorTotalPayable || 0);
+        }
       }
     }
 
-    const grossMargin = ratedClientRev - ratedVendorCost;
-    const grossMarginPct = ratedClientRev > 0 ? (grossMargin / ratedClientRev) * 100 : 0;
+    const grossMargin = isPlatform ? ratedClientRev - ratedVendorCost : 0;
+    const grossMarginPct =
+      isPlatform && ratedClientRev > 0 ? (grossMargin / ratedClientRev) * 100 : 0;
 
     // Ageing buckets
     const ageingTarget = isClient
@@ -324,9 +327,9 @@ export const BillingDashboardTab: React.FC<BillingDashboardTabProps> = ({
               </p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs font-medium text-slate-500">Rated Trips</p>
+              <p className="text-xs font-medium text-slate-500">Completed Trips</p>
               <p className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900 font-mono tabular-nums">
-                {kpis.ratedTripCount}
+                {scopedTrips.length}
               </p>
               <p className="mt-1 text-xs text-slate-500">Period {billingMonth}</p>
             </div>

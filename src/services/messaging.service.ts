@@ -133,22 +133,43 @@ export const DEFAULT_TEMPLATES: Array<{
     id: 'default_DRIVER_ROSTER_en',
     messageType: 'DRIVER_ROSTER',
     language: 'en',
-    name: 'Driver Roster / Trip Details (Default)',
+    name: 'Driver Roster / Trip Details (English)',
     body: 'Hello {driver_name}, trip {trip_id} on {date} ({shift}, {direction}). Cab {cab_no}. First pickup {first_pickup_time} at {first_pickup_point}. Employees: {employee_count}. Stops: {stops_list}. Guard: {guard_details}. Drop: {site_name}. Open trip: {driver_app_link}',
+  },
+  {
+    id: 'default_DRIVER_ROSTER_hi',
+    messageType: 'DRIVER_ROSTER',
+    language: 'hi',
+    name: 'Driver Roster / Trip Details (Hindi)',
+    body: 'Namaste {driver_name}, {date} ({shift}, {direction}) ki trip {trip_id}. Cab {cab_no}. Pehla pickup {first_pickup_time} par {first_pickup_point}. Karamchari: {employee_count}. Stops: {stops_list}. Guard: {guard_details}. Drop: {site_name}. App kholein: {driver_app_link}',
   },
   {
     id: 'default_DRIVER_UPDATE_en',
     messageType: 'DRIVER_UPDATE',
     language: 'en',
-    name: 'Driver Re-allocated / Updated Trip',
+    name: 'Driver Re-allocated / Updated Trip (English)',
     body: 'UPDATE: Hello {driver_name}, trip {trip_id} on {date} ({shift}, {direction}) has updated dispatch. Cab {cab_no}. First pickup {first_pickup_time} at {first_pickup_point}. Employees: {employee_count}. Stops: {stops_list}. Guard: {guard_details}. Drop: {site_name}. Open trip: {driver_app_link}',
+  },
+  {
+    id: 'default_DRIVER_UPDATE_hi',
+    messageType: 'DRIVER_UPDATE',
+    language: 'hi',
+    name: 'Driver Re-allocated / Updated Trip (Hindi)',
+    body: 'UPDATE: Namaste {driver_name}, {date} ({shift}, {direction}) ki trip {trip_id} badli gayi hai. Cab {cab_no}. Pehla pickup {first_pickup_time} par {first_pickup_point}. Karamchari: {employee_count}. Stops: {stops_list}. Guard: {guard_details}. Drop: {site_name}. App kholein: {driver_app_link}',
   },
   {
     id: 'default_DRIVER_CANCELLED_en',
     messageType: 'DRIVER_CANCELLED',
     language: 'en',
-    name: 'Driver Trip Cancelled',
+    name: 'Driver Trip Cancelled (English)',
     body: 'CANCELLED: Hello {driver_name}, trip {trip_id} on {date} ({shift}, {direction}) is cancelled. Please do not proceed to pickup. Open app: {driver_app_link}',
+  },
+  {
+    id: 'default_DRIVER_CANCELLED_hi',
+    messageType: 'DRIVER_CANCELLED',
+    language: 'hi',
+    name: 'Driver Trip Cancelled (Hindi)',
+    body: 'RADD: Namaste {driver_name}, {date} ({shift}, {direction}) ki trip {trip_id} radd kar di gayi hai. Kripya pickup ke liye na jayein. App kholein: {driver_app_link}',
   },
   {
     id: 'default_EMP_BOOKING_en',
@@ -932,6 +953,57 @@ export async function saveMessageTemplate(params: {
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `messageTemplates/${docId}`);
   }
+}
+
+export async function seedDefaultMessageTemplatesForClient(
+  actorUid: string,
+  clientId: string,
+  existingTemplates?: MessageTemplateRecord[]
+): Promise<number> {
+  const cleanClient = (clientId || 'ALL').trim() || 'ALL';
+  const existingKeys = new Set(
+    (existingTemplates ?? [])
+      .filter((t) => !t.isDeleted && t.clientId === cleanClient)
+      .map((t) => `${t.messageType}__${t.language}`)
+  );
+
+  const missing = DEFAULT_TEMPLATES.filter(
+    (def) => !existingKeys.has(`${def.messageType}__${def.language}`)
+  );
+  if (missing.length === 0) return 0;
+
+  const clientSlug = cleanClient.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
+  const toCreate: Array<{ docId: string; payload: Record<string, unknown> }> = [];
+
+  for (const def of missing) {
+    const docId = `tpl_${clientSlug}_${def.messageType}_${def.language}`.slice(0, 120);
+    if (!existingTemplates) {
+      const snap = await getDoc(doc(db, 'messageTemplates', docId));
+      if (snap.exists()) continue;
+    }
+    toCreate.push({
+      docId,
+      payload: {
+        id: docId,
+        clientId: cleanClient,
+        messageType: def.messageType,
+        language: def.language,
+        name: def.name.slice(0, 120),
+        body: def.body.slice(0, 1600),
+        isDefault: cleanClient === 'ALL',
+        ...buildCreateAuditFields(actorUid),
+      },
+    });
+  }
+
+  if (toCreate.length === 0) return 0;
+
+  const batch = writeBatch(db);
+  for (const item of toCreate) {
+    batch.set(doc(db, 'messageTemplates', item.docId), item.payload);
+  }
+  await batch.commit();
+  return toCreate.length;
 }
 
 // ---------------------------------------------------------------------------

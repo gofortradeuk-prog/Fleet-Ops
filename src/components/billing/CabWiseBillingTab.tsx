@@ -49,6 +49,8 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
   const [showWorkedExample, setShowWorkedExample] = useState(false);
 
   const isPlatform = currentUser.orgType === 'platform';
+  const isVendorSide =
+    currentUser.orgType === 'vendor' || currentUser.orgType === 'subvendor';
 
   const ownerOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -69,10 +71,10 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
         cab.vehicleTypeName.toLowerCase().includes(q) ||
         cab.ownerPartyName.toLowerCase().includes(q) ||
         cab.drivers.some((d) => d.toLowerCase().includes(q)) ||
-        (cab.rateCardName || '').toLowerCase().includes(q)
+        (isPlatform && (cab.rateCardName || '').toLowerCase().includes(q))
       );
     });
-  }, [portfolio.cabStatements, partyFilter, modelFilter, searchQuery]);
+  }, [portfolio.cabStatements, partyFilter, modelFilter, searchQuery, isPlatform]);
 
   const totals = useMemo(() => {
     return filteredCabs.reduce(
@@ -111,6 +113,7 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
       billingMonth,
       statements: [cab],
       companySettings,
+      includeRateInfo: isPlatform,
     });
   };
 
@@ -254,14 +257,16 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowWorkedExample((p) => !p)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            {showWorkedExample ? 'Hide 3-Trip Example' : 'Worked 3-Trip Example'}
-          </button>
+          {isPlatform && (
+            <button
+              type="button"
+              onClick={() => setShowWorkedExample((p) => !p)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              {showWorkedExample ? 'Hide 3-Trip Example' : 'Worked 3-Trip Example'}
+            </button>
+          )}
 
           <button
             type="button"
@@ -273,6 +278,7 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
                 vendorRollups: portfolio.vendorRollups,
                 subVendorRollups: portfolio.subVendorRollups,
                 includeMarginColumns: isPlatform,
+                includeRateInfo: isPlatform,
               })
             }
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
@@ -289,6 +295,7 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
                 billingMonth,
                 statements: filteredCabs,
                 companySettings,
+                includeRateInfo: isPlatform,
               })
             }
             className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
@@ -300,7 +307,7 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
       </div>
 
       {/* Worked 3-Trip Reference Panel */}
-      {showWorkedExample && (
+      {isPlatform && showWorkedExample && (
         <div className="rounded-xl border border-teal-200 bg-white p-5 space-y-4">
           <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
             <div>
@@ -426,7 +433,7 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
                   <th className="py-2.5 pr-3 text-right">GPS Km</th>
                   <th className="py-2.5 pr-3 text-right">Trips Ex-Guard</th>
                   <th className="py-2.5 pr-3 text-right">Guard</th>
-                  <th className="py-2.5 pr-3 text-right">Pen / Ded</th>
+                  <th className="py-2.5 pr-3 text-right">Pen / Taxi Ded</th>
                   <th className="py-2.5 pr-3 text-right">Net Payable</th>
                   <th className="py-2.5 pr-4 text-right">PDF</th>
                 </tr>
@@ -496,6 +503,11 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
                         </td>
                         <td className="py-3 pr-3 text-right font-mono tabular-nums text-rose-700">
                           {penAndDed > 0 ? `-${formatInr(penAndDed)}` : formatInr(0)}
+                          {cab.taxiDeductionsTotal > 0 && (
+                            <span className="block text-[10px] text-rose-600">
+                              -{formatInr(cab.taxiDeductionsTotal, false)} taxi ded
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 pr-3 text-right font-mono tabular-nums font-bold text-slate-900">
                           {formatInr(cab.netPayable)}
@@ -519,7 +531,8 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
                             {cab.billingModel === 'MONTHLY_FIXED_PACKAGE' && (
                               <div className="rounded-lg border border-teal-200 bg-white p-3 text-xs">
                                 <div className="font-semibold text-slate-900">
-                                  Monthly Fixed Package Billing · {cab.rateCardName}
+                                  Monthly Fixed Package Billing
+                                  {isPlatform && cab.rateCardName ? ` · ${cab.rateCardName}` : ''}
                                 </div>
                                 <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4 font-mono tabular-nums text-slate-700">
                                   <div>
@@ -560,8 +573,12 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
                                         <th className="py-2 pr-2 text-right">Pax</th>
                                         <th className="py-2 pr-2 text-right">Plan / GPS Km</th>
                                         <th className="py-2 pr-2">GPS</th>
-                                        <th className="py-2 pr-2 text-right">Base</th>
-                                        <th className="py-2 pr-2 text-right">Night / Wait / Toll</th>
+                                        {!isVendorSide && (
+                                          <>
+                                            <th className="py-2 pr-2 text-right">Base</th>
+                                            <th className="py-2 pr-2 text-right">Night / Wait / Toll</th>
+                                          </>
+                                        )}
                                         <th className="py-2 pr-2 text-right">Guard</th>
                                         <th className="py-2 pr-2 text-right">Add / Pen</th>
                                         <th className="py-2 pr-3 text-right">Trip Total</th>
@@ -610,14 +627,18 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
                                                 {t.gpsVerification}
                                               </span>
                                             </td>
-                                            <td className="py-2 pr-2 text-right font-mono tabular-nums">
-                                              {formatInr(t.rateApplied)}
-                                            </td>
-                                            <td className="py-2 pr-2 text-right font-mono tabular-nums text-slate-700">
-                                              {formatInr(
-                                                t.nightCharge + t.waitingCharge + t.tollParkingCharge + t.deadKmCharge
-                                              )}
-                                            </td>
+                                            {!isVendorSide && (
+                                              <>
+                                                <td className="py-2 pr-2 text-right font-mono tabular-nums">
+                                                  {formatInr(t.rateApplied)}
+                                                </td>
+                                                <td className="py-2 pr-2 text-right font-mono tabular-nums text-slate-700">
+                                                  {formatInr(
+                                                    t.nightCharge + t.waitingCharge + t.tollParkingCharge + t.deadKmCharge
+                                                  )}
+                                                </td>
+                                              </>
+                                            )}
                                             <td className="py-2 pr-2 text-right font-mono tabular-nums text-teal-700">
                                               {formatInr(t.guardRouteCharge)}
                                             </td>
@@ -734,7 +755,8 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
         <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
           <div className="border-b border-slate-100 px-5 py-3.5">
             <h2 className="text-sm font-semibold text-slate-900">
-              Vendor &amp; Sub-Vendor Monthly Roll-Up (Party-Specific Rate Cards)
+              Vendor &amp; Sub-Vendor Monthly Roll-Up
+              {isPlatform ? ' (Party-Specific Rate Cards)' : ''}
             </h2>
             <p className="text-xs text-slate-500">
               Cab statements rolled up into parent Vendor and Sub-vendor totals with separate guard route charges and taxi deductions.

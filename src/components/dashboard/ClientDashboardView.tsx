@@ -12,6 +12,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Legend,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -24,6 +25,11 @@ interface ClientDashboardViewProps {
 }
 
 export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({ metrics }) => {
+  const hasOnTimeData = metrics.ratedOnTimeTripsCount > 0;
+  const hasSevenDayTrips = metrics.sevenDayTrend.some(
+    (d) => d.trips > 0 || d.employees > 0
+  );
+
   return (
     <div className="space-y-6">
       {/* KPI Strip */}
@@ -52,17 +58,21 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({ metric
           </div>
           <div
             className={`mt-2 font-mono text-2xl font-bold tabular-nums ${
-              metrics.onTimePct >= 92
+              !hasOnTimeData
+                ? 'text-slate-400'
+                : metrics.onTimePct >= 92
                 ? 'text-emerald-700'
                 : metrics.onTimePct >= 80
                 ? 'text-amber-700'
                 : 'text-rose-700'
             }`}
           >
-            {metrics.onTimePct.toFixed(1)}%
+            {hasOnTimeData ? `${metrics.onTimePct.toFixed(1)}%` : '–'}
           </div>
           <div className="mt-1 text-xs text-slate-500 tabular-nums">
-            {metrics.noShowCountMtd} employee no-show / cancel stops MTD
+            {hasOnTimeData
+              ? `${metrics.noShowCountMtd} employee no-show / cancel stops MTD`
+              : 'No trips recorded yet'}
           </div>
         </div>
 
@@ -123,34 +133,41 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({ metric
               Employee Log <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={metrics.sevenDayTrend} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fontSize: 11, fill: '#64748b' }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <YAxis
-                  allowDecimals={false}
-                  tick={{ fontSize: 11, fill: '#64748b' }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: '8px',
-                    border: '1px solid #e2e8f0',
-                    fontSize: '12px',
-                  }}
-                />
-                <Bar dataKey="employees" name="Employees" fill="#0d9488" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="trips" name="Trips" fill="#14b8a6" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          {!hasSevenDayTrips ? (
+            <div className="flex h-64 items-center justify-center rounded-lg border border-dashed border-slate-200 text-sm text-slate-500">
+              No trips in the last 7 days
+            </div>
+          ) : (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={metrics.sevenDayTrend} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      borderRadius: '8px',
+                      border: '1px solid #e2e8f0',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
+                  <Bar dataKey="employees" name="Employees" fill="#0d9488" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="trips" name="Trips" fill="#14b8a6" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-6">

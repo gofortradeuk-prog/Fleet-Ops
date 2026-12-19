@@ -92,6 +92,90 @@ export function extractGstinStateCode(gstin?: string | null): string | null {
   return null;
 }
 
+export function isValidBillingMonth(value?: string | null): boolean {
+  if (!value) return false;
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(value.trim());
+}
+
+export function isTripGuardEligibleForCharge(
+  trip: TripRecord,
+  chargeOnlyIfBoarded: boolean = true
+): boolean {
+  const required = Boolean(trip.guard?.required || trip.escortNeeded);
+  if (!required) return false;
+  if (trip.guard && trip.guard.chargeable === false) return false;
+  if (!chargeOnlyIfBoarded) return true;
+  return Boolean(trip.guard?.boarded || trip.escortVerified);
+}
+
+export interface CompanyProfileValidationResult {
+  complete: boolean;
+  missingFields: string[];
+  isDefaultPlaceholder: boolean;
+}
+
+export function validateCompanyBillingProfile(
+  settings?: CompanyBillingSettings | null
+): CompanyProfileValidationResult {
+  const missing: string[] = [];
+  if (!settings) {
+    return {
+      complete: false,
+      missingFields: ['Company GST & Bank Profile not configured'],
+      isDefaultPlaceholder: true,
+    };
+  }
+
+  const isDefaultPlaceholder =
+    settings.createdBy === 'system' && !settings.updatedAt;
+
+  if (!settings.legalName?.trim()) missing.push('Legal Entity Name');
+  if (!settings.address?.trim()) missing.push('Registered Address');
+
+  const gstin = (settings.gstin || '').trim().toUpperCase();
+  if (!gstin) {
+    missing.push('GSTIN');
+  } else if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)) {
+    missing.push('Valid 15-char GSTIN');
+  }
+
+  const pan = (settings.pan || '').trim().toUpperCase();
+  if (!pan) {
+    missing.push('PAN');
+  } else if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) {
+    missing.push('Valid 10-char PAN');
+  }
+
+  const stateCode = (
+    extractGstinStateCode(gstin) ||
+    (settings.stateCode || '').trim()
+  ).padStart(2, '0');
+  if (!/^\d{2}$/.test(stateCode) || stateCode === '00') {
+    missing.push('2-digit State Code');
+  }
+
+  if (!settings.bankName?.trim()) missing.push('Bank Name');
+  if (!settings.accountHolder?.trim()) missing.push('Account Holder Name');
+  if (!settings.accountNumber?.trim()) missing.push('Bank Account Number');
+
+  const ifsc = (settings.ifsc || '').trim().toUpperCase();
+  if (!ifsc) {
+    missing.push('IFSC Code');
+  } else if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) {
+    missing.push('Valid 11-char IFSC Code');
+  }
+
+  if (isDefaultPlaceholder && missing.length === 0) {
+    missing.push('Confirm & Save Company GST & Bank Profile (currently using default placeholder)');
+  }
+
+  return {
+    complete: missing.length === 0,
+    missingFields: missing,
+    isDefaultPlaceholder,
+  };
+}
+
 export function determineGstSupplyType(params: {
   companyGstin?: string | null;
   companyStateCode?: string | null;
@@ -427,7 +511,8 @@ export function evaluateTripThreeWay(params: {
 
 export function extractTripPartyAmounts(
   trip: TripRecord,
-  invoiceType: InvoiceType
+  invoiceType: InvoiceType,
+  guardChargeOnlyIfBoarded?: boolean
 ): {
   base: number;
   guard: number;
@@ -453,6 +538,17 @@ export function extractTripPartyAmounts(
     };
   }
 
+  const snapshotOnlyIfBoarded =
+    invoiceType === 'CLIENT_INVOICE'
+      ? s.clientGuardChargeOnlyIfBoarded
+      : invoiceType === 'VENDOR_STATEMENT'
+      ? s.vendorGuardChargeOnlyIfBoarded
+      : s.subVendorGuardChargeOnlyIfBoarded;
+  const guardEligible = isTripGuardEligibleForCharge(
+    trip,
+    guardChargeOnlyIfBoarded ?? snapshotOnlyIfBoarded ?? true
+  );
+
   if (invoiceType === 'CLIENT_INVOICE') {
     const extras = Number(
       (
@@ -463,12 +559,16 @@ export function extractTripPartyAmounts(
         (s.clientDeadKmAmount || 0)
       ).toFixed(2)
     );
+    const rawGuard = Number(s.clientGuardAmount || 0);
+    const guard = guardEligible ? rawGuard : 0;
+    const rawTotal = Number(s.clientTotalBillable || 0);
+    const total = guardEligible ? rawTotal : Math.max(0, Number((rawTotal - rawGuard).toFixed(2)));
     return {
       base: Number(s.clientBaseRate || 0),
-      guard: Number(s.clientGuardAmount || 0),
+      guard,
       extras,
       penalty: Number(s.clientPenaltyAmount || 0),
-      total: Number(s.clientTotalBillable || 0),
+      total,
       vehicleTypeId: s.taxiVehicleTypeUsed || trip.vehicleTypeId,
       vehicleTypeName:
         (s.servedByTaxi && trip.taxiDetails?.vehicleTypeName) || trip.vehicleTypeName || 'Cab',
@@ -486,12 +586,16 @@ export function extractTripPartyAmounts(
         (s.vendorDeadKmAmount || 0)
       ).toFixed(2)
     );
+    const rawGuard = Number(s.vendorGuardAmount || 0);
+    const guard = guardEligible ? rawGuard : 0;
+    const rawTotal = Number(s.vendorTotalPayable || 0);
+    const total = guardEligible ? rawTotal : Math.max(0, Number((rawTotal - rawGuard).toFixed(2)));
     return {
       base: Number(s.vendorBaseRate || 0),
-      guard: Number(s.vendorGuardAmount || 0),
+      guard,
       extras,
       penalty: Number(s.vendorPenaltyAmount || 0),
-      total: Number(s.vendorTotalPayable || 0),
+      total,
       vehicleTypeId: trip.vehicleTypeId,
       vehicleTypeName: trip.vehicleTypeName || 'Cab',
       zoneId: s.zoneId || fallbackZone,
@@ -507,12 +611,16 @@ export function extractTripPartyAmounts(
       (s.subVendorDeadKmAmount || 0)
     ).toFixed(2)
   );
+  const rawGuard = Number(s.subVendorGuardAmount || 0);
+  const guard = guardEligible ? rawGuard : 0;
+  const rawTotal = Number(s.subVendorTotalPayable || 0);
+  const total = guardEligible ? rawTotal : Math.max(0, Number((rawTotal - rawGuard).toFixed(2)));
   return {
     base: Number(s.subVendorBaseRate || 0),
-    guard: Number(s.subVendorGuardAmount || 0),
+    guard,
     extras,
     penalty: Number(s.subVendorPenaltyAmount || 0),
-    total: Number(s.subVendorTotalPayable || 0),
+    total,
     vehicleTypeId: trip.vehicleTypeId,
     vehicleTypeName: trip.vehicleTypeName || 'Cab',
     zoneId: s.zoneId || fallbackZone,
@@ -526,6 +634,8 @@ export function buildInvoiceLinesAndAnnexure(params: {
   manualAdjustments?: InvoiceManualAdjustmentInput[];
   zoneMap: Map<string, ZoneRecord>;
   vehicleTypeMap: Map<string, VehicleTypeRecord>;
+  rateCards?: RateCardRecord[];
+  configsMap?: Map<string, RosterConfigRecord>;
 }): {
   groupedLines: InvoiceGroupedLine[];
   cabAnnexure: InvoiceCabAnnexureGroup[];
@@ -542,7 +652,10 @@ export function buildInvoiceLinesAndAnnexure(params: {
     manualAdjustments = [],
     zoneMap,
     vehicleTypeMap,
+    rateCards = [],
+    configsMap,
   } = params;
+  const rateCardMap = new Map(rateCards.map((rc) => [rc.id, rc]));
 
   // Group trip charges strictly by (zoneId, vehicleTypeId, tripType) excluding Guard Route Charges
   const tripGroups = new Map<
@@ -575,7 +688,25 @@ export function buildInvoiceLinesAndAnnexure(params: {
   >();
 
   for (const trip of trips) {
-    const amts = extractTripPartyAmounts(trip, invoiceType);
+    const snapCardId =
+      invoiceType === 'CLIENT_INVOICE'
+        ? trip.rateSnapshot?.clientRateCardId
+        : invoiceType === 'VENDOR_STATEMENT'
+        ? trip.rateSnapshot?.vendorRateCardId
+        : trip.rateSnapshot?.subVendorRateCardId;
+    const matchedCard = snapCardId ? rateCardMap.get(snapCardId) : undefined;
+    const snapshotOnlyIfBoarded =
+      invoiceType === 'CLIENT_INVOICE'
+        ? trip.rateSnapshot?.clientGuardChargeOnlyIfBoarded
+        : invoiceType === 'VENDOR_STATEMENT'
+        ? trip.rateSnapshot?.vendorGuardChargeOnlyIfBoarded
+        : trip.rateSnapshot?.subVendorGuardChargeOnlyIfBoarded;
+    const effectiveChargeOnlyIfBoarded =
+      matchedCard?.clubbingRule?.guardChargeOnlyIfBoarded ??
+      snapshotOnlyIfBoarded ??
+      configsMap?.get(trip.clientId)?.guardRules?.chargeOnlyIfBoarded ??
+      true;
+    const amts = extractTripPartyAmounts(trip, invoiceType, effectiveChargeOnlyIfBoarded);
     const zoneObj = zoneMap.get(amts.zoneId);
     const zoneName = zoneObj ? `${zoneObj.name} (${zoneObj.code})` : amts.zoneId || 'General Zone';
     const vtObj = vehicleTypeMap.get(amts.vehicleTypeId);
@@ -689,25 +820,29 @@ export function buildInvoiceLinesAndAnnexure(params: {
     });
   }
 
-  // Separate line strictly for Guard Route Charges (only if boarded & chargeable)
-  if (guardChargesSubtotal > 0) {
-    groupedLines.push({
-      id: `ln_${lineIdx++}`,
-      lineKind: 'GUARD_CHARGE',
-      description: `Security Guard Route Charges (${guardTripCount} escorted trips)`,
-      sacCode: '998525',
-      zoneId: null,
-      zoneName: null,
-      vehicleTypeId: null,
-      vehicleTypeName: null,
-      tripType: null,
-      tripCount: guardTripCount,
-      unitRate: guardTripCount > 0 ? Number((guardChargesSubtotal / guardTripCount).toFixed(2)) : 0,
-      amount: guardChargesSubtotal,
-      referenceId: null,
-      remarks: 'Includes only routes with guard required, chargeable, and boarded.',
-    });
-  }
+  // Separate line strictly for Guard Route Charges on every invoice/statement
+  // (counts ONLY trips where guard is marked, chargeable, and boarded)
+  groupedLines.push({
+    id: `ln_${lineIdx++}`,
+    lineKind: 'GUARD_CHARGE',
+    description: `Security Guard Route Charges (${guardTripCount} chargeable & boarded trip${
+      guardTripCount === 1 ? '' : 's'
+    })`,
+    sacCode: '998525',
+    zoneId: null,
+    zoneName: null,
+    vehicleTypeId: null,
+    vehicleTypeName: null,
+    tripType: null,
+    tripCount: guardTripCount,
+    unitRate: guardTripCount > 0 ? Number((guardChargesSubtotal / guardTripCount).toFixed(2)) : 0,
+    amount: guardChargesSubtotal,
+    referenceId: null,
+    remarks:
+      guardTripCount > 0
+        ? 'Separate guard line from this party’s own rate card (marked, chargeable & boarded only).'
+        : 'No trips with a marked, chargeable, and boarded guard in this period.',
+  });
 
   // Map deductions by cab registration so Cab Annexure also reflects net payable per cab
   const dedByCab = new Map<string, number>();

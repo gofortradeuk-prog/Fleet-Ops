@@ -6,11 +6,19 @@ import {
   ArrowRight,
   CheckCircle2,
   Plus,
+  ShieldAlert,
   Trash2,
   X,
+  XCircle,
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
-import { formatInr, getBillingMonthEndIso } from '../../lib/billingMath';
+import {
+  extractGstinStateCode,
+  formatInr,
+  getBillingMonthEndIso,
+  isValidBillingMonth,
+  validateCompanyBillingProfile,
+} from '../../lib/billingMath';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
 import {
   buildBillingRunPreviews,
@@ -44,6 +52,7 @@ interface BillingRunWizardModalProps {
   companySettings: CompanyBillingSettings;
   existingInvoices: InvoiceRecord[];
   onGenerated: (created: InvoiceRecord[]) => Promise<void>;
+  onNavigateTab?: (tab: 'COMPANY_PROFILE' | 'RATING') => void;
 }
 
 type RunLedgerMode = 'ALL' | InvoiceType;
@@ -64,6 +73,7 @@ export const BillingRunWizardModal: React.FC<BillingRunWizardModalProps> = ({
   companySettings,
   existingInvoices,
   onGenerated,
+  onNavigateTab,
 }) => {
   const { showToast } = useToast();
 
@@ -152,6 +162,12 @@ export const BillingRunWizardModal: React.FC<BillingRunWizardModalProps> = ({
     [previews, excludedKeys]
   );
 
+  const validMonth = isValidBillingMonth(billingMonth);
+  const profileCheck = useMemo(
+    () => validateCompanyBillingProfile(companySettings),
+    [companySettings]
+  );
+
   const errorIssues = useMemo(
     () => globalIssues.filter((i) => i.severity === 'ERROR'),
     [globalIssues]
@@ -160,6 +176,81 @@ export const BillingRunWizardModal: React.FC<BillingRunWizardModalProps> = ({
     () => globalIssues.filter((i) => i.severity === 'WARNING'),
     [globalIssues]
   );
+
+  const unapprovedErrors = useMemo(
+    () => errorIssues.filter((i) => i.code === 'UNAPPROVED_TRIP'),
+    [errorIssues]
+  );
+  const rateMissingErrors = useMemo(
+    () =>
+      errorIssues.filter(
+        (i) => i.code === 'RATE_MISSING' || i.code === 'EXPIRED_RATE_CARD'
+      ),
+    [errorIssues]
+  );
+
+  const blockerChecklist = useMemo(
+    () => [
+      {
+        id: 'month',
+        label: 'One specific billing month selected',
+        passed: validMonth,
+        detail: validMonth
+          ? `Selected period: ${billingMonth}`
+          : 'Pick a single YYYY-MM month (blank or "All" periods are blocked).',
+        actionType: null as null | 'PROFILE' | 'RATING' | 'TRIPS',
+      },
+      {
+        id: 'profile',
+        label: 'Company GST & Bank Profile complete',
+        passed: profileCheck.complete,
+        detail: profileCheck.complete
+          ? `${companySettings.legalName} · GSTIN ${companySettings.gstin} · Bank ${companySettings.bankName}`
+          : `Missing / unconfirmed: ${profileCheck.missingFields.join(', ')}`,
+        actionType: profileCheck.complete ? null : ('PROFILE' as const),
+      },
+      {
+        id: 'unapproved',
+        label: 'No unapproved trips in period',
+        passed: validMonth && unapprovedErrors.length === 0,
+        detail: !validMonth
+          ? 'Select a valid month first to check trip approvals.'
+          : unapprovedErrors.length === 0
+          ? 'All completed/taxi trips in scope are approved & rate-locked.'
+          : `${unapprovedErrors.length} trip(s) are not yet Approved & rate-locked.`,
+        actionType: unapprovedErrors.length > 0 ? ('TRIPS' as const) : null,
+      },
+      {
+        id: 'rates',
+        label: 'No Rate Missing / expired rate cards',
+        passed: validMonth && rateMissingErrors.length === 0,
+        detail: !validMonth
+          ? 'Select a valid month first to check rate coverage.'
+          : rateMissingErrors.length === 0
+          ? 'Every trip in scope matched a valid active rate card.'
+          : `${rateMissingErrors.length} trip(s) have Rate Missing or an expired rate card.`,
+        actionType: rateMissingErrors.length > 0 ? ('RATING' as const) : null,
+      },
+    ],
+    [
+      validMonth,
+      billingMonth,
+      profileCheck,
+      companySettings.legalName,
+      companySettings.gstin,
+      companySettings.bankName,
+      unapprovedErrors.length,
+      rateMissingErrors.length,
+    ]
+  );
+
+  const hasBlockers = blockerChecklist.some((item) => !item.passed);
+  const canAdvanceFromStep =
+    step === 1
+      ? validMonth
+      : step === 3
+      ? !hasBlockers
+      : true;
 
   if (!open) return null;
 
@@ -183,7 +274,7 @@ export const BillingRunWizardModal: React.FC<BillingRunWizardModalProps> = ({
   };
 
   const handleGenerate = async () => {
-    if (selectedPreviews.length === 0) return;
+    if (selectedPreviews.length === 0 || hasBlockers) return;
     setGenerating(true);
     try {
       const created = await generateMonthlyInvoices({
@@ -271,18 +362,26 @@ export const BillingRunWizardModal: React.FC<BillingRunWizardModalProps> = ({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label className="block text-xs font-semibold text-slate-700">
-                  Billing Month
+                  Billing Month <span className="text-rose-600">*</span>
                 </label>
                 <input
                   type="month"
+                  required
                   value={billingMonth}
                   onChange={(e) => {
                     const val = e.target.value;
                     setBillingMonth(val);
                     if (val) setInvoiceDate(getBillingMonthEndIso(val));
                   }}
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
+                  className={`mt-1.5 w-full rounded-lg border px-3 py-2 text-sm font-mono ${
+                    validMonth ? 'border-slate-300' : 'border-rose-400 bg-rose-50/40'
+                  }`}
                 />
+                {!validMonth && (
+                  <p className="mt-1 text-[11px] font-medium text-rose-700">
+                    Required: select exactly one month (YYYY-MM).
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700">
@@ -338,6 +437,76 @@ export const BillingRunWizardModal: React.FC<BillingRunWizardModalProps> = ({
                       <p className="text-xs font-semibold text-slate-900">{opt.title}</p>
                       <p className="mt-1 text-[11px] text-slate-500">{opt.desc}</p>
                     </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Pre-run Blocker Checklist Preview */}
+              <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                    <ShieldAlert className="h-4 w-4 text-slate-700" />
+                    Monthly Billing Run Pre-Flight Checklist
+                  </p>
+                  <span
+                    className={`text-[11px] font-semibold ${
+                      hasBlockers ? 'text-rose-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {hasBlockers ? 'Blocked — resolve items below' : 'All checks passed'}
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {blockerChecklist.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-start gap-2">
+                        {item.passed ? (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+                        ) : (
+                          <XCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+                        )}
+                        <div>
+                          <p className="font-semibold text-slate-900">{item.label}</p>
+                          <p className="text-[11px] text-slate-600">{item.detail}</p>
+                        </div>
+                      </div>
+                      {!item.passed && item.actionType === 'PROFILE' && onNavigateTab && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onNavigateTab('COMPANY_PROFILE');
+                          }}
+                          className="shrink-0 font-semibold text-teal-700 hover:underline"
+                        >
+                          Fix Profile
+                        </button>
+                      )}
+                      {!item.passed && item.actionType === 'RATING' && onNavigateTab && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onNavigateTab('RATING');
+                          }}
+                          className="shrink-0 font-semibold text-teal-700 hover:underline"
+                        >
+                          Review Rates
+                        </button>
+                      )}
+                      {!item.passed && item.actionType === 'TRIPS' && (
+                        <Link
+                          to="/trips"
+                          onClick={onClose}
+                          className="shrink-0 font-semibold text-teal-700 hover:underline"
+                        >
+                          Approve Trips
+                        </Link>
+                      )}
+                    </div>
                   ))}
                 </div>
               </div>
@@ -409,6 +578,86 @@ export const BillingRunWizardModal: React.FC<BillingRunWizardModalProps> = ({
                   <p className="mt-1 text-xl font-bold font-mono text-amber-700">
                     {warningIssues.length}
                   </p>
+                </div>
+              </div>
+
+              {/* Blocking Checklist Banner */}
+              <div
+                className={`rounded-xl border p-4 space-y-2 ${
+                  hasBlockers
+                    ? 'border-rose-300 bg-rose-50/70'
+                    : 'border-emerald-200 bg-emerald-50'
+                }`}
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold">
+                  {hasBlockers ? (
+                    <>
+                      <XCircle className="h-4 w-4 shrink-0 text-rose-700" />
+                      <span className="text-rose-900">
+                        Billing Run Blocked — fix every failing item below to continue
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                      <span className="text-emerald-900">
+                        All pre-run checks passed for {billingMonth}. Ready to preview and generate.
+                      </span>
+                    </>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {blockerChecklist.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-start justify-between gap-2 rounded-lg border border-white/80 bg-white px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-start gap-2">
+                        {item.passed ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 mt-0.5" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600 mt-0.5" />
+                        )}
+                        <div>
+                          <p className="font-semibold text-slate-900">{item.label}</p>
+                          <p className="text-[11px] text-slate-600">{item.detail}</p>
+                        </div>
+                      </div>
+                      {!item.passed && item.actionType === 'PROFILE' && onNavigateTab && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onNavigateTab('COMPANY_PROFILE');
+                          }}
+                          className="shrink-0 font-semibold text-teal-700 hover:underline"
+                        >
+                          Open
+                        </button>
+                      )}
+                      {!item.passed && item.actionType === 'RATING' && onNavigateTab && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onNavigateTab('RATING');
+                          }}
+                          className="shrink-0 font-semibold text-teal-700 hover:underline"
+                        >
+                          Open
+                        </button>
+                      )}
+                      {!item.passed && item.actionType === 'TRIPS' && (
+                        <Link
+                          to="/trips"
+                          onClick={onClose}
+                          className="shrink-0 font-semibold text-teal-700 hover:underline"
+                        >
+                          Open
+                        </Link>
+                      )}
+                    </div>
+                  ))}
                 </div>
               </div>
 
@@ -559,9 +808,9 @@ export const BillingRunWizardModal: React.FC<BillingRunWizardModalProps> = ({
                                   {prev.invoiceType.replace(/_/g, ' ')} · {prev.tripCount} trips ·{' '}
                                   {prev.cabAnnexure.length} cabs ·{' '}
                                   {prev.supplyType === 'INTRA_STATE'
-                                    ? `CGST+SGST (${prev.gstPct}%)`
+                                    ? `CGST+SGST (${prev.gstPct}% · State ${extractGstinStateCode(companySettings.gstin) || companySettings.stateCode} match)`
                                     : prev.supplyType === 'INTER_STATE'
-                                    ? `IGST (${prev.gstPct}%)`
+                                    ? `IGST (${prev.gstPct}% · Supplier ${extractGstinStateCode(companySettings.gstin) || companySettings.stateCode} → Inter-State)`
                                     : 'Tax Exempt'}
                                   {prev.tdsApplicable ? ` · TDS ${prev.tdsPct}%` : ''}
                                 </p>
@@ -658,21 +907,24 @@ export const BillingRunWizardModal: React.FC<BillingRunWizardModalProps> = ({
           {step < 4 ? (
             <button
               type="button"
+              disabled={!canAdvanceFromStep}
               onClick={() => setStep((s) => (s < 4 ? ((s + 1) as 1 | 2 | 3 | 4) : s))}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
             >
-              Next Step
+              {step === 3 && hasBlockers ? 'Resolve Blockers to Continue' : 'Next Step'}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           ) : (
             <button
               type="button"
-              disabled={generating || selectedPreviews.length === 0}
+              disabled={generating || hasBlockers || selectedPreviews.length === 0}
               onClick={() => void handleGenerate()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
             >
               {generating
                 ? 'Generating Invoices...'
+                : hasBlockers
+                ? 'Blocked by Validation Checklist'
                 : `Generate ${selectedPreviews.length} Draft Document${
                     selectedPreviews.length === 1 ? '' : 's'
                   }`}

@@ -90,8 +90,13 @@ export const InvoiceDetailDrawer: React.FC<InvoiceDetailDrawerProps> = ({
   if (!invoice) return null;
 
   const isPlatform = currentUser.orgType === 'platform';
+  const isVendorSide =
+    currentUser.orgType === 'vendor' || currentUser.orgType === 'subvendor';
   const isLocked = ['Approved', 'Sent', 'Partially Paid', 'Paid'].includes(invoice.status);
   const ageing = computeAgeingBucket(invoice.dueDate, invoice.status);
+  const supplierState = invoice.companySnapshot.stateCode || '—';
+  const placeOfSupplyState =
+    invoice.partySnapshot.stateCode || invoice.companySnapshot.stateCode || '—';
 
   const handleTransition = async (
     nextStatus: 'Under Review' | 'Approved' | 'Sent' | 'Cancelled',
@@ -264,7 +269,7 @@ export const InvoiceDetailDrawer: React.FC<InvoiceDetailDrawerProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => void downloadInvoicePdf(invoice, notes)}
+              onClick={() => void downloadInvoicePdf(invoice, notes, { includeRateInfo: !isVendorSide })}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               <Download className="h-3.5 w-3.5" />
@@ -272,7 +277,7 @@ export const InvoiceDetailDrawer: React.FC<InvoiceDetailDrawerProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => exportInvoiceToExcel(invoice, notes)}
+              onClick={() => exportInvoiceToExcel(invoice, notes, { includeRateInfo: !isVendorSide })}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
@@ -337,7 +342,17 @@ export const InvoiceDetailDrawer: React.FC<InvoiceDetailDrawerProps> = ({
                   Mark Sent
                 </button>
               )}
-              {canApproveBilling && invoice.paidAmount === 0 && (
+              {canApproveBilling && isLocked && (
+                <button
+                  type="button"
+                  onClick={() => setTab('NOTES')}
+                  className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-white px-3 py-1.5 font-semibold text-teal-800 hover:bg-teal-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Issue Credit / Debit Note
+                </button>
+              )}
+              {canApproveBilling && !isLocked && invoice.paidAmount === 0 && (
                 <button
                   type="button"
                   disabled={busy}
@@ -345,7 +360,7 @@ export const InvoiceDetailDrawer: React.FC<InvoiceDetailDrawerProps> = ({
                   className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-3 py-1.5 font-medium text-rose-700 hover:bg-rose-50"
                 >
                   <XCircle className="h-3.5 w-3.5" />
-                  Cancel
+                  Cancel Draft
                 </button>
               )}
             </div>
@@ -443,7 +458,9 @@ export const InvoiceDetailDrawer: React.FC<InvoiceDetailDrawerProps> = ({
                       </th>
                       <th className="px-4 py-2.5 text-center font-semibold">SAC</th>
                       <th className="px-4 py-2.5 text-right font-semibold">Trips / Qty</th>
-                      <th className="px-4 py-2.5 text-right font-semibold">Unit Rate</th>
+                      {!isVendorSide && (
+                        <th className="px-4 py-2.5 text-right font-semibold">Unit Rate</th>
+                      )}
                       <th className="px-4 py-2.5 text-right font-semibold">Amount</th>
                     </tr>
                   </thead>
@@ -453,7 +470,12 @@ export const InvoiceDetailDrawer: React.FC<InvoiceDetailDrawerProps> = ({
                         <td className="px-4 py-2.5 text-slate-400 font-mono">{idx + 1}</td>
                         <td className="px-4 py-2.5">
                           <p className="font-medium text-slate-900">{ln.description}</p>
-                          {ln.remarks && <p className="text-[11px] text-slate-500">{ln.remarks}</p>}
+                          {ln.remarks && !isVendorSide && (
+                            <p className="text-[11px] text-slate-500">{ln.remarks}</p>
+                          )}
+                          {ln.remarks && isVendorSide && ln.lineKind === 'DEDUCTION' && (
+                            <p className="text-[11px] text-slate-500">{ln.remarks}</p>
+                          )}
                         </td>
                         <td className="px-4 py-2.5 text-center font-mono text-slate-500">
                           {ln.sacCode || '—'}
@@ -461,9 +483,11 @@ export const InvoiceDetailDrawer: React.FC<InvoiceDetailDrawerProps> = ({
                         <td className="px-4 py-2.5 text-right font-mono tabular-nums">
                           {ln.tripCount}
                         </td>
-                        <td className="px-4 py-2.5 text-right font-mono tabular-nums">
-                          {formatInr(ln.unitRate)}
-                        </td>
+                        {!isVendorSide && (
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                            {formatInr(ln.unitRate)}
+                          </td>
+                        )}
                         <td
                           className={`px-4 py-2.5 text-right font-mono font-semibold tabular-nums ${
                             ln.amount < 0 ? 'text-rose-700' : 'text-slate-900'
@@ -492,6 +516,16 @@ export const InvoiceDetailDrawer: React.FC<InvoiceDetailDrawerProps> = ({
                 </div>
 
                 <div className="rounded-xl border border-slate-200 p-4 space-y-1.5">
+                  <div className="flex justify-between text-[11px] text-slate-500 pb-1 border-b border-slate-100">
+                    <span>Supply Type &amp; States</span>
+                    <span className="font-mono font-medium text-slate-700">
+                      {invoice.supplyType === 'INTRA_STATE'
+                        ? `Intra-State (${supplierState} = ${placeOfSupplyState}) · CGST+SGST`
+                        : invoice.supplyType === 'INTER_STATE'
+                        ? `Inter-State (${supplierState} ≠ ${placeOfSupplyState}) · IGST`
+                        : 'Exempt'}
+                    </span>
+                  </div>
                   <div className="flex justify-between">
                     <span className="text-slate-600">Taxable Subtotal</span>
                     <span className="font-mono font-semibold">
@@ -595,9 +629,13 @@ export const InvoiceDetailDrawer: React.FC<InvoiceDetailDrawerProps> = ({
                           <th className="px-3 py-2 text-left font-semibold">Route</th>
                           <th className="px-3 py-2 text-left font-semibold">Employees</th>
                           <th className="px-3 py-2 text-right font-semibold">Km</th>
-                          <th className="px-3 py-2 text-right font-semibold">Base</th>
+                          {!isVendorSide && (
+                            <th className="px-3 py-2 text-right font-semibold">Base</th>
+                          )}
                           <th className="px-3 py-2 text-right font-semibold">Guard</th>
-                          <th className="px-3 py-2 text-right font-semibold">Extras</th>
+                          {!isVendorSide && (
+                            <th className="px-3 py-2 text-right font-semibold">Extras</th>
+                          )}
                           <th className="px-3 py-2 text-right font-semibold">Total</th>
                         </tr>
                       </thead>
@@ -615,15 +653,19 @@ export const InvoiceDetailDrawer: React.FC<InvoiceDetailDrawerProps> = ({
                                 : ''}
                             </td>
                             <td className="px-3 py-2 text-right font-mono">{tr.km.toFixed(1)}</td>
-                            <td className="px-3 py-2 text-right font-mono">
-                              {formatInr(tr.baseAmount)}
-                            </td>
+                            {!isVendorSide && (
+                              <td className="px-3 py-2 text-right font-mono">
+                                {formatInr(tr.baseAmount)}
+                              </td>
+                            )}
                             <td className="px-3 py-2 text-right font-mono">
                               {formatInr(tr.guardAmount)}
                             </td>
-                            <td className="px-3 py-2 text-right font-mono">
-                              {formatInr(tr.extraCharges - tr.penaltyAmount)}
-                            </td>
+                            {!isVendorSide && (
+                              <td className="px-3 py-2 text-right font-mono">
+                                {formatInr(tr.extraCharges - tr.penaltyAmount)}
+                              </td>
+                            )}
                             <td className="px-3 py-2 text-right font-mono font-semibold">
                               {formatInr(tr.totalAmount)}
                             </td>

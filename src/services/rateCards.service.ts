@@ -298,6 +298,7 @@ export async function saveRateCard(
     clubbingRule: {
       mode: input.clubbingRule.mode,
       flatClubbedRate: Math.max(0, Number(input.clubbingRule.flatClubbedRate) || 0),
+      guardChargeOnlyIfBoarded: input.clubbingRule.guardChargeOnlyIfBoarded !== false,
     },
     guardBillingBasis: input.guardBillingBasis ?? 'PER_ROUTE',
     slabs: cleanSlabs,
@@ -391,7 +392,11 @@ export async function createNewVersionDraft(
       pricingMode: sourceCard.pricingMode ?? 'ZONE_FIXED',
       distanceSlabs: (sourceCard.distanceSlabs ?? []).map((d) => ({ ...d })),
       extraPerKm: sourceCard.extraPerKm ?? 0,
-      clubbingRule: sourceCard.clubbingRule ?? { mode: 'HIGHEST_ZONE_ONCE', flatClubbedRate: 0 },
+      clubbingRule: sourceCard.clubbingRule ?? {
+        mode: 'HIGHEST_ZONE_ONCE',
+        flatClubbedRate: 0,
+        guardChargeOnlyIfBoarded: true,
+      },
       guardBillingBasis: sourceCard.guardBillingBasis ?? 'PER_ROUTE',
       slabs: (sourceCard.slabs ?? []).map((s) => ({
         ...s,
@@ -428,7 +433,11 @@ export async function activateDraftRateCard(
       pricingMode: draftCard.pricingMode ?? 'ZONE_FIXED',
       distanceSlabs: draftCard.distanceSlabs ?? [],
       extraPerKm: draftCard.extraPerKm ?? 0,
-      clubbingRule: draftCard.clubbingRule ?? { mode: 'HIGHEST_ZONE_ONCE', flatClubbedRate: 0 },
+      clubbingRule: draftCard.clubbingRule ?? {
+        mode: 'HIGHEST_ZONE_ONCE',
+        flatClubbedRate: 0,
+        guardChargeOnlyIfBoarded: true,
+      },
       guardBillingBasis: draftCard.guardBillingBasis ?? 'PER_ROUTE',
       slabs: draftCard.slabs ?? [],
       penalties: draftCard.penalties ?? [],
@@ -506,6 +515,11 @@ export function parseAndValidateRateSlabExcel(
       return;
     }
 
+    if (!vtCode) {
+      errors.push(`Row ${rowNum}: Missing Vehicle Type Code.`);
+      return;
+    }
+
     const matchedVt = vehicleTypes.find((vt) => vt.code.toUpperCase() === vtCode);
     if (!matchedVt) {
       errors.push(`Row ${rowNum}: Unknown Vehicle Type Code "${vtCode}".`);
@@ -526,25 +540,35 @@ export function parseAndValidateRateSlabExcel(
       matchedSiteId = site.id;
     }
 
+    if (rawTripType && !['PICKUP', 'DROP', 'BOTH'].includes(rawTripType)) {
+      errors.push(`Row ${rowNum}: Invalid Trip Type "${rawTripType}" (use PICKUP, DROP, or BOTH).`);
+      return;
+    }
     const tripType: RateTripType =
       rawTripType === 'PICKUP' || rawTripType === 'DROP' || rawTripType === 'BOTH'
         ? rawTripType
         : 'BOTH';
 
+    if (rawShiftType && !['DAY', 'NIGHT', 'ALL'].includes(rawShiftType)) {
+      errors.push(`Row ${rowNum}: Invalid Shift Type "${rawShiftType}" (use DAY, NIGHT, or ALL).`);
+      return;
+    }
     const shiftType: RateShiftType =
       rawShiftType === 'DAY' || rawShiftType === 'NIGHT' || rawShiftType === 'ALL'
         ? rawShiftType
         : 'ALL';
 
     if (Number.isNaN(rate) || rate < 0) {
-      errors.push(`Row ${rowNum}: Invalid Fixed Rate.`);
+      errors.push(`Row ${rowNum}: Invalid or missing Fixed Rate.`);
       return;
     }
 
     const dedupKey = `${matchedZone.id}|${matchedSiteId}|${matchedVt.id}|${tripType}|${shiftType}`;
     if (seenKeys.has(dedupKey)) {
       errors.push(
-        `Row ${rowNum}: Duplicate combination (${zoneCode}, ${vtCode}, ${tripType}, ${shiftType}).`
+        `Row ${rowNum}: Duplicate row (${zoneCode}, ${vtCode}, ${tripType}, ${shiftType}${
+          siteName ? `, ${siteName}` : ''
+        }).`
       );
       return;
     }

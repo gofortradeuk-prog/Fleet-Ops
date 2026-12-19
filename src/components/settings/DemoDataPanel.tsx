@@ -5,6 +5,7 @@ import {
   Copy,
   Database,
   ExternalLink,
+  FlaskConical,
   IndianRupee,
   Play,
   Smartphone,
@@ -40,13 +41,13 @@ export const DemoDataPanel: React.FC = () => {
   const { userProfile } = useAuth();
   const { showToast } = useToast();
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [testMode, setTestMode] = useState(false);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<DemoDataProgress | null>(null);
   const [summary, setSummary] = useState<DemoDataSummary | null>(null);
 
-  const isAdmin =
-    userProfile?.orgType === 'platform' &&
-    (userProfile?.role === 'SUPER_ADMIN' || userProfile?.role === 'ADMIN');
+  const isSuperAdmin =
+    userProfile?.orgType === 'platform' && userProfile?.role === 'SUPER_ADMIN';
 
   const handleLoad = async () => {
     if (!userProfile) return;
@@ -99,22 +100,47 @@ export const DemoDataPanel: React.FC = () => {
             </p>
           </div>
 
-          <button
-            type="button"
-            disabled={!isAdmin || running}
-            onClick={() => setConfirmOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50 transition-colors shadow-sm whitespace-nowrap"
-          >
-            <Play className="h-4 w-4" />
-            {running ? 'Loading demo data…' : summary ? 'Re-load demo data' : 'Load demo data'}
-          </button>
+          {isSuperAdmin && (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={testMode}
+                onClick={() => setTestMode((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  testMode
+                    ? 'border-amber-400 bg-amber-50 text-amber-900'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <FlaskConical className="h-3.5 w-3.5" />
+                {testMode ? 'Test mode ON' : 'Test mode OFF'}
+              </button>
+
+              {testMode && (
+                <button
+                  type="button"
+                  disabled={running}
+                  onClick={() => setConfirmOpen(true)}
+                  className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50 transition-colors shadow-sm whitespace-nowrap"
+                >
+                  <Play className="h-4 w-4" />
+                  {running ? 'Loading demo data…' : summary ? 'Re-load demo data' : 'Load demo data'}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
-        {!isAdmin && (
+        {!isSuperAdmin ? (
           <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-800">
-            Only Platform Admin or Super Admin accounts can load demo data.
+            Only Platform Super Admin accounts can load demo data.
           </p>
-        )}
+        ) : !testMode ? (
+          <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600">
+            Turn on <span className="font-semibold text-slate-800">Test mode</span> above to unlock the demo data loader.
+          </p>
+        ) : null}
 
         {running && progress && (
           <div className="mt-5 rounded-lg border border-teal-200 bg-teal-50/70 p-4">

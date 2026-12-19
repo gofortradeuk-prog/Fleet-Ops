@@ -32,8 +32,10 @@ async function tryLoadLogoDataUrl(url?: string | null): Promise<string | null> {
 
 export async function downloadInvoicePdf(
   invoice: InvoiceRecord,
-  notes: CreditDebitNoteRecord[] = []
+  notes: CreditDebitNoteRecord[] = [],
+  options?: { includeRateInfo?: boolean }
 ): Promise<void> {
+  const includeRateInfo = options?.includeRateInfo !== false;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const comp = invoice.companySnapshot;
@@ -158,11 +160,13 @@ export async function downloadInvoicePdf(
   doc.text('SUPPLY & SUMMARY', pageWidth - 18, partyTopY + 5.5, { align: 'right' });
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(15, 23, 42);
+  const supplierSt = comp.stateCode || '-';
+  const posSt = party.stateCode || comp.stateCode || '-';
   const supplyLabel =
     invoice.supplyType === 'INTRA_STATE'
-      ? 'Intra-State (CGST + SGST)'
+      ? `Intra-State (${supplierSt} = ${posSt}) · CGST + SGST`
       : invoice.supplyType === 'INTER_STATE'
-      ? 'Inter-State (IGST)'
+      ? `Inter-State (${supplierSt} -> ${posSt}) · IGST`
       : 'Exempt / Zero Tax';
   doc.text(supplyLabel, pageWidth - 18, partyTopY + 10.5, { align: 'right' });
   doc.text(
@@ -178,18 +182,32 @@ export async function downloadInvoicePdf(
   }
 
   // Grouped Line Items Table
-  const lineRows = invoice.groupedLines.map((ln, idx) => [
-    String(idx + 1),
-    ln.description + (ln.remarks ? `\n${ln.remarks}` : ''),
-    ln.sacCode || '996412',
-    String(ln.tripCount),
-    fmtPdfInr(ln.unitRate),
-    fmtPdfInr(ln.amount),
-  ]);
+  const lineRows = invoice.groupedLines.map((ln, idx) =>
+    includeRateInfo
+      ? [
+          String(idx + 1),
+          ln.description + (ln.remarks ? `\n${ln.remarks}` : ''),
+          ln.sacCode || '996412',
+          String(ln.tripCount),
+          fmtPdfInr(ln.unitRate),
+          fmtPdfInr(ln.amount),
+        ]
+      : [
+          String(idx + 1),
+          ln.description + (ln.lineKind === 'DEDUCTION' && ln.remarks ? `\n${ln.remarks}` : ''),
+          ln.sacCode || '996412',
+          String(ln.tripCount),
+          fmtPdfInr(ln.amount),
+        ]
+  );
 
   autoTable(doc, {
     startY: partyTopY + 30,
-    head: [['#', 'Service Description / Zone / Guard / Deduction', 'SAC', 'Qty/Trips', 'Rate', 'Amount']],
+    head: [
+      includeRateInfo
+        ? ['#', 'Service Description / Zone / Guard / Deduction', 'SAC', 'Qty/Trips', 'Rate', 'Amount']
+        : ['#', 'Service Description / Zone / Guard / Deduction', 'SAC', 'Qty/Trips', 'Amount'],
+    ],
     body: lineRows,
     theme: 'grid',
     styles: {
@@ -205,14 +223,22 @@ export async function downloadInvoicePdf(
       fontStyle: 'bold',
       fontSize: 8,
     },
-    columnStyles: {
-      0: { cellWidth: 9, halign: 'center' },
-      1: { cellWidth: 'auto' },
-      2: { cellWidth: 16, halign: 'center' },
-      3: { cellWidth: 17, halign: 'right' },
-      4: { cellWidth: 26, halign: 'right' },
-      5: { cellWidth: 28, halign: 'right', fontStyle: 'bold' },
-    },
+    columnStyles: includeRateInfo
+      ? {
+          0: { cellWidth: 9, halign: 'center' },
+          1: { cellWidth: 'auto' },
+          2: { cellWidth: 16, halign: 'center' },
+          3: { cellWidth: 17, halign: 'right' },
+          4: { cellWidth: 26, halign: 'right' },
+          5: { cellWidth: 28, halign: 'right', fontStyle: 'bold' },
+        }
+      : {
+          0: { cellWidth: 9, halign: 'center' },
+          1: { cellWidth: 'auto' },
+          2: { cellWidth: 16, halign: 'center' },
+          3: { cellWidth: 18, halign: 'right' },
+          4: { cellWidth: 30, halign: 'right', fontStyle: 'bold' },
+        },
     margin: { left: 14, right: 14 },
   });
 
@@ -253,9 +279,7 @@ export async function downloadInvoicePdf(
   // Right: Tax & Totals Table
   const summaryRows: Array<[string, string]> = [
     ['Trips Subtotal', fmtPdfInr(invoice.tripsSubtotal)],
-    ...(invoice.guardChargesSubtotal > 0
-      ? [['Guard Route Charges', fmtPdfInr(invoice.guardChargesSubtotal)] as [string, string]]
-      : []),
+    ['Guard Route Charges (Separate)', fmtPdfInr(invoice.guardChargesSubtotal)],
     ...(invoice.adjustmentsTotal !== 0
       ? [['Adjustments / Advances', fmtPdfInr(invoice.adjustmentsTotal)] as [string, string]]
       : []),
@@ -448,8 +472,10 @@ export async function downloadInvoicePdf(
 
 export function exportInvoiceToExcel(
   invoice: InvoiceRecord,
-  notes: CreditDebitNoteRecord[] = []
+  notes: CreditDebitNoteRecord[] = [],
+  options?: { includeRateInfo?: boolean }
 ): void {
+  const includeRateInfo = options?.includeRateInfo !== false;
   const wb = XLSX.utils.book_new();
 
   // Sheet 1: Summary & Lines
@@ -481,26 +507,31 @@ export function exportInvoiceToExcel(
   ];
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows), 'Invoice Summary');
 
-  const linesRows = invoice.groupedLines.map((ln, idx) => ({
-    '#': idx + 1,
-    Kind: ln.lineKind,
-    Description: ln.description,
-    SAC: ln.sacCode || '',
-    Zone: ln.zoneName || '',
-    VehicleType: ln.vehicleTypeName || '',
-    TripType: ln.tripType || '',
-    Trips: ln.tripCount,
-    UnitRate: ln.unitRate,
-    Amount: ln.amount,
-    Remarks: ln.remarks || '',
-  }));
+  const linesRows = invoice.groupedLines.map((ln, idx) => {
+    const base: Record<string, unknown> = {
+      '#': idx + 1,
+      Kind: ln.lineKind,
+      Description: ln.description,
+      SAC: ln.sacCode || '',
+      Zone: ln.zoneName || '',
+      VehicleType: ln.vehicleTypeName || '',
+      TripType: ln.tripType || '',
+      Trips: ln.tripCount,
+    };
+    if (includeRateInfo) {
+      base.UnitRate = ln.unitRate;
+    }
+    base.Amount = ln.amount;
+    base.Remarks = includeRateInfo || ln.lineKind === 'DEDUCTION' ? ln.remarks || '' : '';
+    return base;
+  });
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(linesRows), 'Grouped Lines');
 
   // Sheet 3: Cab-Wise Annexure
   const annexRows: Record<string, unknown>[] = [];
   for (const cab of invoice.cabAnnexure) {
     for (const tr of cab.trips) {
-      annexRows.push({
+      const row: Record<string, unknown> = {
         CabRegNo: cab.vehicleRegNo,
         VehicleType: cab.vehicleTypeName,
         Date: tr.date,
@@ -511,15 +542,20 @@ export function exportInvoiceToExcel(
         Employees: tr.employeeNames.join(', '),
         EmployeeCount: tr.employeeCount,
         Km: tr.km,
-        BaseAmount: tr.baseAmount,
-        GuardAmount: tr.guardAmount,
-        ExtraCharges: tr.extraCharges,
-        Penalty: tr.penaltyAmount,
-        TripTotal: tr.totalAmount,
-        Note: tr.note || (tr.servedByTaxi ? 'Served by taxi' : ''),
-      });
+      };
+      if (includeRateInfo) {
+        row.BaseAmount = tr.baseAmount;
+      }
+      row.GuardAmount = tr.guardAmount;
+      if (includeRateInfo) {
+        row.ExtraCharges = tr.extraCharges;
+        row.Penalty = tr.penaltyAmount;
+      }
+      row.TripTotal = tr.totalAmount;
+      row.Note = tr.note || (tr.servedByTaxi ? 'Served by taxi' : '');
+      annexRows.push(row);
     }
-    annexRows.push({
+    const subtotalRow: Record<string, unknown> = {
       CabRegNo: cab.vehicleRegNo,
       VehicleType: `CAB SUBTOTAL (${cab.tripCount} trips)`,
       Date: '',
@@ -530,13 +566,18 @@ export function exportInvoiceToExcel(
       Employees: '',
       EmployeeCount: '',
       Km: cab.totalKm,
-      BaseAmount: cab.baseTotal,
-      GuardAmount: cab.guardTotal,
-      ExtraCharges: cab.extrasTotal,
-      Penalty: cab.penaltyTotal,
-      TripTotal: cab.grossTotal,
-      Note: `Deductions: ${cab.deductionsTotal} | Net Payable: ${cab.netPayable}`,
-    });
+    };
+    if (includeRateInfo) {
+      subtotalRow.BaseAmount = cab.baseTotal;
+    }
+    subtotalRow.GuardAmount = cab.guardTotal;
+    if (includeRateInfo) {
+      subtotalRow.ExtraCharges = cab.extrasTotal;
+      subtotalRow.Penalty = cab.penaltyTotal;
+    }
+    subtotalRow.TripTotal = cab.grossTotal;
+    subtotalRow.Note = `Deductions: -${cab.deductionsTotal} | Net Payable: ${cab.netPayable}`;
+    annexRows.push(subtotalRow);
   }
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(annexRows), 'Cab-Wise Annexure');
 

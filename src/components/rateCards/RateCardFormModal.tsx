@@ -39,11 +39,20 @@ import type {
 } from '../../types/rateCard';
 import { CopyRateCardModal } from './CopyRateCardModal';
 
+export interface InitialCopiedRateCardData {
+  sourceCard: RateCardRecord;
+  upliftPct: number;
+  slabs: RateSlabLine[];
+  distanceSlabs: DistanceSlabLine[];
+  extraPerKm: number;
+}
+
 interface RateCardFormModalProps {
   isOpen: boolean;
   mode: 'create' | 'edit';
   currentUser: UserRecord;
   editingCard: RateCardRecord | null;
+  initialCopyData?: InitialCopiedRateCardData | null;
   allCards: RateCardRecord[];
   clients: ClientRecord[];
   vendors: VendorRecord[];
@@ -60,6 +69,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
   mode,
   currentUser,
   editingCard,
+  initialCopyData,
   allCards,
   clients,
   vendors,
@@ -76,8 +86,33 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [copyOpen, setCopyOpen] = useState(false);
   const [excelErrors, setExcelErrors] = useState<string[]>([]);
+  const [activationErrors, setActivationErrors] = useState<string[]>([]);
+
+function getIndianFyLabel(dateIso: string): string {
+  const match = /^(\d{4})-(\d{2})/.exec(dateIso || '');
+  const now = new Date();
+  const year = match ? Number(match[1]) : now.getFullYear();
+  const month = match ? Number(match[2]) : now.getMonth() + 1;
+  const startYear = month >= 4 ? year : year - 1;
+  const endYear = startYear + 1;
+  return `FY${String(startYear).slice(-2)}-${String(endYear).slice(-2)}`;
+}
+
+function getNextVersionForParty(
+  allCards: RateCardRecord[],
+  cardType: RateCardType,
+  pId: string
+): number {
+  if (!pId) return 1;
+  const matching = allCards.filter(
+    (c) => !c.isDeleted && c.type === cardType && c.partyId === pId
+  );
+  if (matching.length === 0) return 1;
+  return matching.reduce((max, c) => Math.max(max, Number(c.version) || 1), 0) + 1;
+}
 
   const [name, setName] = useState('');
+  const [nameManuallyEdited, setNameManuallyEdited] = useState(false);
   const [type, setType] = useState<RateCardType>('CLIENT');
   const [partyId, setPartyId] = useState('');
   const [clientIds, setClientIds] = useState<string[]>([]);
@@ -100,6 +135,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
   const [clubbingMode, setClubbingMode] = useState<ClubbingRuleMode>('HIGHEST_ZONE_ONCE');
   const [flatClubbedRate, setFlatClubbedRate] = useState(0);
   const [guardBillingBasis, setGuardBillingBasis] = useState<'PER_ROUTE' | 'PER_GUARD'>('PER_ROUTE');
+  const [guardChargeOnlyIfBoarded, setGuardChargeOnlyIfBoarded] = useState(true);
   const [slabs, setSlabs] = useState<RateSlabLine[]>([]);
   const [penalties, setPenalties] = useState<RatePenaltyRule[]>([]);
 
@@ -125,13 +161,21 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setExcelErrors([]);
+    setActivationErrors([]);
     const todayIso = new Date().toISOString().slice(0, 10);
 
     if (mode === 'edit' && editingCard) {
       setName(editingCard.name || '');
+      setNameManuallyEdited(true);
       setType(editingCard.type);
       setPartyId(editingCard.partyId);
-      setClientIds(editingCard.clientIds || []);
+      setClientIds(
+        editingCard.type === 'CLIENT'
+          ? editingCard.partyId
+            ? [editingCard.partyId]
+            : []
+          : editingCard.clientIds || []
+      );
       setVersion(editingCard.version || 1);
       setEffectiveFrom(editingCard.effectiveFrom || todayIso);
       setEffectiveTo(editingCard.effectiveTo || '');
@@ -139,11 +183,11 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
       setBillingModel(editingCard.billingModel || 'PER_TRIP_ZONE');
       setMonthlyPackage(
         editingCard.monthlyPackage ?? {
-          fee: 45000,
-          minGuaranteedKm: 2500,
-          minGuaranteedTrips: 80,
-          extraPerKm: 18,
-          extraPerTrip: 350,
+          fee: 0,
+          minGuaranteedKm: 0,
+          minGuaranteedTrips: 0,
+          extraPerKm: 0,
+          extraPerTrip: 0,
         }
       );
       setPricingMode(editingCard.pricingMode || 'ZONE_FIXED');
@@ -160,8 +204,73 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
       setClubbingMode(editingCard.clubbingRule?.mode || 'HIGHEST_ZONE_ONCE');
       setFlatClubbedRate(editingCard.clubbingRule?.flatClubbedRate ?? 0);
       setGuardBillingBasis(editingCard.guardBillingBasis || 'PER_ROUTE');
+      setGuardChargeOnlyIfBoarded(editingCard.clubbingRule?.guardChargeOnlyIfBoarded !== false);
       setSlabs(editingCard.slabs || []);
       setPenalties(editingCard.penalties || []);
+    } else if (initialCopyData) {
+      const src = initialCopyData.sourceCard;
+      const initType: RateCardType = allowedTypes.includes(src.type)
+        ? src.type
+        : allowedTypes[0] ?? 'SUB_VENDOR';
+      const initPartyId =
+        initType === 'CLIENT'
+          ? clients[0]?.id ?? ''
+          : initType === 'VENDOR'
+          ? primaryVendors[0]?.id ?? ''
+          : subVendors[0]?.id ?? '';
+      const nextVer = getNextVersionForParty(allCards, initType, initPartyId);
+      const pctLabel =
+        initialCopyData.upliftPct >= 0
+          ? `+${initialCopyData.upliftPct}%`
+          : `${initialCopyData.upliftPct}%`;
+      const partyCode =
+        initType === 'CLIENT'
+          ? clients.find((c) => c.id === initPartyId)?.code ?? ''
+          : vendors.find((v) => v.id === initPartyId)?.code ?? '';
+      const suggested = partyCode
+        ? `${partyCode} ${initType} ${getIndianFyLabel(todayIso)} v${nextVer}`
+        : `${src.name} (Copy ${pctLabel})`;
+
+      setName(suggested);
+      setNameManuallyEdited(false);
+      setType(initType);
+      setPartyId(initPartyId);
+      setClientIds(
+        initType === 'CLIENT'
+          ? initPartyId
+            ? [initPartyId]
+            : []
+          : src.clientIds?.length
+          ? src.clientIds
+          : clients[0]?.id
+          ? [clients[0].id]
+          : []
+      );
+      setVersion(nextVer);
+      setEffectiveFrom(todayIso);
+      setEffectiveTo('');
+      setRemarks(`Copied from ${src.name} v${src.version} (${pctLabel})`);
+      setBillingModel(src.billingModel || 'PER_TRIP_ZONE');
+      setMonthlyPackage(
+        src.monthlyPackage
+          ? { ...src.monthlyPackage }
+          : {
+              fee: 0,
+              minGuaranteedKm: 0,
+              minGuaranteedTrips: 0,
+              extraPerKm: 0,
+              extraPerTrip: 0,
+            }
+      );
+      setPricingMode(src.pricingMode || 'ZONE_FIXED');
+      setDistanceSlabs(initialCopyData.distanceSlabs);
+      setExtraPerKm(initialCopyData.extraPerKm);
+      setClubbingMode(src.clubbingRule?.mode || 'HIGHEST_ZONE_ONCE');
+      setFlatClubbedRate(src.clubbingRule?.flatClubbedRate ?? 0);
+      setGuardBillingBasis(src.guardBillingBasis || 'PER_ROUTE');
+      setGuardChargeOnlyIfBoarded(src.clubbingRule?.guardChargeOnlyIfBoarded !== false);
+      setSlabs(initialCopyData.slabs);
+      setPenalties([]);
     } else {
       const initType: RateCardType = allowedTypes[0] ?? 'SUB_VENDOR';
       const initPartyId =
@@ -176,22 +285,31 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
           : clients[0]?.id
           ? [clients[0].id]
           : [];
+      const nextVer = getNextVersionForParty(allCards, initType, initPartyId);
+      const partyCode =
+        initType === 'CLIENT'
+          ? clients.find((c) => c.id === initPartyId)?.code ?? ''
+          : vendors.find((v) => v.id === initPartyId)?.code ?? '';
+      const suggested = partyCode
+        ? `${partyCode} ${initType} ${getIndianFyLabel(todayIso)} v${nextVer}`
+        : '';
 
-      setName('');
+      setName(suggested);
+      setNameManuallyEdited(false);
       setType(initType);
       setPartyId(initPartyId);
       setClientIds(initClients);
-      setVersion(1);
+      setVersion(nextVer);
       setEffectiveFrom(todayIso);
       setEffectiveTo('');
       setRemarks('');
       setBillingModel('PER_TRIP_ZONE');
       setMonthlyPackage({
-        fee: 45000,
-        minGuaranteedKm: 2500,
-        minGuaranteedTrips: 80,
-        extraPerKm: 18,
-        extraPerTrip: 350,
+        fee: 0,
+        minGuaranteedKm: 0,
+        minGuaranteedTrips: 0,
+        extraPerKm: 0,
+        extraPerTrip: 0,
       });
       setPricingMode('ZONE_FIXED');
       setDistanceSlabs([
@@ -203,6 +321,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
       setClubbingMode('HIGHEST_ZONE_ONCE');
       setFlatClubbedRate(0);
       setGuardBillingBasis('PER_ROUTE');
+      setGuardChargeOnlyIfBoarded(true);
       setSlabs(
         zones[0] && vehicleTypes[0]
           ? [
@@ -213,11 +332,11 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                 vehicleTypeId: vehicleTypes[0].id,
                 tripType: 'BOTH',
                 shiftType: 'ALL',
-                rate: 800,
-                escort: 250,
-                night: 150,
+                rate: 0,
+                escort: 0,
+                night: 0,
                 waitingFreeMin: 15,
-                waiting: 50,
+                waiting: 0,
                 tollMode: 'ACTUAL',
                 toll: 0,
                 minTripsGuarantee: 0,
@@ -225,49 +344,103 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
             ]
           : []
       );
-      setPenalties([
-        {
-          id: 'p1',
-          type: 'NO_SHOW_DRIVER',
-          label: 'Driver No-Show',
-          mode: 'PERCENTAGE',
-          value: 100,
-        },
-        {
-          id: 'p2',
-          type: 'LATE_ARRIVAL',
-          label: 'Late Arrival',
-          lateThresholdMin: 15,
-          mode: 'AMOUNT',
-          value: 200,
-        },
-        {
-          id: 'p3',
-          type: 'VEHICLE_MISMATCH',
-          label: 'Vehicle Type Mismatch',
-          mode: 'PERCENTAGE',
-          value: 20,
-        },
-      ]);
+      setPenalties([]);
     }
-  }, [isOpen, mode, editingCard, allowedTypes, clients, primaryVendors, subVendors, zones, vehicleTypes]);
+  }, [isOpen, mode, editingCard, initialCopyData, allowedTypes, clients, primaryVendors, subVendors, zones, vehicleTypes, allCards, vendors]);
+
+  const vendorNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    vendors.forEach((v) => {
+      map[v.id] = v.tradeName || v.legalName || v.code;
+    });
+    return map;
+  }, [vendors]);
+
+  const clientNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    clients.forEach((c) => {
+      map[c.id] = `${c.name} (${c.code})`;
+    });
+    return map;
+  }, [clients]);
+
+  const buildSuggestedName = (
+    cardType: RateCardType,
+    pId: string,
+    effFrom: string,
+    ver: number
+  ): string => {
+    if (!pId) return '';
+    const pCode =
+      cardType === 'CLIENT'
+        ? clients.find((c) => c.id === pId)?.code
+        : vendors.find((v) => v.id === pId)?.code;
+    if (!pCode) return '';
+    return `${pCode} ${cardType} ${getIndianFyLabel(effFrom)} v${ver}`;
+  };
+
+  const suggestedName = useMemo(
+    () => buildSuggestedName(type, partyId, effectiveFrom, version),
+    [type, partyId, effectiveFrom, version, clients, vendors]
+  );
+
+  const isDateRangeInvalid = Boolean(
+    effectiveFrom && effectiveTo && effectiveTo < effectiveFrom
+  );
+
+  const overlappingActiveCards = useMemo(() => {
+    if (isReadOnly || !partyId || !effectiveFrom || clientIds.length === 0 || isDateRangeInvalid) {
+      return [];
+    }
+    const thisEnd = effectiveTo || '9999-12-31';
+    return allCards
+      .filter((other) => {
+        if (other.isDeleted) return false;
+        if (editingCard && other.id === editingCard.id) return false;
+        if (other.status !== 'Active' && other.status !== 'active') return false;
+        if (other.type !== type || other.partyId !== partyId) return false;
+        const otherClients = other.clientIds || [];
+        const hasSharedClient = clientIds.some((cid) => otherClients.includes(cid));
+        if (!hasSharedClient) return false;
+        const otherStart = other.effectiveFrom || '0000-01-01';
+        const otherEnd = other.effectiveTo || '9999-12-31';
+        return effectiveFrom <= otherEnd && otherStart <= thisEnd;
+      })
+      .map((other) => ({
+        card: other,
+        sharedClients: clientIds
+          .filter((cid) => (other.clientIds || []).includes(cid))
+          .map((cid) => clientNameById[cid] || cid),
+      }));
+  }, [isReadOnly, allCards, editingCard, type, partyId, clientIds, effectiveFrom, effectiveTo, isDateRangeInvalid, clientNameById]);
 
   const handleTypeChange = (nextType: RateCardType) => {
     setType(nextType);
+    let nextPartyId = '';
+    let nextClients: string[] = [];
     if (nextType === 'CLIENT') {
-      const cid = clients[0]?.id ?? '';
-      setPartyId(cid);
-      setClientIds(cid ? [cid] : []);
+      nextPartyId = clients[0]?.id ?? '';
+      nextClients = nextPartyId ? [nextPartyId] : [];
     } else if (nextType === 'VENDOR') {
-      const vid = primaryVendors[0]?.id ?? '';
-      setPartyId(vid);
-      const assigned = primaryVendors.find((v) => v.id === vid)?.clientIds ?? [];
-      setClientIds(assigned.length > 0 ? assigned : clients[0]?.id ? [clients[0].id] : []);
+      nextPartyId = primaryVendors[0]?.id ?? '';
+      const assigned = primaryVendors.find((v) => v.id === nextPartyId)?.clientIds ?? [];
+      nextClients = assigned.length > 0 ? assigned : clients[0]?.id ? [clients[0].id] : [];
     } else {
-      const sid = subVendors[0]?.id ?? '';
-      setPartyId(sid);
-      const assigned = subVendors.find((v) => v.id === sid)?.clientIds ?? [];
-      setClientIds(assigned.length > 0 ? assigned : clients[0]?.id ? [clients[0].id] : []);
+      nextPartyId = subVendors[0]?.id ?? '';
+      const assigned = subVendors.find((v) => v.id === nextPartyId)?.clientIds ?? [];
+      nextClients = assigned.length > 0 ? assigned : clients[0]?.id ? [clients[0].id] : [];
+    }
+    setPartyId(nextPartyId);
+    setClientIds(nextClients);
+    if (nextType === 'CLIENT') {
+      setPenalties([]);
+    }
+    if (mode === 'create') {
+      const nextVer = getNextVersionForParty(allCards, nextType, nextPartyId);
+      setVersion(nextVer);
+      if (!nameManuallyEdited) {
+        setName(buildSuggestedName(nextType, nextPartyId, effectiveFrom, nextVer));
+      }
     }
   };
 
@@ -280,6 +453,20 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
       if (v?.clientIds && v.clientIds.length > 0) {
         setClientIds(v.clientIds);
       }
+    }
+    if (mode === 'create') {
+      const nextVer = getNextVersionForParty(allCards, type, nextPartyId);
+      setVersion(nextVer);
+      if (!nameManuallyEdited) {
+        setName(buildSuggestedName(type, nextPartyId, effectiveFrom, nextVer));
+      }
+    }
+  };
+
+  const handleEffectiveFromChange = (nextDate: string) => {
+    setEffectiveFrom(nextDate);
+    if (mode === 'create' && !nameManuallyEdited) {
+      setName(buildSuggestedName(type, partyId, nextDate, version));
     }
   };
 
@@ -359,10 +546,10 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
       {
         id: `pen_${Date.now()}`,
         type: 'CUSTOM',
-        label: 'Custom Deduction',
+        label: '',
         lateThresholdMin: 0,
         mode: 'AMOUNT',
-        value: 100,
+        value: 0,
       },
     ]);
   };
@@ -471,8 +658,22 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
     }
   };
 
+  const handleDownloadErrorReport = () => {
+    if (excelErrors.length === 0) return;
+    exportToExcel(
+      excelErrors.map((msg, idx) => ({
+        '#': idx + 1,
+        'Validation Error': msg,
+      })),
+      'ValidationErrors',
+      'rate_slab_upload_errors'
+    );
+  };
+
   const handleSave = async (targetStatus: 'Draft' | 'Active') => {
     if (!currentUser.uid || isReadOnly) return;
+    setActivationErrors([]);
+
     if (name.trim().length < 2) {
       showToast({ variant: 'warning', title: 'Rate card name is required (min 2 chars)' });
       return;
@@ -489,30 +690,68 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
       showToast({ variant: 'warning', title: 'Effective-from date is required' });
       return;
     }
+    if (effectiveTo && effectiveTo < effectiveFrom) {
+      showToast({
+        variant: 'error',
+        title: 'Invalid effective dates',
+        description: 'Effective To cannot be earlier than Effective From.',
+      });
+      return;
+    }
+    if (overlappingActiveCards.length > 0) {
+      const first = overlappingActiveCards[0];
+      showToast({
+        variant: 'error',
+        title: 'Overlapping ACTIVE rate card',
+        description: `Conflicts with "${first.card.name}" v${first.card.version} (${first.card.effectiveFrom} to ${first.card.effectiveTo || 'Open-ended'}) for ${first.sharedClients.join(', ')}.`,
+      });
+      return;
+    }
 
-    // Validate duplicate slab lines inside editor
+    const slabValidationErrors: string[] = [];
+    if (targetStatus === 'Active' && billingModel === 'PER_TRIP_ZONE' && slabs.length === 0) {
+      slabValidationErrors.push(
+        'Cannot activate a rate card with 0 slab rows. Add at least one zone slab or upload an Excel sheet.'
+      );
+    }
+
     const dupKeys = new Set<string>();
-    for (const s of slabs) {
-      if (!s.zoneId || !s.vehicleTypeId) {
-        showToast({
-          variant: 'warning',
-          title: 'Incomplete slab line',
-          description: 'Every slab line must have a Zone and Vehicle Type.',
-        });
-        return;
+    slabs.forEach((s, idx) => {
+      const rowNum = idx + 1;
+      if (!s.zoneId) {
+        slabValidationErrors.push(`Row ${rowNum}: Missing Zone.`);
       }
-      const key = `${s.zoneId}|${s.siteId || ''}|${s.vehicleTypeId}|${s.tripType}|${s.shiftType}`;
-      if (dupKeys.has(key)) {
-        const zCode = zones.find((z) => z.id === s.zoneId)?.code ?? s.zoneId;
-        const vtCode = vehicleTypes.find((v) => v.id === s.vehicleTypeId)?.code ?? s.vehicleTypeId;
-        showToast({
-          variant: 'warning',
-          title: 'Duplicate slab combination',
-          description: `Duplicate entry for ${zCode} · ${vtCode} · ${s.tripType} · ${s.shiftType}.`,
-        });
-        return;
+      if (!s.vehicleTypeId) {
+        slabValidationErrors.push(`Row ${rowNum}: Missing Vehicle Type.`);
       }
-      dupKeys.add(key);
+      if (targetStatus === 'Active' && !(Number(s.rate) > 0)) {
+        slabValidationErrors.push(`Row ${rowNum}: Missing or zero Base Rate (₹).`);
+      }
+      if (s.zoneId && s.vehicleTypeId) {
+        const key = `${s.zoneId}|${s.siteId || ''}|${s.vehicleTypeId}|${s.tripType}|${s.shiftType}`;
+        if (dupKeys.has(key)) {
+          const zCode = zones.find((z) => z.id === s.zoneId)?.code ?? s.zoneId;
+          const vtCode =
+            vehicleTypes.find((v) => v.id === s.vehicleTypeId)?.code ?? s.vehicleTypeId;
+          slabValidationErrors.push(
+            `Row ${rowNum}: Duplicate slab (${zCode} · ${vtCode} · ${s.tripType} · ${s.shiftType}).`
+          );
+        }
+        dupKeys.add(key);
+      }
+    });
+
+    if (slabValidationErrors.length > 0) {
+      setActivationErrors(slabValidationErrors);
+      showToast({
+        variant: 'error',
+        title:
+          targetStatus === 'Active'
+            ? 'Cannot activate rate card'
+            : 'Slab validation failed',
+        description: slabValidationErrors[0],
+      });
+      return;
     }
 
     const parentVendorId =
@@ -545,10 +784,11 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
           clubbingRule: {
             mode: clubbingMode,
             flatClubbedRate,
+            guardChargeOnlyIfBoarded,
           },
           guardBillingBasis,
           slabs,
-          penalties,
+          penalties: type === 'CLIENT' ? [] : penalties,
         },
         allCards,
         mode === 'edit' ? editingCard : null
@@ -677,17 +917,42 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
           {/* Section 1: Rate Card Header */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="lg:col-span-2">
-              <label className="block text-xs font-medium text-slate-700">
-                Rate Card Name *
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-medium text-slate-700">
+                  Rate Card Name *
+                </label>
+                {!isReadOnly && mode === 'create' && suggestedName && name !== suggestedName && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setName(suggestedName);
+                      setNameManuallyEdited(false);
+                    }}
+                    className="text-[11px] font-medium text-teal-700 hover:text-teal-900 underline"
+                  >
+                    Use suggested ({suggestedName})
+                  </button>
+                )}
+              </div>
               <input
                 type="text"
                 disabled={isReadOnly}
+                required
                 value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. TechCorp Bengaluru FY26 Client Slab"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setNameManuallyEdited(true);
+                }}
+                placeholder={suggestedName || 'e.g. NEXA CLIENT FY26-27 v1'}
+                className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm disabled:bg-slate-100 ${
+                  !isReadOnly && name.trim().length < 2 ? 'border-rose-300' : 'border-slate-300'
+                }`}
               />
+              {!isReadOnly && name.trim().length < 2 && (
+                <p className="mt-1 text-[11px] text-rose-600">
+                  Rate card name is required (min 2 characters).
+                </p>
+              )}
             </div>
 
             <div>
@@ -709,10 +974,10 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
             <div>
               <label className="block text-xs font-medium text-slate-700">
                 {type === 'CLIENT'
-                  ? 'Client Party *'
+                  ? 'Party (Client) *'
                   : type === 'VENDOR'
-                  ? 'Vendor Party *'
-                  : 'Sub-vendor Party *'}
+                  ? 'Party (Vendor) *'
+                  : 'Party (Sub-vendor) *'}
               </label>
               <select
                 value={partyId}
@@ -720,7 +985,13 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                 onChange={(e) => handlePartyChange(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
               >
-                <option value="">Select party…</option>
+                <option value="">
+                  {type === 'CLIENT'
+                    ? 'Select client…'
+                    : type === 'VENDOR'
+                    ? 'Select vendor…'
+                    : 'Select sub-vendor…'}
+                </option>
                 {type === 'CLIENT' &&
                   clients.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -734,11 +1005,16 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                     </option>
                   ))}
                 {type === 'SUB_VENDOR' &&
-                  subVendors.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.legalName} ({v.code})
-                    </option>
-                  ))}
+                  subVendors.map((v) => {
+                    const parentName = v.parentVendorId
+                      ? vendorNameById[v.parentVendorId] || v.parentVendorId
+                      : 'Unassigned';
+                    return (
+                      <option key={v.id} value={v.id}>
+                        {v.legalName} ({v.code}) — Parent: {parentName}
+                      </option>
+                    );
+                  })}
               </select>
             </div>
 
@@ -750,7 +1026,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                 type="date"
                 disabled={isReadOnly}
                 value={effectiveFrom}
-                onChange={(e) => setEffectiveFrom(e.target.value)}
+                onChange={(e) => handleEffectiveFromChange(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
               />
             </div>
@@ -762,10 +1038,18 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
               <input
                 type="date"
                 disabled={isReadOnly}
+                min={effectiveFrom || undefined}
                 value={effectiveTo}
                 onChange={(e) => setEffectiveTo(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
+                className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm disabled:bg-slate-100 ${
+                  isDateRangeInvalid ? 'border-rose-400' : 'border-slate-300'
+                }`}
               />
+              {isDateRangeInvalid && (
+                <p className="mt-1 text-[11px] text-rose-600">
+                  Effective To cannot be earlier than Effective From.
+                </p>
+              )}
             </div>
 
             <div>
@@ -791,36 +1075,110 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
             </div>
 
             <div className="lg:col-span-4">
-              <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                Applicable Client(s) *
-              </label>
-              <div className="flex flex-wrap gap-2">
-                {clients.map((c) => {
-                  const selected = clientIds.includes(c.id);
-                  return (
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-medium text-slate-700">
+                  Applicable Client(s) *
+                </label>
+                {type !== 'CLIENT' && !isReadOnly && clients.length > 1 && (
+                  <div className="flex items-center gap-2 text-[11px]">
                     <button
-                      key={c.id}
                       type="button"
-                      disabled={isReadOnly || (type === 'CLIENT' && c.id === partyId)}
-                      onClick={() =>
-                        setClientIds((prev) =>
-                          prev.includes(c.id)
-                            ? prev.filter((id) => id !== c.id)
-                            : [...prev, c.id]
-                        )
-                      }
-                      className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                        selected
-                          ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-                      } disabled:opacity-70`}
+                      onClick={() => setClientIds(clients.map((c) => c.id))}
+                      className="font-medium text-teal-700 hover:underline"
                     >
-                      {c.name} ({c.code})
+                      Select all
                     </button>
-                  );
-                })}
+                    <span className="text-slate-300">·</span>
+                    <button
+                      type="button"
+                      onClick={() => setClientIds([])}
+                      className="font-medium text-slate-600 hover:underline"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
               </div>
+
+              {type === 'CLIENT' ? (
+                <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-xs font-medium text-slate-700">
+                  <Lock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                  <span>
+                    {partyId
+                      ? clientNameById[partyId] || partyId
+                      : 'Select a Client party above'}
+                  </span>
+                  <span className="ml-auto text-[11px] font-normal text-slate-500">
+                    Read-only (locked to chosen client)
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2 rounded-lg border border-slate-200 bg-slate-50/60 p-2.5">
+                  {clients.length === 0 ? (
+                    <span className="text-xs text-slate-400">No clients available.</span>
+                  ) : (
+                    clients.map((c) => {
+                      const selected = clientIds.includes(c.id);
+                      return (
+                        <label
+                          key={c.id}
+                          className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                            selected
+                              ? 'border-teal-600 bg-teal-50 text-teal-900'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                          } ${isReadOnly ? 'opacity-70 cursor-not-allowed' : ''}`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={isReadOnly}
+                            checked={selected}
+                            onChange={() =>
+                              setClientIds((prev) =>
+                                prev.includes(c.id)
+                                  ? prev.filter((id) => id !== c.id)
+                                  : [...prev, c.id]
+                              )
+                            }
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                          />
+                          <span>
+                            {c.name} ({c.code})
+                          </span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+              {type !== 'CLIENT' && clientIds.length === 0 && !isReadOnly && (
+                <p className="mt-1 text-[11px] text-rose-600">
+                  Select at least one applicable client.
+                </p>
+              )}
             </div>
+
+            {overlappingActiveCards.length > 0 && !isReadOnly && (
+              <div className="lg:col-span-4 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  Date overlap conflict with existing ACTIVE rate card(s):
+                </div>
+                <ul className="list-disc pl-5 space-y-0.5">
+                  {overlappingActiveCards.map(({ card, sharedClients }) => (
+                    <li key={card.id}>
+                      <span className="font-semibold">{card.name}</span> (v{card.version}) —{' '}
+                      <span className="font-mono">
+                        {card.effectiveFrom} to {card.effectiveTo || 'Open-ended'}
+                      </span>{' '}
+                      · Client(s): {sharedClients.join(', ')}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-[11px] text-red-700 pt-0.5">
+                  Adjust Effective From / Effective To so it does not overlap, or expire the existing card before saving.
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Section 2: Cab Billing Model, Pricing Mode & Clubbing Rule */}
@@ -862,25 +1220,34 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
               {billingModel === 'MONTHLY_FIXED_PACKAGE' && (
                 <div className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-5">
                   <label className="block text-xs font-medium text-slate-700">
-                    Monthly Package Fee (₹/Cab)
+                    Monthly Package Amount (₹/Cab)
                     <input
                       type="number"
                       min={0}
                       disabled={isReadOnly}
-                      value={monthlyPackage.fee}
+                      value={monthlyPackage.fee === 0 ? '' : monthlyPackage.fee}
+                      placeholder="e.g. 45000"
                       onChange={(e) =>
-                        setMonthlyPackage((p) => ({ ...p, fee: Math.max(0, Number(e.target.value) || 0) }))
+                        setMonthlyPackage((p) => ({
+                          ...p,
+                          fee: Math.max(0, Number(e.target.value) || 0),
+                        }))
                       }
                       className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono tabular-nums disabled:bg-slate-100"
                     />
                   </label>
                   <label className="block text-xs font-medium text-slate-700">
-                    Min Guaranteed Km / Month
+                    Included km / Month
                     <input
                       type="number"
                       min={0}
                       disabled={isReadOnly}
-                      value={monthlyPackage.minGuaranteedKm}
+                      value={
+                        monthlyPackage.minGuaranteedKm === 0
+                          ? ''
+                          : monthlyPackage.minGuaranteedKm
+                      }
+                      placeholder="e.g. 2500"
                       onChange={(e) =>
                         setMonthlyPackage((p) => ({
                           ...p,
@@ -891,12 +1258,17 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                     />
                   </label>
                   <label className="block text-xs font-medium text-slate-700">
-                    Min Guaranteed Trips / Month
+                    Included trips / Month
                     <input
                       type="number"
                       min={0}
                       disabled={isReadOnly}
-                      value={monthlyPackage.minGuaranteedTrips}
+                      value={
+                        monthlyPackage.minGuaranteedTrips === 0
+                          ? ''
+                          : monthlyPackage.minGuaranteedTrips
+                      }
+                      placeholder="e.g. 80"
                       onChange={(e) =>
                         setMonthlyPackage((p) => ({
                           ...p,
@@ -907,12 +1279,13 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                     />
                   </label>
                   <label className="block text-xs font-medium text-slate-700">
-                    Extra Km Rate (₹/km)
+                    Extra-km rate (₹/km)
                     <input
                       type="number"
                       min={0}
                       disabled={isReadOnly}
-                      value={monthlyPackage.extraPerKm}
+                      value={monthlyPackage.extraPerKm === 0 ? '' : monthlyPackage.extraPerKm}
+                      placeholder="e.g. 18"
                       onChange={(e) =>
                         setMonthlyPackage((p) => ({
                           ...p,
@@ -923,12 +1296,13 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                     />
                   </label>
                   <label className="block text-xs font-medium text-slate-700">
-                    Extra Trip Rate (₹/trip)
+                    Extra-trip rate (₹/trip)
                     <input
                       type="number"
                       min={0}
                       disabled={isReadOnly}
-                      value={monthlyPackage.extraPerTrip}
+                      value={monthlyPackage.extraPerTrip === 0 ? '' : monthlyPackage.extraPerTrip}
+                      placeholder="e.g. 350"
                       onChange={(e) =>
                         setMonthlyPackage((p) => ({
                           ...p,
@@ -1027,10 +1401,24 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                   }
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium disabled:bg-slate-100"
                 >
-                  <option value="PER_ROUTE">Per Guard Route (once per route)</option>
-                  <option value="PER_GUARD">Per Guard Assigned (max 1 per clubbed route)</option>
+                  <option value="PER_ROUTE">Flat per guard route (once per route)</option>
+                  <option value="PER_GUARD">Per guard assigned (once per clubbed route)</option>
                 </select>
               </div>
+
+              <label className="flex items-center gap-2 pt-1 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={isReadOnly}
+                  checked={guardChargeOnlyIfBoarded}
+                  onChange={(e) => setGuardChargeOnlyIfBoarded(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                />
+                <span>Charge guard route only if the guard boarded</span>
+              </label>
+              <p className="text-[11px] text-slate-500 pl-5">
+                Guard charge is applied once per route when routes are clubbed.
+              </p>
             </div>
             </div>
           </div>
@@ -1201,7 +1589,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Template
+                  Download template
                 </button>
                 {slabs.length > 0 && (
                   <button
@@ -1236,7 +1624,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
                       <Copy className="h-3.5 w-3.5" />
-                      Copy Card (+/- %)
+                      Copy from another rate card
                     </button>
                     <button
                       type="button"
@@ -1252,15 +1640,30 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
             </div>
 
             {excelErrors.length > 0 && (
-              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 space-y-1">
-                <div className="flex items-center gap-1.5 font-semibold">
-                  <AlertTriangle className="h-4 w-4" />
-                  Excel Validation Issues ({excelErrors.length})
+              <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <AlertTriangle className="h-4 w-4" />
+                    Excel Validation Error Report ({excelErrors.length})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDownloadErrorReport}
+                    className="inline-flex items-center gap-1 rounded border border-red-300 bg-white px-2 py-1 text-[11px] font-medium text-red-700 hover:bg-red-100"
+                  >
+                    <Download className="h-3 w-3" />
+                    Download Error Report
+                  </button>
                 </div>
                 <ul className="list-disc pl-5 space-y-0.5 max-h-28 overflow-y-auto">
                   {excelErrors.slice(0, 15).map((err, i) => (
                     <li key={i}>{err}</li>
                   ))}
+                  {excelErrors.length > 15 && (
+                    <li className="font-medium">
+                      …and {excelErrors.length - 15} more. Download the error report to view all.
+                    </li>
+                  )}
                 </ul>
               </div>
             )}
@@ -1269,17 +1672,17 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 font-medium text-slate-600">
-                    <th className="py-2.5 pl-3 pr-2 min-w-[140px]">Zone</th>
+                    <th className="sticky left-0 z-10 bg-slate-50 py-2.5 pl-3 pr-2 min-w-[155px] shadow-[1px_0_0_#e2e8f0]">Zone</th>
                     <th className="px-2 py-2.5 min-w-[120px]">Site (opt)</th>
                     <th className="px-2 py-2.5 min-w-[120px]">Vehicle</th>
                     <th className="px-2 py-2.5 min-w-[92px]">Trip</th>
                     <th className="px-2 py-2.5 min-w-[84px]">Shift</th>
                     <th className="px-2 py-2.5 min-w-[84px]">Rate (₹)</th>
-                    <th className="px-2 py-2.5 min-w-[82px]">Guard (₹/rte)</th>
+                    <th className="px-2 py-2.5 min-w-[116px]">Guard route amount (₹)</th>
                     <th className="px-2 py-2.5 min-w-[74px]">Night</th>
                     <th className="px-2 py-2.5 min-w-[70px]">Free Min</th>
                     <th className="px-2 py-2.5 min-w-[78px]">Wait/15m</th>
-                    <th className="px-2 py-2.5 min-w-[96px]">Toll</th>
+                    <th className="px-2 py-2.5 min-w-[126px]">Toll</th>
                     <th className="px-2 py-2.5 min-w-[70px]">Min Trips</th>
                     {!isReadOnly && <th className="py-2.5 pl-2 pr-3 text-right">Del</th>}
                   </tr>
@@ -1294,8 +1697,8 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                     </tr>
                   ) : (
                     slabs.map((slab, idx) => (
-                      <tr key={slab.id} className="hover:bg-slate-50/60">
-                        <td className="py-2 pl-3 pr-2">
+                      <tr key={slab.id} className="group hover:bg-slate-50/60">
+                        <td className="sticky left-0 z-10 bg-white group-hover:bg-slate-50 py-2 pl-3 pr-2 shadow-[1px_0_0_#e2e8f0]">
                           <select
                             disabled={isReadOnly}
                             value={slab.zoneId}
@@ -1434,7 +1837,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                             className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-xs disabled:bg-slate-100"
                           >
                             <option value="ACTUAL">Actual</option>
-                            <option value="INCLUDED">Included</option>
+                            <option value="INCLUDED">Included in rate</option>
                           </select>
                         </td>
                         <td className="px-2 py-2">
@@ -1469,7 +1872,8 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
             </div>
           </div>
 
-          {/* Section 4: Penalties / Deductions */}
+          {/* Section 4: SLA Penalties & Deductions (Vendor / Sub-vendor only) */}
+          {type !== 'CLIENT' && (
           <div className="border-t border-slate-200 pt-5 space-y-3">
             <div className="flex items-center justify-between">
               <div>
@@ -1477,7 +1881,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                   SLA Penalties &amp; Deductions
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Configure deductions for driver no-shows, late arrivals, and vehicle mismatches.
+                  Configure vendor/sub-vendor deductions for driver no-shows, late arrivals, and vehicle mismatches. Values are not pre-filled.
                 </p>
               </div>
               {!isReadOnly && (
@@ -1491,6 +1895,12 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                 </button>
               )}
             </div>
+
+            {penalties.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-200 px-4 py-4 text-xs text-slate-500">
+                No penalties configured. Click &quot;Add Penalty&quot; to define deductions with custom amounts.
+              </div>
+            ) : null}
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {penalties.map((pen, idx) => (
@@ -1590,7 +2000,8 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                       type="number"
                       min={0}
                       disabled={isReadOnly}
-                      value={pen.value}
+                      value={pen.value === 0 ? '' : pen.value}
+                      placeholder="Amount / %"
                       onChange={(e) =>
                         setPenalties((prev) =>
                           prev.map((row, i) =>
@@ -1598,13 +2009,28 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                           )
                         )
                       }
-                      className="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-xs tabular-nums"
+                      className="w-24 rounded border border-slate-300 bg-white px-2 py-1 text-xs tabular-nums"
                     />
                   </div>
                 </div>
               ))}
             </div>
           </div>
+          )}
+
+          {activationErrors.length > 0 && !isReadOnly && (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3.5 text-xs text-red-800 space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                Fix the following errors before activating ({activationErrors.length}):
+              </div>
+              <ul className="list-disc pl-5 space-y-0.5 max-h-32 overflow-y-auto">
+                {activationErrors.map((msg, i) => (
+                  <li key={i}>{msg}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* Footer Buttons */}
           <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-4">
@@ -1649,11 +2075,15 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
           setExtraPerKm(copiedExtra);
           setClubbingMode(sourceCard.clubbingRule?.mode ?? 'HIGHEST_ZONE_ONCE');
           setFlatClubbedRate(sourceCard.clubbingRule?.flatClubbedRate ?? 0);
+          setGuardBillingBasis(sourceCard.guardBillingBasis ?? 'PER_ROUTE');
+          setGuardChargeOnlyIfBoarded(
+            sourceCard.clubbingRule?.guardChargeOnlyIfBoarded !== false
+          );
           setBillingModel(sourceCard.billingModel ?? 'PER_TRIP_ZONE');
           if (sourceCard.monthlyPackage) {
             setMonthlyPackage({ ...sourceCard.monthlyPackage });
           }
-          setPenalties((sourceCard.penalties ?? []).map((p) => ({ ...p })));
+          setPenalties([]);
           showToast({
             variant: 'success',
             title: `Copied ${copiedSlabs.length} slabs (${upliftPct >= 0 ? `+${upliftPct}%` : `${upliftPct}%`})`,

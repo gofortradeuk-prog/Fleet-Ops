@@ -14,6 +14,7 @@ import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage
 import { db, storage } from '../config/firebase';
 import { buildCreateAuditFields, buildUpdateAuditFields, writeAuditLog } from '../lib/auditFields';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
+import { seedDefaultMessageTemplatesForClient } from './messaging.service';
 import type { ClientContactPerson, ClientRecord, UserRecord } from '../types/auth';
 import type {
   FuelType,
@@ -102,6 +103,8 @@ export async function createClient(actorUid: string, input: ClientInput): Promis
       entityId: id,
       after: { name: payload.name, code: payload.code },
     });
+    // Best-effort seed default EN & HI message templates for this client on setup
+    await seedDefaultMessageTemplatesForClient(actorUid, id).catch(() => 0);
     return { ...payload, logoUrl: payload.logoUrl ?? undefined, createdAt: null, updatedAt: null };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `clients/${id}`);

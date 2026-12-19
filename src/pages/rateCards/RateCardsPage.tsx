@@ -3,6 +3,7 @@ import {
   ArrowUpDown,
   Calculator,
   CheckCircle2,
+  Copy,
   Download,
   Edit3,
   Eye,
@@ -14,12 +15,16 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { Can } from '../../components/auth/Can';
+import { CopyRateCardModal } from '../../components/rateCards/CopyRateCardModal';
 import { MarginPreviewPanel } from '../../components/rateCards/MarginPreviewPanel';
-import { RateCardFormModal } from '../../components/rateCards/RateCardFormModal';
+import {
+  RateCardFormModal,
+  type InitialCopiedRateCardData,
+} from '../../components/rateCards/RateCardFormModal';
 import { RateResolverTesterPanel } from '../../components/rateCards/RateResolverTesterPanel';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { exportToExcel } from '../../lib/excel';
+import { downloadExcelTemplate, exportToExcel } from '../../lib/excel';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
 import {
   activateDraftRateCard,
@@ -60,6 +65,8 @@ export const RateCardsPage: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
   const [editingCard, setEditingCard] = useState<RateCardRecord | null>(null);
+  const [copyModalOpen, setCopyModalOpen] = useState(false);
+  const [initialCopyData, setInitialCopyData] = useState<InitialCopiedRateCardData | null>(null);
 
   const loadData = useCallback(async () => {
     if (!userProfile) return;
@@ -225,6 +232,53 @@ export const RateCardsPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const sampleZone = zones[0];
+              const sampleVt = vehicleTypes[0];
+              downloadExcelTemplate(
+                [
+                  'Zone Code',
+                  'Site Name',
+                  'Vehicle Type Code',
+                  'Trip Type',
+                  'Shift Type',
+                  'Fixed Rate',
+                  'Guard Route Charge',
+                  'Night Charge',
+                  'Free Waiting Min',
+                  'Waiting / 15m',
+                  'Toll Mode',
+                  'Toll Cap',
+                  'Min Trips Guarantee',
+                ],
+                [
+                  {
+                    'Zone Code': sampleZone?.code ?? 'ZONE_A',
+                    'Site Name': '',
+                    'Vehicle Type Code': sampleVt?.code ?? 'SEDAN',
+                    'Trip Type': 'BOTH',
+                    'Shift Type': 'ALL',
+                    'Fixed Rate': 950,
+                    'Guard Route Charge': 250,
+                    'Night Charge': 150,
+                    'Free Waiting Min': 15,
+                    'Waiting / 15m': 50,
+                    'Toll Mode': 'ACTUAL',
+                    'Toll Cap': 0,
+                    'Min Trips Guarantee': 0,
+                  },
+                ],
+                'RateSlabs',
+                'fleetops_rate_slabs_template'
+              );
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <Download className="h-4 w-4" />
+            Download template
+          </button>
           <Can module="rateCards" action="export">
             <button
               type="button"
@@ -235,11 +289,24 @@ export const RateCardsPage: React.FC = () => {
               Export Excel
             </button>
           </Can>
+          {canCreateCard && rateCards.length > 0 && (
+            <Can module="rateCards" action="create">
+              <button
+                type="button"
+                onClick={() => setCopyModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Copy className="h-4 w-4" />
+                Copy from another rate card
+              </button>
+            </Can>
+          )}
           {canCreateCard && (
             <Can module="rateCards" action="create">
               <button
                 type="button"
                 onClick={() => {
+                  setInitialCopyData(null);
                   setModalMode('create');
                   setEditingCard(null);
                   setModalOpen(true);
@@ -504,14 +571,25 @@ export const RateCardsPage: React.FC = () => {
                           </td>
                           <td className="px-3 py-3 text-xs text-slate-600">
                             <div>
-                              {rc.pricingMode === 'DISTANCE_SLAB' ? 'Distance Slab' : 'Zone Fixed'}
+                              {rc.billingModel === 'MONTHLY_FIXED_PACKAGE'
+                                ? 'Monthly Package'
+                                : rc.pricingMode === 'DISTANCE_SLAB'
+                                ? 'Distance Slab'
+                                : 'Zone Fixed'}
                             </div>
-                            <div className="text-[11px] text-slate-400">
+                            <div className="text-[11px] text-slate-500">
                               {rc.clubbingRule?.mode === 'EACH_EMPLOYEE_ZONE'
                                 ? 'Per Employee'
                                 : rc.clubbingRule?.mode === 'FLAT_CLUBBED_ROUTE'
                                 ? `Flat ₹${rc.clubbingRule.flatClubbedRate ?? 0}`
                                 : 'Highest Zone Once'}
+                            </div>
+                            <div className="text-[11px] text-slate-400">
+                              Guard:{' '}
+                              {rc.guardBillingBasis === 'PER_GUARD' ? 'Per guard' : 'Flat/route'} ·{' '}
+                              {rc.clubbingRule?.guardChargeOnlyIfBoarded === false
+                                ? 'Always charge'
+                                : 'Boarded only'}
                             </div>
                           </td>
                           <td className="px-3 py-3 text-xs font-semibold">
@@ -623,6 +701,7 @@ export const RateCardsPage: React.FC = () => {
           mode={modalMode}
           currentUser={userProfile}
           editingCard={editingCard}
+          initialCopyData={initialCopyData}
           allCards={rateCards}
           clients={clients}
           vendors={vendors}
@@ -631,12 +710,29 @@ export const RateCardsPage: React.FC = () => {
           vehicleTypes={vehicleTypes}
           onSaved={loadData}
           onSwitchToCard={(nextCard) => {
+            setInitialCopyData(null);
             setModalMode('edit');
             setEditingCard(nextCard);
           }}
-          onClose={() => setModalOpen(false)}
+          onClose={() => {
+            setInitialCopyData(null);
+            setModalOpen(false);
+          }}
         />
       )}
+
+      <CopyRateCardModal
+        isOpen={copyModalOpen}
+        sourceCards={rateCards}
+        partyLabelMap={partyNameMap}
+        onApplyCopy={(copied) => {
+          setInitialCopyData(copied);
+          setEditingCard(null);
+          setModalMode('create');
+          setModalOpen(true);
+        }}
+        onClose={() => setCopyModalOpen(false)}
+      />
     </div>
   );
 };

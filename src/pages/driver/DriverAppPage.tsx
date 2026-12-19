@@ -520,10 +520,7 @@ export const DriverAppPage: React.FC = () => {
   );
 
   const dutyCompleteGate = useMemo(() => {
-    const enforceAllDropped = inProgressTrip
-      ? lookups.rosterConfigs[inProgressTrip.clientId]?.allowDutyCompleteOnlyWhenAllDropped !== false
-      : true;
-    if (!inProgressTrip || !enforceAllDropped) {
+    if (!inProgressTrip) {
       return { allowed: true, blockMessage: null, pendingNames: [] as string[] };
     }
     const check = checkTripStopsAllDropped(inProgressTrip);
@@ -535,7 +532,7 @@ export const DriverAppPage: React.FC = () => {
       };
     }
     return { allowed: true, blockMessage: null, pendingNames: [] as string[] };
-  }, [inProgressTrip, lookups.rosterConfigs]);
+  }, [inProgressTrip]);
 
   const preStartTrackingTrip = useMemo(() => {
     if (inProgressTrip) return null;
@@ -940,6 +937,10 @@ export const DriverAppPage: React.FC = () => {
 
   const handleCompleteDuty = async (dutyLog: DriverDutyLogRecord) => {
     if (!driver) return;
+    if (!dutyCompleteGate.allowed) {
+      showTempNotice(dutyCompleteGate.blockMessage || 'Drop all employees first');
+      return;
+    }
     setBusy(true);
     try {
       const capturedAtIso = new Date().toISOString();

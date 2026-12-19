@@ -259,7 +259,7 @@ export const AppShell: React.FC = () => {
         path: '/driver',
         icon: Smartphone,
       },
-      ...(isAdminViewer
+      ...(userProfile?.orgType === 'platform' && userProfile?.role === 'SUPER_ADMIN'
         ? [
             {
               id: '/settings?tab=demo',
@@ -280,7 +280,7 @@ export const AppShell: React.FC = () => {
         i.subtitle.toLowerCase().includes(q) ||
         i.path.toLowerCase().includes(q)
     );
-  }, [visibleNavItems, cmdQuery, isAdminViewer]);
+  }, [visibleNavItems, cmdQuery, userProfile]);
 
   const handleMarkRead = async (notif: NotificationRecord) => {
     if (!userProfile?.uid || notif.read) return;
@@ -610,18 +610,26 @@ export const AppShell: React.FC = () => {
 
           <div className="flex items-center gap-2.5 shrink-0">
             {/* Quick Jump Command Palette Trigger */}
-            <button
-              type="button"
-              onClick={() => setCmdOpen(true)}
-              className="hidden md:inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-1.5 text-xs text-slate-600 hover:border-teal-300 hover:bg-teal-50/60 hover:text-teal-900 transition-colors whitespace-nowrap shrink-0"
-              title="Quick jump to any module (Ctrl+K)"
-            >
-              <Search className="h-3.5 w-3.5 text-teal-600" />
-              <span>Quick jump…</span>
-              <kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
-                ⌘K
-              </kbd>
-            </button>
+            {(() => {
+              const isMac =
+                typeof navigator !== 'undefined' &&
+                /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+              const shortcutText = isMac ? '⌘K' : 'Ctrl+K';
+              return (
+                <button
+                  type="button"
+                  onClick={() => setCmdOpen(true)}
+                  className="hidden md:inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-1.5 text-xs text-slate-600 hover:border-teal-300 hover:bg-teal-50/60 hover:text-teal-900 transition-colors whitespace-nowrap shrink-0"
+                  title={`Quick jump to any module (${shortcutText})`}
+                >
+                  <Search className="h-3.5 w-3.5 text-teal-600" />
+                  <span>Quick jump…</span>
+                  <kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                    {shortcutText}
+                  </kbd>
+                </button>
+              );
+            })()}
 
             {/* Notification Bell */}
             <div className="relative" ref={notifRef}>

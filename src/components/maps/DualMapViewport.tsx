@@ -52,6 +52,8 @@ export interface DualMapViewportProps {
   geofences?: DualMapGeofence[];
   selectedMarkerId?: string | null;
   onSelectMarker?: (id: string) => void;
+  focusPoints?: Array<{ lat: number; lng: number }>;
+  focusKey?: string;
   heightClass?: string;
   defaultZoom?: number;
   preferLeaflet?: boolean;
@@ -85,6 +87,8 @@ interface GoogleOverlayProps {
   geofences: DualMapGeofence[];
   fitPointsKey: string;
   fitPoints: Array<{ lat: number; lng: number }>;
+  focusPoints?: Array<{ lat: number; lng: number }>;
+  focusKey?: string;
 }
 
 const GoogleMapOverlayLayer: React.FC<GoogleOverlayProps> = ({
@@ -93,6 +97,8 @@ const GoogleMapOverlayLayer: React.FC<GoogleOverlayProps> = ({
   geofences,
   fitPointsKey,
   fitPoints,
+  focusPoints,
+  focusKey,
 }) => {
   const map = useMap();
   const mapsLib = useMapsLibrary('maps');
@@ -184,6 +190,22 @@ const GoogleMapOverlayLayer: React.FC<GoogleOverlayProps> = ({
     map.fitBounds(bounds, 48);
   }, [map, fitPointsKey, fitPoints]);
 
+  const lastFocusKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (!map || !focusKey || !focusPoints || focusPoints.length === 0) return;
+    if (lastFocusKeyRef.current === focusKey) return;
+    lastFocusKeyRef.current = focusKey;
+
+    if (focusPoints.length === 1) {
+      map.panTo(focusPoints[0]);
+      map.setZoom(13);
+      return;
+    }
+    const bounds = new google.maps.LatLngBounds();
+    focusPoints.forEach((pt) => bounds.extend(pt));
+    map.fitBounds(bounds, 48);
+  }, [map, focusKey, focusPoints]);
+
   return null;
 };
 
@@ -199,6 +221,8 @@ const LeafletViewport: React.FC<{
   geofences: DualMapGeofence[];
   selectedMarkerId?: string | null;
   onSelectMarker?: (id: string) => void;
+  focusPoints?: Array<{ lat: number; lng: number }>;
+  focusKey?: string;
   heightClass: string;
 }> = ({
   center,
@@ -212,12 +236,15 @@ const LeafletViewport: React.FC<{
   geofences,
   selectedMarkerId,
   onSelectMarker,
+  focusPoints,
+  focusKey,
   heightClass,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
   const hasFittedRef = useRef(false);
+  const lastFocusKeyRef = useRef<string>('');
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -373,6 +400,22 @@ const LeafletViewport: React.FC<{
     defaultZoom,
   ]);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focusKey || !focusPoints || focusPoints.length === 0) return;
+    if (lastFocusKeyRef.current === focusKey) return;
+    lastFocusKeyRef.current = focusKey;
+    hasFittedRef.current = true;
+    if (focusPoints.length === 1) {
+      map.setView([focusPoints[0].lat, focusPoints[0].lng], Math.max(defaultZoom, 12));
+    } else {
+      map.fitBounds(
+        L.latLngBounds(focusPoints.map((p) => [p.lat, p.lng] as [number, number])),
+        { padding: [40, 40], maxZoom: 14 }
+      );
+    }
+  }, [focusKey, focusPoints, defaultZoom]);
+
   return <div ref={containerRef} className={`w-full ${heightClass}`} />;
 };
 
@@ -386,6 +429,8 @@ export const DualMapViewport: React.FC<DualMapViewportProps> = ({
   geofences = [],
   selectedMarkerId = null,
   onSelectMarker,
+  focusPoints,
+  focusKey,
   heightClass = 'h-72',
   defaultZoom = 12,
   preferLeaflet = false,
@@ -461,6 +506,8 @@ export const DualMapViewport: React.FC<DualMapViewportProps> = ({
           geofences={geofences}
           selectedMarkerId={selectedMarkerId}
           onSelectMarker={onSelectMarker}
+          focusPoints={focusPoints}
+          focusKey={focusKey}
           heightClass={heightClass}
         />
       ) : (
@@ -479,6 +526,8 @@ export const DualMapViewport: React.FC<DualMapViewportProps> = ({
               geofences={geofences}
               fitPointsKey={fitPointsKey}
               fitPoints={fitPoints}
+              focusPoints={focusPoints}
+              focusKey={focusKey}
             />
 
             {siteMarker && (

@@ -1,4 +1,4 @@
-import { evaluateTripThreeWay } from './billingMath';
+import { evaluateTripThreeWay, isTripGuardEligibleForCharge } from './billingMath';
 import type { ClientRecord, VendorRecord } from '../types/auth';
 import type {
   CabBillingPortfolioResult,
@@ -455,6 +455,15 @@ export function buildCabWiseBillingPortfolio(
     (l) => !l.isDeleted && (l.dutyDate || '').slice(0, 7) === billingMonth
   );
   const monthDeductions = deductions.filter((d) => !d.isDeleted && d.billingMonth === billingMonth);
+  const approvedDeductionTripIds = new Set<string>();
+  for (const ded of monthDeductions) {
+    if (ded.status === 'Approved' || ded.status === 'Applied') {
+      (ded.tripIds ?? []).forEach((tid) => {
+        if (tid) approvedDeductionTripIds.add(tid);
+      });
+    }
+  }
+  const suppressedDeductionTripIds = new Set<string>();
 
   interface CabBucket {
     cabKey: string;
@@ -641,15 +650,32 @@ export function buildCabWiseBillingPortfolio(
         ? evalRes.subVendor
         : evalRes.vendor;
 
+    const hideConfidentialRateData =
+      scopeFilter?.orgType === 'vendor' || scopeFilter?.orgType === 'subvendor';
+    const isSubVendorParty = b.ownerPartyLevel === 'subvendor' && Boolean(trip.subVendorId);
+    const partyCardId = isSubVendorParty
+      ? evalRes.snapshot.subVendorRateCardId
+      : evalRes.snapshot.vendorRateCardId;
+    const partyRateCard = partyCardId ? rateCards.find((rc) => rc.id === partyCardId) : undefined;
+    const effectiveChargeOnlyIfBoarded =
+      partyRateCard?.clubbingRule?.guardChargeOnlyIfBoarded ??
+      (isSubVendorParty
+        ? evalRes.snapshot.subVendorGuardChargeOnlyIfBoarded
+        : evalRes.snapshot.vendorGuardChargeOnlyIfBoarded) ??
+      cfg?.guardRules?.chargeOnlyIfBoarded ??
+      true;
+    const guardEligible = isTripGuardEligibleForCharge(trip, effectiveChargeOnlyIfBoarded);
     let rateApplied = round2(partyEval.baseRate);
-    let guardRouteCharge = round2(partyEval.guardAmount);
+    let guardRouteCharge = guardEligible ? round2(partyEval.guardAmount) : 0;
     let nightCharge = round2(partyEval.nightAmount);
     let waitingCharge = round2(partyEval.waitingAmount);
     let tollParkingCharge = round2(partyEval.tollAmount + partyEval.parkingAmount);
     let deadKmCharge = round2(partyEval.deadKmAmount);
     let otherAddOns = 0;
     let penaltyAmount = round2(partyEval.penaltyAmount);
-    let clientRevenueAmount = round2(evalRes.client.totalAmount);
+    let clientRevenueAmount = hideConfidentialRateData
+      ? 0
+      : round2(evalRes.client.totalAmount);
 
     if (evaluation.specialCase === 'DRIVER_NO_SHOW' && rules.driverNoShowRule === 'PENALTY') {
       rateApplied = 0;
@@ -658,8 +684,25 @@ export function buildCabWiseBillingPortfolio(
       waitingCharge = 0;
       tollParkingCharge = 0;
       deadKmCharge = 0;
-      penaltyAmount = round2(rules.driverNoShowPenaltyAmount);
       clientRevenueAmount = 0;
+      const hasApprovedTaxiDeduction = approvedDeductionTripIds.has(trip.id);
+      const resolution = trip.billingOverride?.penaltyResolution ?? null;
+      if (hasApprovedTaxiDeduction && resolution !== 'NO_SHOW_PENALTY') {
+        penaltyAmount = 0;
+        evaluation.flagNotes.push(
+          resolution === 'TAXI_DEDUCTION'
+            ? 'Approved taxi deduction kept — driver no-show penalty skipped (Admin choice)'
+            : 'Warning: Approved taxi deduction exists for this trip — driver no-show penalty NOT applied to avoid double penalty. Choose one in Reconciliation.'
+        );
+      } else {
+        penaltyAmount = round2(rules.driverNoShowPenaltyAmount);
+        if (hasApprovedTaxiDeduction && resolution === 'NO_SHOW_PENALTY') {
+          suppressedDeductionTripIds.add(trip.id);
+          evaluation.flagNotes.push(
+            'Driver no-show penalty applied — approved taxi deduction skipped (Admin choice)'
+          );
+        }
+      }
     } else if (evaluation.specialCase === 'CANCELLED_AFTER_DISPATCH') {
       const cancelFee = round2(
         trip.billingOverride?.cancellationCharge ?? rules.cancelledAfterDispatchCharge
@@ -784,8 +827,18 @@ export function buildCabWiseBillingPortfolio(
       amount: round2(Number(ded.amount) || 0),
     };
 
+    const replacedByNoShowPenalty = (ded.tripIds ?? []).some((tid) =>
+      suppressedDeductionTripIds.has(tid)
+    );
     if (ded.status === 'Approved' || ded.status === 'Applied') {
-      b.deductionLines.push(line);
+      if (replacedByNoShowPenalty) {
+        b.pendingDeductions.push({
+          ...line,
+          remarks: `${line.remarks ? `${line.remarks} · ` : ''}Skipped: Admin chose Driver No-Show Penalty instead of taxi deduction.`,
+        });
+      } else {
+        b.deductionLines.push(line);
+      }
     } else if (ded.status === 'Pending Approval' || ded.status === 'Disputed') {
       b.pendingDeductions.push(line);
     }
@@ -920,12 +973,19 @@ export function buildCabWiseBillingPortfolio(
         ? Math.min(100, round2((totalSeatsUsed / totalSeatsCapacity) * 100))
         : 0;
 
-    const clientRevenueTotal = round2(
-      b.tripLines.reduce((s, t) => s + t.clientRevenueAmount, 0)
-    );
-    const marginAmount = round2(clientRevenueTotal - netPayable);
-    const marginPct =
-      clientRevenueTotal > 0 ? round2((marginAmount / clientRevenueTotal) * 100) : 0;
+    const isVendorSideScope =
+      scopeFilter?.orgType === 'vendor' || scopeFilter?.orgType === 'subvendor';
+    const clientRevenueTotal = isVendorSideScope
+      ? 0
+      : round2(b.tripLines.reduce((s, t) => s + t.clientRevenueAmount, 0));
+    const marginAmount = isVendorSideScope
+      ? 0
+      : round2(clientRevenueTotal - netPayable);
+    const marginPct = isVendorSideScope
+      ? 0
+      : clientRevenueTotal > 0
+      ? round2((marginAmount / clientRevenueTotal) * 100)
+      : 0;
 
     cabStatements.push({
       cabKey: b.cabKey,
@@ -947,8 +1007,9 @@ export function buildCabWiseBillingPortfolio(
       totalGpsKm,
       totalPlannedKm,
       billingModel,
-      rateCardName:
-        ownerRateCard?.name ?? b.tripLines[0]?.rateCardName ?? null,
+      rateCardName: isVendorSideScope
+        ? null
+        : ownerRateCard?.name ?? b.tripLines[0]?.rateCardName ?? null,
       packageFee,
       minGuaranteedKm,
       minGuaranteedTrips,

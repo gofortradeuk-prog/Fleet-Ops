@@ -24,6 +24,7 @@ export type ClubbingRuleMode =
 export interface RateClubbingRule {
   mode: ClubbingRuleMode;
   flatClubbedRate?: number;
+  guardChargeOnlyIfBoarded?: boolean;
 }
 
 export interface RateSlabLine {

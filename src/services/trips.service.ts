@@ -1806,6 +1806,12 @@ export function buildTripRateSnapshot(params: {
     vendorRateMissing,
     subVendorRateMissing,
     ratingMissingReason: missingParts.length > 0 ? missingParts.join(' | ').slice(0, 300) : null,
+    clientGuardChargeOnlyIfBoarded:
+      guardBilling.clientGuardChargeOnlyIfBoarded ?? guardRules?.chargeOnlyIfBoarded ?? true,
+    vendorGuardChargeOnlyIfBoarded:
+      guardBilling.vendorGuardChargeOnlyIfBoarded ?? guardRules?.chargeOnlyIfBoarded ?? true,
+    subVendorGuardChargeOnlyIfBoarded:
+      guardBilling.subVendorGuardChargeOnlyIfBoarded ?? guardRules?.chargeOnlyIfBoarded ?? true,
   };
 }
 

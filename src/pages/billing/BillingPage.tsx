@@ -302,7 +302,11 @@ export const BillingPage: React.FC = () => {
             Billing, Rating & Tax Invoicing
           </h1>
           <p className="text-xs text-slate-500">
-            3-way trip rating · Indian GST & TDS · Monthly Billing Run · Cab-Grouped Annexure · Portal Disputes
+            {isPlatform
+              ? '3-way trip rating · Indian GST & TDS · Monthly Billing Run · Cab-Grouped Annexure · Portal Disputes'
+              : userProfile.orgType === 'client'
+              ? 'Invoices, GST Summary & Disputes'
+              : 'My Statements, Approved Taxi Deductions & Disputes'}
           </p>
         </div>
 
@@ -420,7 +424,7 @@ export const BillingPage: React.FC = () => {
             id: 'CAB_ANALYTICS' as const,
             label: 'Cab Analytics',
             icon: BarChart3,
-            show: isPlatform || userProfile.orgType === 'vendor' || userProfile.orgType === 'subvendor',
+            show: isPlatform,
           },
           {
             id: 'RATING' as const,
@@ -518,7 +522,7 @@ export const BillingPage: React.FC = () => {
         />
       )}
 
-      {activeTab === 'CAB_ANALYTICS' && userProfile.orgType !== 'client' && (
+      {activeTab === 'CAB_ANALYTICS' && isPlatform && (
         <CabAnalyticsTab
           currentUser={userProfile}
           billingMonth={effectiveCabMonth}
@@ -580,6 +584,7 @@ export const BillingPage: React.FC = () => {
         configsMap={configsMap}
         companySettings={companySettings}
         existingInvoices={invoices}
+        onNavigateTab={(tab) => setActiveTab(tab)}
         onGenerated={async (created) => {
           await loadBillingData();
           if (created.length === 1) {

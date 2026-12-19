@@ -43,6 +43,7 @@ import {
   resolveTemplate,
   saveDirectMessageLog,
   saveMessageTemplate,
+  seedDefaultMessageTemplatesForClient,
   sendMessage,
   TEMPLATE_PLACEHOLDERS,
 } from '../../services/messaging.service';
@@ -99,6 +100,7 @@ export const MessagingPage: React.FC = () => {
   // Due alert chime
   const [dueSoundOn, setDueSoundOn] = useState(true);
   const seenDueIdsRef = useRef<Set<string>>(new Set());
+  const seededDefaultsRef = useRef(false);
 
   // Template editor state
   const [tplClientId, setTplClientId] = useState<string>('ALL');
@@ -138,9 +140,31 @@ export const MessagingPage: React.FC = () => {
           : listScopedEmployees(userProfile, clientIds).catch(() => [] as EmployeeRecord[]),
       ]);
 
+      let effectiveTemplates = tplRows;
+      if (canEditTemplates && !seededDefaultsRef.current && userProfile.uid) {
+        seededDefaultsRef.current = true;
+        const targetClientIds =
+          userProfile.orgType === 'platform'
+            ? ['ALL', ...masters.clients.map((c) => c.id)]
+            : userProfile.orgType === 'client' && userProfile.orgId
+            ? [userProfile.orgId]
+            : [];
+        let createdCount = 0;
+        for (const cid of targetClientIds) {
+          createdCount += await seedDefaultMessageTemplatesForClient(
+            userProfile.uid,
+            cid,
+            tplRows
+          ).catch(() => 0);
+        }
+        if (createdCount > 0) {
+          effectiveTemplates = await listMessageTemplates(userProfile).catch(() => tplRows);
+        }
+      }
+
       setTrips(tripRows);
       setMessages(msgRows);
-      setTemplates(tplRows);
+      setTemplates(effectiveTemplates);
       setClients(masters.clients);
       setSites(masters.sites);
       setShifts(shiftRows);
@@ -156,7 +180,7 @@ export const MessagingPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [userProfile, isVendorScoped, showToast]);
+  }, [userProfile, isVendorScoped, canEditTemplates, showToast]);
 
   useEffect(() => {
     void loadData();
