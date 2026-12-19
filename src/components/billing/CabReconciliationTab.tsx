@@ -576,7 +576,7 @@ export const CabReconciliationTab: React.FC<CabReconciliationTabProps> = ({
 
       {/* Cab Drill-Down Drawer / Modal */}
       {drillCab && (
-        <div className="fixed inset-0 z-40 flex items-center justify-end bg-slate-900/40">
+        <div className="fixed inset-0 z-50 flex items-center justify-end bg-slate-900/45 backdrop-blur-[1px]">
           <div className="h-full w-full max-w-3xl overflow-y-auto bg-white p-6 space-y-5 border-l border-slate-200">
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
               <div>

@@ -803,9 +803,9 @@ export const AppShell: React.FC = () => {
         {/* Global Supervisor Alert & Sound Bar + Instant Cab Free Popup */}
         <SupervisorAlertHost />
 
-        {/* Main Viewport with smooth page-entry transition */}
+        {/* Main Viewport with smooth opacity-only page-entry transition (safe for fixed modals) */}
         <main className="flex-1 p-4 sm:p-6">
-          <div key={location.pathname} className="mx-auto max-w-[1360px] animate-page-enter">
+          <div key={location.pathname} className="mx-auto w-full max-w-[1600px] animate-page-enter">
             <Outlet />
           </div>
         </main>

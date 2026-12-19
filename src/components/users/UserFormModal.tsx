@@ -466,7 +466,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
     currentUser.role === 'SUB_VENDOR_ADMIN';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/55 p-4 overflow-y-auto backdrop-blur-[1px]">
       <div className="my-8 w-full max-w-4xl rounded-xl border border-slate-200 bg-white shadow-xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
