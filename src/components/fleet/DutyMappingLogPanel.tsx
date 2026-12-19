@@ -103,7 +103,7 @@ export const DutyMappingLogPanel: React.FC<DutyMappingLogPanelProps> = ({
                       <span
                         className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
                           m.mappingType === 'DAILY_DUTY_CHECKIN'
-                            ? 'bg-blue-50 text-blue-700'
+                            ? 'bg-teal-50 text-teal-700'
                             : 'bg-slate-100 text-slate-700'
                         }`}
                       >
@@ -119,7 +119,7 @@ export const DutyMappingLogPanel: React.FC<DutyMappingLogPanelProps> = ({
                     </td>
                     <td className="px-4 py-2.5 text-slate-600">
                       <span className="inline-flex items-center gap-1">
-                        <Smartphone className="h-3 w-3 text-blue-500" />
+                        <Smartphone className="h-3 w-3 text-teal-500" />
                         {m.locationSource ?? 'DRIVER_PHONE'}
                       </span>
                     </td>

@@ -15,9 +15,9 @@ import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
 import { listAuditLogsForAdmin, type AuditLogViewRow } from '../../services/auditLogs.service';
 
 const ACTION_HIGHLIGHTS: Record<string, string> = {
-  USER_LOGIN: 'bg-sky-50 text-sky-700 border-sky-200',
-  USER_INVITED: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-  USER_UPDATED: 'bg-violet-50 text-violet-700 border-violet-200',
+  USER_LOGIN: 'bg-teal-50 text-teal-700 border-teal-200',
+  USER_INVITED: 'bg-teal-50 text-teal-700 border-teal-200',
+  USER_UPDATED: 'bg-teal-50 text-teal-700 border-teal-200',
   USER_DEACTIVATED: 'bg-rose-50 text-rose-700 border-rose-200',
   INVOICE_STATUS_APPROVED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   TRIP_REALLOCATED: 'bg-amber-50 text-amber-800 border-amber-200',
@@ -173,7 +173,7 @@ export const AuditLogsPage: React.FC = () => {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900 flex items-center gap-2">
-            <History className="h-6 w-6 text-blue-600" />
+            <History className="h-6 w-6 text-teal-600" />
             Security & Audit Log
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
@@ -217,11 +217,11 @@ export const AuditLogsPage: React.FC = () => {
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs font-medium text-slate-500">Session Logins</p>
-          <p className="mt-1 text-2xl font-bold text-sky-700 tabular-nums">{kpis.logins}</p>
+          <p className="mt-1 text-2xl font-bold text-teal-700 tabular-nums">{kpis.logins}</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs font-medium text-slate-500">User & Role Changes</p>
-          <p className="mt-1 text-2xl font-bold text-indigo-700 tabular-nums">{kpis.securityChanges}</p>
+          <p className="mt-1 text-2xl font-bold text-teal-700 tabular-nums">{kpis.securityChanges}</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs font-medium text-slate-500">Rate / Roster / Approvals</p>

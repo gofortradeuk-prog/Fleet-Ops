@@ -411,7 +411,7 @@ export const AllocateRosterDrawer: React.FC<AllocateRosterDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => setSkippedTripIds([])}
-                className="text-xs font-medium text-blue-600 hover:underline"
+                className="text-xs font-medium text-teal-600 hover:underline"
               >
                 Show {skippedTripIds.length} skipped
               </button>
@@ -420,14 +420,14 @@ export const AllocateRosterDrawer: React.FC<AllocateRosterDrawerProps> = ({
 
           {/* Club-Route Shortfall Suggestions */}
           {matchResult.clubSuggestions.length > 0 && (
-            <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/30 p-3.5 space-y-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-indigo-900 dark:text-indigo-200">
-                <Layers className="h-4 w-4 text-indigo-600" />
+            <div className="rounded-xl border border-teal-200 dark:border-teal-800/70 bg-teal-50/70 dark:bg-teal-950/30 p-3.5 space-y-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-teal-900 dark:text-teal-200">
+                <Layers className="h-4 w-4 text-teal-600" />
                 Clubbing Opportunity to Reduce Shortfall
               </div>
               <div className="space-y-1.5">
                 {matchResult.clubSuggestions.map((cs) => (
-                  <p key={cs.tripIds.join('_')} className="text-xs text-indigo-800 dark:text-indigo-300">
+                  <p key={cs.tripIds.join('_')} className="text-xs text-teal-800 dark:text-teal-300">
                     • {cs.summary}
                   </p>
                 ))}
@@ -641,7 +641,7 @@ export const AllocateRosterDrawer: React.FC<AllocateRosterDrawerProps> = ({
                 type="button"
                 disabled={sendingDirective !== null}
                 onClick={() => void handleDirective('RETURN_TO_BASE')}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 dark:bg-blue-950/40 dark:border-blue-700 px-3 py-2 text-xs font-semibold text-blue-900 dark:text-blue-200 hover:bg-blue-100"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 dark:bg-teal-950/40 dark:border-teal-700 px-3 py-2 text-xs font-semibold text-teal-900 dark:text-teal-200 hover:bg-teal-100"
               >
                 <Home className="h-3.5 w-3.5" />
                 Return to base

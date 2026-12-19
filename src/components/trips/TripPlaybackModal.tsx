@@ -172,7 +172,7 @@ export const TripPlaybackModal: React.FC<TripPlaybackModalProps> = ({
                 type="button"
                 disabled={simulating}
                 onClick={() => void handleSimulateGps()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-100 disabled:opacity-50"
               >
                 <FlaskConical className="w-3.5 h-3.5" />
                 {simulating ? 'Simulating...' : 'Simulate GPS'}

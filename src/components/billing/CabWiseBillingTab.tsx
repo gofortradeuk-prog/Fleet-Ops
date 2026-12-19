@@ -168,7 +168,7 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
           <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
             Guard Charges
           </p>
-          <p className="mt-1 text-xl font-bold font-mono tabular-nums text-indigo-700">
+          <p className="mt-1 text-xl font-bold font-mono tabular-nums text-teal-700">
             {formatInr(totals.guardCharges)}
           </p>
           <p className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500">
@@ -301,7 +301,7 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
 
       {/* Worked 3-Trip Reference Panel */}
       {showWorkedExample && (
-        <div className="rounded-xl border border-indigo-200 bg-white p-5 space-y-4">
+        <div className="rounded-xl border border-teal-200 bg-white p-5 space-y-4">
           <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
@@ -355,7 +355,7 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
                     <td className="py-2 pr-3 text-right font-semibold text-slate-900">
                       {formatInr(t.tripAmountExGuard)}
                     </td>
-                    <td className="py-2 pr-3 text-right text-indigo-700">
+                    <td className="py-2 pr-3 text-right text-teal-700">
                       {formatInr(t.guardRouteCharge)}
                     </td>
                     <td className="py-2 pr-3 text-right text-rose-700">
@@ -486,7 +486,7 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
                         <td className="py-3 pr-3 text-right font-mono tabular-nums text-slate-900">
                           {formatInr(cab.tripAmountsExGuardTotal)}
                         </td>
-                        <td className="py-3 pr-3 text-right font-mono tabular-nums text-indigo-700">
+                        <td className="py-3 pr-3 text-right font-mono tabular-nums text-teal-700">
                           {formatInr(cab.guardChargesTotal)}
                           {cab.guardRoutesCount > 0 && (
                             <span className="block text-[10px] text-slate-400">
@@ -517,7 +517,7 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
                           <td colSpan={11} className="px-6 py-4 space-y-4">
                             {/* Monthly Fixed Package summary if applicable */}
                             {cab.billingModel === 'MONTHLY_FIXED_PACKAGE' && (
-                              <div className="rounded-lg border border-indigo-200 bg-white p-3 text-xs">
+                              <div className="rounded-lg border border-teal-200 bg-white p-3 text-xs">
                                 <div className="font-semibold text-slate-900">
                                   Monthly Fixed Package Billing · {cab.rateCardName}
                                 </div>
@@ -618,7 +618,7 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
                                                 t.nightCharge + t.waitingCharge + t.tollParkingCharge + t.deadKmCharge
                                               )}
                                             </td>
-                                            <td className="py-2 pr-2 text-right font-mono tabular-nums text-indigo-700">
+                                            <td className="py-2 pr-2 text-right font-mono tabular-nums text-teal-700">
                                               {formatInr(t.guardRouteCharge)}
                                             </td>
                                             <td className="py-2 pr-2 text-right font-mono tabular-nums">
@@ -647,13 +647,13 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
                             </div>
 
                             {/* Guard Route Charge Subtotal */}
-                            <div className="flex items-center justify-between rounded-lg border border-indigo-100 bg-indigo-50/40 px-4 py-2 text-xs">
-                              <span className="flex items-center gap-2 font-medium text-indigo-900">
-                                <ShieldCheck className="h-4 w-4 text-indigo-700" />
+                            <div className="flex items-center justify-between rounded-lg border border-teal-100 bg-teal-50/40 px-4 py-2 text-xs">
+                              <span className="flex items-center gap-2 font-medium text-teal-900">
+                                <ShieldCheck className="h-4 w-4 text-teal-700" />
                                 Separate Guard Route Charge Line ({cab.guardRoutesCount} chargeable
                                 &amp; boarded guard routes)
                               </span>
-                              <span className="font-mono tabular-nums font-bold text-indigo-900">
+                              <span className="font-mono tabular-nums font-bold text-teal-900">
                                 {formatInr(cab.guardChargesTotal)}
                               </span>
                             </div>
@@ -776,7 +776,7 @@ export const CabWiseBillingTab: React.FC<CabWiseBillingTabProps> = ({
                     <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
                       {formatInr(r.tripsExGuardTotal)}
                     </td>
-                    <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-indigo-700">
+                    <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-teal-700">
                       {formatInr(r.guardChargesTotal)} ({r.guardRoutesCount})
                     </td>
                     <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-rose-700">

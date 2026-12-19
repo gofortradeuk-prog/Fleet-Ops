@@ -251,7 +251,7 @@ export const ShiftFormModal: React.FC<ShiftFormModalProps> = ({
                     onClick={() => toggleDay(day)}
                     className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
                       active
-                        ? 'border-blue-600 bg-blue-50 text-blue-700'
+                        ? 'border-teal-600 bg-teal-50 text-teal-700'
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                     }`}
                   >

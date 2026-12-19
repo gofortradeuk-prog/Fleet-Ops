@@ -604,7 +604,7 @@ export const SendQueuePanel: React.FC<SendQueuePanelProps> = ({
                             · {msg.status}
                           </span>
                           {msg.language === 'hi' && (
-                            <span className="text-[11px] font-medium text-indigo-700">
+                            <span className="text-[11px] font-medium text-teal-700">
                               · Hindi
                             </span>
                           )}

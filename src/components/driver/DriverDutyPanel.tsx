@@ -304,7 +304,7 @@ export const DriverDutyPanel: React.FC<DriverDutyPanelProps> = ({
                     ? 'bg-emerald-400 animate-ping'
                     : liveStatus === 'SOS'
                     ? 'bg-rose-500 animate-ping'
-                    : 'bg-sky-400 animate-pulse'
+                    : 'bg-teal-400 animate-pulse'
                 }`}
               />
               <span
@@ -313,7 +313,7 @@ export const DriverDutyPanel: React.FC<DriverDutyPanelProps> = ({
                     ? 'text-emerald-300'
                     : liveStatus === 'SOS'
                     ? 'text-rose-300'
-                    : 'text-sky-300'
+                    : 'text-teal-300'
                 }
               >
                 {isMarkedFree

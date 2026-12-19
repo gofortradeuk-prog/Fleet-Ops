@@ -365,7 +365,7 @@ export const ComplianceUploadModal: React.FC<ComplianceUploadModalProps> = ({
             <label className="block text-xs font-medium text-slate-700">
               Document File (PDF, JPG, PNG — Max 5 MB) *
             </label>
-            <label className="mt-1 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-center hover:border-blue-400 hover:bg-blue-50/40">
+            <label className="mt-1 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-center hover:border-teal-400 hover:bg-teal-50/40">
               <Upload className="h-6 w-6 text-slate-400" />
               <span className="mt-1.5 text-xs font-medium text-slate-700">
                 {file ? file.name : 'Click to choose PDF, JPG, or PNG file'}
@@ -425,7 +425,7 @@ export const ComplianceUploadModal: React.FC<ComplianceUploadModalProps> = ({
             <button
               type="submit"
               disabled={submitting || !selectedEntity || !file}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-medium text-white hover:bg-teal-700 disabled:opacity-50"
             >
               {submitting ? 'Uploading...' : 'Upload & Queue for Review'}
             </button>

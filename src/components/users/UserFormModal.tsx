@@ -503,7 +503,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                 type="text"
                 {...register('name')}
                 placeholder="e.g. Rajesh Kumar"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
               />
               {errors.name && (
                 <p className="mt-1 text-xs text-red-600">{errors.name.message}</p>
@@ -519,7 +519,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                 {...register('email')}
                 disabled={mode === 'edit'}
                 placeholder="user@gmail.com"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-500"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500 disabled:bg-slate-100 disabled:text-slate-500"
               />
               {errors.email && (
                 <p className="mt-1 text-xs text-red-600">{errors.email.message}</p>
@@ -534,7 +534,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                 type="tel"
                 {...register('phone')}
                 placeholder="+91 98765 43210"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
               />
               {errors.phone && (
                 <p className="mt-1 text-xs text-red-600">{errors.phone.message}</p>
@@ -546,7 +546,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
               <select
                 value={selectedRole}
                 onChange={(e) => handleRoleChange(e.target.value as UserRole)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
               >
                 {allowedRoles.map((r) => (
                   <option key={r} value={r}>
@@ -570,7 +570,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                         setQuickParentVendorId(primaryVendors[0].id);
                       }
                     }}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-teal-600 hover:text-teal-700"
                   >
                     <Plus className="h-3 w-3" />
                     Quick add
@@ -592,7 +592,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                   onChange={(e) =>
                     setValue('orgId', e.target.value, { shouldValidate: true })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-600"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500 disabled:bg-slate-100 disabled:text-slate-600"
                 >
                   <option value="">Select {targetOrgType}…</option>
                   {targetOrgType === 'client' &&
@@ -624,7 +624,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
               <label className="block text-xs font-medium text-slate-700">Status *</label>
               <select
                 {...register('status')}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-500 focus:outline-none focus:ring-1 focus:ring-teal-500"
               >
                 <option value="active">Active</option>
                 <option value="inactive">Inactive</option>
@@ -634,7 +634,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
 
           {/* Inline Quick-Add Organisation Box */}
           {showQuickOrg && canQuickCreateOrg && (
-            <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-4 space-y-3">
+            <div className="rounded-lg border border-teal-200 bg-teal-50/50 p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-semibold text-slate-900">
                   Create new {targetOrgType} record
@@ -684,7 +684,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                   type="button"
                   disabled={creatingOrg}
                   onClick={handleQuickCreateOrg}
-                  className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+                  className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-700 disabled:opacity-60"
                 >
                   {creatingOrg ? 'Creating…' : `Save ${targetOrgType}`}
                 </button>
@@ -729,7 +729,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                                 e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id)
                               )
                             }
-                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                            className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
                           />
                           <span className="truncate">{c.name} ({c.code})</span>
                         </label>
@@ -757,7 +757,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                                 e.target.checked ? [...prev, v.id] : prev.filter((id) => id !== v.id)
                               )
                             }
-                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                            className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
                           />
                           <span className="truncate">{v.legalName} ({v.code})</span>
                         </label>

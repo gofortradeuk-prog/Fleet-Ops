@@ -457,7 +457,7 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleAutoDetectZone()}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-700 hover:underline"
                 >
                   <Sparkles className="h-3 w-3" />
                   Auto-map Zone

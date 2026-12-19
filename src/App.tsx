@@ -4,7 +4,6 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from './components/auth/Can';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorBoundary } from './components/layout/ErrorBoundary';
-import { NAV_ITEMS } from './config/navigation';
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { LoginPage } from './pages/auth/LoginPage';
@@ -24,7 +23,6 @@ import { GuardsPage } from './pages/guards/GuardsPage';
 import { ClientsPage } from './pages/masters/ClientsPage';
 import { SitesZonesPage } from './pages/masters/SitesZonesPage';
 import { MessagingPage } from './pages/messaging/MessagingPage';
-import { PlaceholderModulePage } from './pages/PlaceholderModulePage';
 import { RateCardsPage } from './pages/rateCards/RateCardsPage';
 import { ReportsPage } from './pages/reports/ReportsPage';
 import { RosterPage } from './pages/roster/RosterPage';
@@ -54,30 +52,6 @@ export default function App() {
     }
     return () => window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
   }, []);
-
-  const placeholderRoutes = NAV_ITEMS.filter(
-    (item) =>
-      item.module !== 'dashboard' &&
-      item.module !== 'users' &&
-      item.module !== 'clients' &&
-      item.module !== 'sitesZones' &&
-      item.module !== 'vendors' &&
-      item.module !== 'subVendors' &&
-      item.module !== 'rateCards' &&
-      item.module !== 'vehicles' &&
-      item.module !== 'drivers' &&
-      item.module !== 'guards' &&
-      item.module !== 'compliance' &&
-      item.module !== 'employees' &&
-      item.module !== 'roster' &&
-      item.module !== 'trips' &&
-      item.module !== 'taxi' &&
-      item.module !== 'messaging' &&
-      item.module !== 'billing' &&
-      item.module !== 'controlDesk' &&
-      item.module !== 'reports' &&
-      item.module !== 'settings'
-  );
 
   const routerContent = (
     <BrowserRouter>
@@ -281,7 +255,7 @@ export default function App() {
           <Route
             path="/audit-logs"
             element={
-              <ProtectedRoute module="settings" action="view">
+              <ProtectedRoute module="settings" action="view" adminOnly>
                 <AuditLogsPage />
               </ProtectedRoute>
             }
@@ -294,18 +268,6 @@ export default function App() {
               </ProtectedRoute>
             }
           />
-
-          {placeholderRoutes.map((item) => (
-            <Route
-              key={item.module}
-              path={item.path}
-              element={
-                <ProtectedRoute module={item.module} action="view">
-                  <PlaceholderModulePage module={item.module} />
-                </ProtectedRoute>
-              }
-            />
-          ))}
 
           <Route path="/404" element={<NotFoundPage />} />
           <Route path="*" element={<Navigate to="/404" replace />} />

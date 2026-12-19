@@ -45,11 +45,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ metrics 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <Link
           to="/trips"
-          className="group rounded-xl border border-slate-200 bg-white p-4 hover:border-slate-300 transition-colors"
+          className="group card-interactive rounded-xl border border-slate-200 bg-white p-4"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Today&apos;s Trips</span>
-            <Route className="h-4 w-4 text-slate-400 group-hover:text-slate-600" />
+            <Route className="h-4 w-4 text-teal-600/80 group-hover:text-teal-700 transition-colors" />
           </div>
           <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900">
             {metrics.todayTripsTotal}
@@ -61,13 +61,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ metrics 
 
         <Link
           to="/roster"
-          className="group rounded-xl border border-slate-200 bg-white p-4 hover:border-slate-300 transition-colors"
+          className="group card-interactive rounded-xl border border-slate-200 bg-white p-4"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Unallocated Trips</span>
             <AlertTriangle
               className={`h-4 w-4 ${
-                metrics.unallocatedTripsCount > 0 ? 'text-amber-600' : 'text-slate-400'
+                metrics.unallocatedTripsCount > 0 ? 'text-amber-600' : 'text-teal-600/80'
               }`}
             />
           </div>
@@ -85,16 +85,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ metrics 
 
         <Link
           to="/control-desk"
-          className="group rounded-xl border border-slate-200 bg-white p-4 hover:border-slate-300 transition-colors"
+          className="group card-interactive rounded-xl border border-slate-200 bg-white p-4"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Cabs Req vs Free</span>
-            <Car className="h-4 w-4 text-slate-400 group-hover:text-slate-600" />
+            <Car className="h-4 w-4 text-teal-600/80 group-hover:text-teal-700 transition-colors" />
           </div>
           <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900">
             {metrics.cabsRequiredToday}{' '}
             <span className="text-sm font-normal text-slate-400">/</span>{' '}
-            <span className="text-emerald-700">{metrics.cabsAvailableCount}</span>
+            <span className="text-teal-700">{metrics.cabsAvailableCount}</span>
           </div>
           <div className="mt-1 text-xs text-slate-500 tabular-nums">
             {metrics.cabsOnDutyCount} on duty ·{' '}
@@ -182,7 +182,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ metrics 
             </div>
             <Link
               to="/reports?report=MARGIN_REPORT"
-              className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
+              className="inline-flex items-center gap-1 text-xs font-medium text-teal-600 hover:text-teal-800"
             >
               Margin Report <ArrowRight className="h-3.5 w-3.5" />
             </Link>
@@ -192,8 +192,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ metrics 
               <AreaChart data={metrics.sevenDayTrend} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                 <defs>
                   <linearGradient id="revGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.22} />
-                    <stop offset="95%" stopColor="#4f46e5" stopOpacity={0.02} />
+                    <stop offset="5%" stopColor="#0d9488" stopOpacity={0.22} />
+                    <stop offset="95%" stopColor="#0d9488" stopOpacity={0.02} />
                   </linearGradient>
                   <linearGradient id="marginGrad" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#059669" stopOpacity={0.25} />
@@ -238,7 +238,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ metrics 
                   type="monotone"
                   dataKey="revenue"
                   name="Revenue"
-                  stroke="#4f46e5"
+                  stroke="#0d9488"
                   strokeWidth={2}
                   fill="url(#revGrad)"
                 />
@@ -278,7 +278,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ metrics 
             </div>
             <Link
               to="/tracking"
-              className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
+              className="inline-flex items-center gap-1 text-xs font-medium text-teal-600 hover:text-teal-800"
             >
               Live Map <ArrowRight className="h-3.5 w-3.5" />
             </Link>
@@ -345,7 +345,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ metrics 
             </div>
             <Link
               to="/reports?report=VENDOR_PERFORMANCE_REPORT"
-              className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
+              className="inline-flex items-center gap-1 text-xs font-medium text-teal-600 hover:text-teal-800"
             >
               Vendor Scorecard <ArrowRight className="h-3.5 w-3.5" />
             </Link>
@@ -429,7 +429,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ metrics 
             <Can module="controlDesk" action="view">
               <Link
                 to="/control-desk"
-                className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
+                className="inline-flex items-center gap-1 text-xs font-medium text-teal-600 hover:text-teal-800"
               >
                 Control Desk <ArrowRight className="h-3.5 w-3.5" />
               </Link>

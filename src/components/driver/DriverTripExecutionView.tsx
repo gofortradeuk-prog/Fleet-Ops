@@ -314,7 +314,7 @@ export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = (
             href={buildGoogleMapsTripUrl(trip, nextPendingStop)}
             target="_blank"
             rel="noopener noreferrer"
-            className="min-h-[48px] rounded-xl bg-indigo-600 text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:bg-indigo-700"
+            className="min-h-[48px] rounded-xl bg-teal-600 text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:bg-teal-700"
           >
             <Navigation className="w-4 h-4" />
             Navigate
@@ -433,14 +433,14 @@ export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = (
                 type="button"
                 disabled={simulatingGps}
                 onClick={() => void onSimulateGps(trip)}
-                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-700 hover:bg-teal-100 disabled:opacity-50"
               >
                 <FlaskConical className="w-3 h-3" />
                 {simulatingGps ? 'Simulating...' : 'Simulate GPS'}
               </button>
             )}
             {trip.otpEnabled && (
-              <span className="text-xs font-semibold text-indigo-700 inline-flex items-center gap-1">
+              <span className="text-xs font-semibold text-teal-700 inline-flex items-center gap-1">
                 <KeyRound className="w-3.5 h-3.5" />
                 OTP Enabled
               </span>
@@ -521,7 +521,7 @@ export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = (
                     onClick={() => void onStopCallAttempt(trip, stop.sequence)}
                     className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 font-bold inline-flex items-center gap-1.5 hover:bg-slate-50"
                   >
-                    <PhoneCall className="w-3.5 h-3.5 text-indigo-600" />
+                    <PhoneCall className="w-3.5 h-3.5 text-teal-600" />
                     Call
                   </a>
                 )}
@@ -612,7 +612,7 @@ export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = (
               type="button"
               disabled={busy}
               onClick={() => void onReachedDrop(trip)}
-              className="w-full min-h-[50px] rounded-xl bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-700 disabled:opacity-50"
+              className="w-full min-h-[50px] rounded-xl bg-teal-600 text-white text-sm font-bold hover:bg-teal-700 disabled:opacity-50"
             >
               Reached {trip.direction === 'PICKUP' ? 'Office Site Drop' : 'Final Drop Point'}
             </button>

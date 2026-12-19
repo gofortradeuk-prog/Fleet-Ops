@@ -526,8 +526,8 @@ export function buildAdminDashboardMetrics(
   }
   const statusPalette: Record<string, string> = {
     Completed: '#059669',
-    'In Progress': '#2563eb',
-    Dispatched: '#4f46e5',
+    'In Progress': '#0d9488',
+    Dispatched: '#0d9488',
     'Vehicle & Driver Assigned': '#0ea5e9',
     'Vendor Assigned': '#8b5cf6',
     'Sub-vendor Assigned': '#a855f7',
@@ -1382,7 +1382,7 @@ export function buildPhase11Report(
           trips: r.trips,
           totalKm: r.totalKm,
         })),
-        series: [{ key: 'trips', label: 'Trips', color: '#2563eb' }],
+        series: [{ key: 'trips', label: 'Trips', color: '#0d9488' }],
       },
     };
   }
@@ -1475,7 +1475,7 @@ export function buildPhase11Report(
         xKey: 'vendorName',
         data: rows.slice(0, 8),
         series: [
-          { key: 'trips', label: 'Trips', color: '#2563eb' },
+          { key: 'trips', label: 'Trips', color: '#0d9488' },
           { key: 'taxiReplacements', label: 'Taxi Replacements', color: '#d97706' },
         ],
       },
@@ -2228,7 +2228,7 @@ export function buildPhase11Report(
           xKey: 'vehicleRegNo',
           data: rows.slice(0, 10),
           series: [
-            { key: 'clientRevenue', label: 'Client Revenue', color: '#2563eb' },
+            { key: 'clientRevenue', label: 'Client Revenue', color: '#0d9488' },
             { key: 'ownerPayable', label: 'Owner Cost', color: '#64748b' },
           ],
           valueFormat: 'currency',
@@ -2509,7 +2509,7 @@ export function buildPhase11Report(
         kind: 'bar',
         xKey: 'zoneName',
         data: rows.slice(0, 10),
-        series: [{ key: 'revenue', label: isClient ? 'Spend' : 'Revenue', color: '#4f46e5' }],
+        series: [{ key: 'revenue', label: isClient ? 'Spend' : 'Revenue', color: '#0d9488' }],
         valueFormat: 'currency',
       },
     };

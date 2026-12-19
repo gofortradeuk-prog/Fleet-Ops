@@ -46,7 +46,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             success: 'border-emerald-200 bg-white text-slate-900',
             error: 'border-red-200 bg-white text-slate-900',
             warning: 'border-amber-200 bg-white text-slate-900',
-            info: 'border-blue-200 bg-white text-slate-900',
+            info: 'border-teal-200 bg-white text-slate-900',
           }[toast.variant];
 
           const Icon = {
@@ -60,7 +60,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             success: 'text-emerald-600',
             error: 'text-red-600',
             warning: 'text-amber-600',
-            info: 'text-blue-600',
+            info: 'text-teal-600',
           }[toast.variant];
 
           return (

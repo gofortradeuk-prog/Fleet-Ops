@@ -19,12 +19,14 @@ export const Can: React.FC<CanProps> = ({ module, action, fallback = null, child
 interface ProtectedRouteProps {
   module?: AppModule;
   action?: PermissionAction;
+  adminOnly?: boolean;
   children: React.ReactNode;
 }
 
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   module,
   action = 'view',
+  adminOnly = false,
   children,
 }) => {
   const { authReady, loading, userProfile } = useAuth();
@@ -33,10 +35,10 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
   if (!authReady || loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+      <div className="flex min-h-screen items-center justify-center bg-[#f4f7f7]">
         <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-slate-300 border-t-blue-600" />
-          <p className="text-sm font-medium text-slate-600">Verifying session…</p>
+          <div className="h-9 w-9 animate-spin rounded-full border-2 border-teal-200 border-t-teal-600" />
+          <p className="text-sm font-medium text-teal-900">Verifying session…</p>
         </div>
       </div>
     );
@@ -44,6 +46,16 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
   if (!userProfile) {
     return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  if (
+    adminOnly &&
+    !(
+      userProfile.orgType === 'platform' &&
+      (userProfile.role === 'SUPER_ADMIN' || userProfile.role === 'ADMIN')
+    )
+  ) {
+    return <Navigate to="/403" replace />;
   }
 
   if (module && !allowed) {

@@ -177,7 +177,7 @@ export const CompliancePage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <ShieldCheck className="h-6 w-6 text-blue-600" />
+            <ShieldCheck className="h-6 w-6 text-teal-600" />
             <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
               Compliance Engine
             </h1>
@@ -191,7 +191,7 @@ export const CompliancePage: React.FC = () => {
           <button
             type="button"
             onClick={() => openQuickUpload()}
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-xs hover:bg-blue-700"
+            className="inline-flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white shadow-xs hover:bg-teal-700"
           >
             <Upload className="h-4 w-4" />
             Upload Document
@@ -230,7 +230,7 @@ export const CompliancePage: React.FC = () => {
               className={`rounded-md px-1.5 py-0.5 text-xs font-semibold ${
                 activeTab === 'review'
                   ? 'bg-white/20 text-white'
-                  : 'bg-indigo-100 text-indigo-700'
+                  : 'bg-teal-100 text-teal-700'
               }`}
             >
               {pendingQueueCount}
@@ -311,7 +311,7 @@ export const CompliancePage: React.FC = () => {
                     value={entitySearch}
                     onChange={(e) => setEntitySearch(e.target.value)}
                     placeholder="Search reg no, driver, or vendor..."
-                    className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs focus:border-blue-500 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs focus:border-teal-500 focus:outline-none"
                   />
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -423,7 +423,7 @@ export const CompliancePage: React.FC = () => {
                                 </p>
                               )}
                               {r.unapprovedMandatory.length > 0 && (
-                                <p className="text-indigo-600">
+                                <p className="text-teal-600">
                                   Pending approval: {r.unapprovedMandatory.join(', ')}
                                 </p>
                               )}
@@ -464,7 +464,7 @@ export const CompliancePage: React.FC = () => {
                                         r.missingMandatory[0] || r.expiredDocs[0]?.docType
                                       )
                                     }
-                                    className="rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700"
+                                    className="rounded-lg bg-teal-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-teal-700"
                                   >
                                     Upload
                                   </button>

@@ -4,6 +4,7 @@ import {
   Bell,
   Building2,
   CheckCircle2,
+  Database,
   FileCheck2,
   KeyRound,
   MapPin,
@@ -19,6 +20,7 @@ import {
 import { CompanyBillingSettingsCard } from '../../components/billing/CompanyBillingSettingsCard';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { ComplianceDocTypesManager } from '../../components/compliance/ComplianceDocTypesManager';
+import { DemoDataPanel } from '../../components/settings/DemoDataPanel';
 import { NotificationsSettingsTab } from '../../components/settings/NotificationsSettingsTab';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -46,7 +48,7 @@ import {
   type VendorAllocationRule,
 } from '../../types/roster';
 
-type SettingsTabKey = 'company' | 'doctypes' | 'roster' | 'maps' | 'notifications';
+type SettingsTabKey = 'company' | 'doctypes' | 'roster' | 'maps' | 'notifications' | 'demo';
 const ENV_MAPS_KEY = getEnvMapsApiKey();
 
 export const SettingsPage: React.FC = () => {
@@ -63,7 +65,7 @@ export const SettingsPage: React.FC = () => {
 
   const rawTab = (searchParams.get('tab') || 'roster') as SettingsTabKey;
   const activeTab: SettingsTabKey = (
-    ['company', 'doctypes', 'roster', 'maps', 'notifications'] as SettingsTabKey[]
+    ['company', 'doctypes', 'roster', 'maps', 'notifications', 'demo'] as SettingsTabKey[]
   ).includes(rawTab)
     ? rawTab
     : 'roster';
@@ -438,7 +440,7 @@ export const SettingsPage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-600">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-600">
             <Settings2 className="h-4 w-4" />
             <span>Platform &amp; Client Configuration</span>
           </div>
@@ -456,7 +458,7 @@ export const SettingsPage: React.FC = () => {
               value={selectedClientId}
               onChange={(e) => setSelectedClientId(e.target.value)}
               disabled={userProfile?.orgType === 'client'}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:border-blue-500 focus:outline-none"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:border-teal-500 focus:outline-none"
             >
               {clients.length === 0 && <option value="">No active clients</option>}
               {clients.map((c) => (
@@ -489,6 +491,7 @@ export const SettingsPage: React.FC = () => {
           { key: 'roster' as const, label: 'Roster, Safety & Vendors', icon: Settings2 },
           { key: 'maps' as const, label: 'Maps & GPS Retention', icon: Navigation },
           { key: 'notifications' as const, label: 'Notifications & Templates', icon: Bell },
+          { key: 'demo' as const, label: 'Demo Data', icon: Database },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.key;
@@ -538,12 +541,14 @@ export const SettingsPage: React.FC = () => {
         <NotificationsSettingsTab canEditAdminTemplates={isPlatformAdmin} />
       )}
 
+      {activeTab === 'demo' && <DemoDataPanel />}
+
       {activeTab === 'maps' && (
         <div className="space-y-6">
           <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-blue-600" />
+                <KeyRound className="h-4 w-4 text-teal-600" />
                 <div>
                   <h2 className="text-base font-semibold text-slate-900">
                     Google Maps Browser API Key &amp; Retention Schedule
@@ -619,7 +624,7 @@ export const SettingsPage: React.FC = () => {
           {/* Route Optimization Constraints */}
           <div className={`${activeTab === 'roster' ? '' : 'hidden'} rounded-xl border border-slate-200 bg-white p-5 space-y-4`}>
             <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-              <Settings2 className="h-4 w-4 text-blue-600" />
+              <Settings2 className="h-4 w-4 text-teal-600" />
               <h2 className="text-base font-semibold text-slate-900">
                 Route Generation & Clubbing Limits
               </h2>
@@ -895,7 +900,7 @@ export const SettingsPage: React.FC = () => {
           <div className={`${activeTab === 'maps' ? '' : 'hidden'} lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 space-y-3`}>
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
-                <MapPin className="h-4 w-4 text-blue-600" />
+                <MapPin className="h-4 w-4 text-teal-600" />
                 <h2 className="text-base font-semibold text-slate-900">
                   Distance & Travel Time Engine
                 </h2>
@@ -2176,7 +2181,7 @@ export const SettingsPage: React.FC = () => {
             <div className="flex flex-col gap-3 border-b border-slate-100 pb-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <div className="flex items-center gap-2">
-                  <Users className="h-4 w-4 text-indigo-600" />
+                  <Users className="h-4 w-4 text-teal-600" />
                   <h2 className="text-base font-semibold text-slate-900">
                     Vendor Allocation Rules (Zone/Site Share % & Priority)
                   </h2>

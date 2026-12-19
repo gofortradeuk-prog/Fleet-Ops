@@ -85,14 +85,14 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
               type="date"
               value={filters.fromDate}
               onChange={(e) => setField('fromDate', e.target.value)}
-              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none"
+              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm text-slate-800 focus:border-teal-500 focus:outline-none"
             />
             <span>To</span>
             <input
               type="date"
               value={filters.toDate}
               onChange={(e) => setField('toDate', e.target.value)}
-              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none"
+              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm text-slate-800 focus:border-teal-500 focus:outline-none"
             />
           </div>
 
@@ -126,7 +126,7 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
               value={filters.searchQuery}
               onChange={(e) => setField('searchQuery', e.target.value)}
               placeholder="Search route, cab, driver, invoice..."
-              className="w-full rounded-lg border border-slate-200 pl-8 pr-3 py-1.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-slate-200 pl-8 pr-3 py-1.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none"
             />
           </div>
           <button
@@ -146,7 +146,7 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
           <select
             value={filters.clientId}
             onChange={(e) => setField('clientId', e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
           >
             <option value="ALL">All Clients</option>
             {clients.map((c) => (
@@ -160,7 +160,7 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
         <select
           value={filters.siteId}
           onChange={(e) => setField('siteId', e.target.value)}
-          className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
+          className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
         >
           <option value="ALL">All Sites</option>
           {filteredSites.map((s) => (
@@ -174,7 +174,7 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
           <select
             value={filters.vendorId}
             onChange={(e) => setField('vendorId', e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
           >
             <option value="ALL">All Vendors</option>
             {primaryVendors.map((v) => (
@@ -189,7 +189,7 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
           <select
             value={filters.subVendorId}
             onChange={(e) => setField('subVendorId', e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
           >
             <option value="ALL">All Sub-Vendors</option>
             {subVendors.map((sv) => (
@@ -203,7 +203,7 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
         <select
           value={filters.zoneId}
           onChange={(e) => setField('zoneId', e.target.value)}
-          className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
+          className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
         >
           <option value="ALL">All Zones</option>
           {zones.map((z) => (
@@ -216,7 +216,7 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
         <select
           value={filters.shiftId}
           onChange={(e) => setField('shiftId', e.target.value)}
-          className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
+          className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
         >
           <option value="ALL">All Shifts</option>
           {shifts.map((sh) => (
@@ -229,7 +229,7 @@ export const ReportFilterBar: React.FC<ReportFilterBarProps> = ({
         <select
           value={filters.vehicleTypeId}
           onChange={(e) => setField('vehicleTypeId', e.target.value)}
-          className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-indigo-500 focus:outline-none"
+          className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 focus:border-teal-500 focus:outline-none"
         >
           <option value="ALL">All Vehicle Types</option>
           {vehicleTypes.map((vt) => (

@@ -58,7 +58,7 @@ function deductionBadgeClass(status: CabDeductionStatus): string {
     case 'Approved':
       return 'bg-emerald-50 text-emerald-800 border-emerald-200';
     case 'Applied':
-      return 'bg-indigo-50 text-indigo-800 border-indigo-200';
+      return 'bg-teal-50 text-teal-800 border-teal-200';
     case 'Disputed':
       return 'bg-rose-50 text-rose-800 border-rose-200';
     case 'Waived':
@@ -704,7 +704,7 @@ export const TaxiDeductionsPage: React.FC = () => {
                               href={dep.evidenceUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-blue-700 hover:underline mt-1"
+                              className="inline-flex items-center gap-1 text-teal-700 hover:underline mt-1"
                             >
                               <ExternalLink className="w-3 h-3" />
                               {dep.evidenceFileName || 'Evidence'}
@@ -864,7 +864,7 @@ export const TaxiDeductionsPage: React.FC = () => {
                           <div className="text-amber-800 font-medium mt-0.5">{ded.reasonLabel}</div>
                           <p className="text-slate-600 mt-0.5">{ded.remarks}</p>
                           {ded.deductionDiffRemark && (
-                            <p className="text-[11px] text-indigo-700 mt-0.5">
+                            <p className="text-[11px] text-teal-700 mt-0.5">
                               Diff note: {ded.deductionDiffRemark}
                             </p>
                           )}
@@ -894,7 +894,7 @@ export const TaxiDeductionsPage: React.FC = () => {
                             {ded.status}
                           </span>
                           {ded.appliedInvoiceId && (
-                            <div className="text-[11px] font-mono text-indigo-700 mt-1">
+                            <div className="text-[11px] font-mono text-teal-700 mt-1">
                               Locked: {ded.appliedInvoiceId}
                             </div>
                           )}
@@ -942,7 +942,7 @@ export const TaxiDeductionsPage: React.FC = () => {
                                       setResolveAmount(String(ded.amount));
                                       setResolveRemark('');
                                     }}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 font-semibold hover:bg-indigo-100"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-teal-200 bg-teal-50 text-teal-700 font-semibold hover:bg-teal-100"
                                   >
                                     {ded.status === 'Disputed' ? 'Resolve Dispute' : 'Adjust / Waive'}
                                   </button>

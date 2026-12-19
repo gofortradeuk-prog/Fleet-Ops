@@ -328,7 +328,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
                 onClick={() =>
                   append({ name: '', email: '', phone: '', designation: '' })
                 }
-                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"
+                className="inline-flex items-center gap-1 text-xs font-medium text-teal-600 hover:text-teal-700"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Add Contact

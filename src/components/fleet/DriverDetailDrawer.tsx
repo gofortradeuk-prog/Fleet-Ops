@@ -450,7 +450,7 @@ export const DriverDetailDrawer: React.FC<DriverDetailDrawerProps> = ({
                 </div>
                 <div>
                   <span className="text-[11px] text-slate-500">Current Duty Cab</span>
-                  <p className="text-xs font-semibold text-blue-700 font-mono">
+                  <p className="text-xs font-semibold text-teal-700 font-mono">
                     {dutyVehicle
                       ? `${dutyVehicle.regNo} (${driver.currentDutyDate || todayIso})`
                       : 'Not checked in'}
@@ -482,7 +482,7 @@ export const DriverDetailDrawer: React.FC<DriverDetailDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => onBlockDates(driver)}
-                      className="text-xs font-medium text-blue-600 hover:underline"
+                      className="text-xs font-medium text-teal-600 hover:underline"
                     >
                       + Mark Unavailable
                     </button>
@@ -746,7 +746,7 @@ export const DriverDetailDrawer: React.FC<DriverDetailDrawerProps> = ({
                           <span
                             className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
                               m.mappingType === 'DAILY_DUTY_CHECKIN'
-                                ? 'bg-blue-50 text-blue-700'
+                                ? 'bg-teal-50 text-teal-700'
                                 : 'bg-slate-100 text-slate-700'
                             }`}
                           >

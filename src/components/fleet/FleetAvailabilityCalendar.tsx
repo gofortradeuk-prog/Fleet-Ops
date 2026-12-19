@@ -278,7 +278,7 @@ export const FleetAvailabilityCalendar: React.FC<FleetAvailabilityCalendarProps>
                           b.reason === 'Maintenance' || b.reason === 'Breakdown'
                             ? 'bg-amber-100 text-amber-900'
                             : b.reason === 'Leave'
-                            ? 'bg-blue-100 text-blue-900'
+                            ? 'bg-teal-100 text-teal-900'
                             : 'bg-rose-100 text-rose-900'
                         }`}
                       >
@@ -312,7 +312,7 @@ export const FleetAvailabilityCalendar: React.FC<FleetAvailabilityCalendarProps>
               <button
                 type="button"
                 onClick={() => openNewBlock(selectedDateIso)}
-                className="text-xs font-medium text-blue-600 hover:underline"
+                className="text-xs font-medium text-teal-600 hover:underline"
               >
                 + Block Date
               </button>

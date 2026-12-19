@@ -443,7 +443,7 @@ export const BillingRunWizardModal: React.FC<BillingRunWizardModalProps> = ({
                         <Link
                           to={iss.actionLink}
                           onClick={onClose}
-                          className="shrink-0 font-semibold text-indigo-700 hover:underline"
+                          className="shrink-0 font-semibold text-teal-700 hover:underline"
                         >
                           Open
                         </Link>

@@ -729,8 +729,8 @@ export const TripsPage: React.FC = () => {
     const norm = normalizePhase9TripStatus(status);
     if (norm === 'Completed') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
     if (norm === 'Taxi Deployed') return 'bg-amber-100 text-amber-900 border-amber-300';
-    if (norm === 'In Progress') return 'bg-sky-50 text-sky-800 border-sky-200';
-    if (norm === 'Dispatched') return 'bg-indigo-50 text-indigo-800 border-indigo-200';
+    if (norm === 'In Progress') return 'bg-teal-50 text-teal-800 border-teal-200';
+    if (norm === 'Dispatched') return 'bg-teal-50 text-teal-800 border-teal-200';
     if (norm === 'Cancelled' || norm === 'No-show')
       return 'bg-rose-50 text-rose-800 border-rose-200';
     if (norm === 'Vehicle & Driver Assigned')
@@ -894,7 +894,7 @@ export const TripsPage: React.FC = () => {
 
         <div className="bg-white border border-slate-200 rounded-xl p-3.5">
           <div className="text-xs font-medium text-slate-500">Pending Closures</div>
-          <div className="text-xl font-bold text-indigo-700 mt-1 font-mono tabular-nums">
+          <div className="text-xl font-bold text-teal-700 mt-1 font-mono tabular-nums">
             {stats.pendingClosure}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">Awaiting rate lock</div>
@@ -1279,7 +1279,7 @@ export const TripsPage: React.FC = () => {
                           {trip.driverId && (
                             <Link
                               to={`/driver?simulateDriverId=${trip.driverId}`}
-                              className="px-2 py-1 rounded border border-indigo-200 bg-indigo-50 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 inline-flex items-center gap-1"
+                              className="px-2 py-1 rounded border border-teal-200 bg-teal-50 text-[11px] font-medium text-teal-700 hover:bg-teal-100 inline-flex items-center gap-1"
                             >
                               <Smartphone className="w-3 h-3" />
                               Sim
@@ -1391,7 +1391,7 @@ export const TripsPage: React.FC = () => {
                             {trip.routeCode ?? trip.routeId}
                           </span>
                           {trip.source && trip.source !== 'ROSTER' && (
-                            <span className="text-[11px] font-mono text-indigo-700">
+                            <span className="text-[11px] font-mono text-teal-700">
                               {trip.source}
                             </span>
                           )}
@@ -1412,7 +1412,7 @@ export const TripsPage: React.FC = () => {
                         <div className="font-medium text-slate-900">{clientName}</div>
                         <div className="text-xs text-slate-600 mt-0.5">Vendor: {vendorName}</div>
                         {subVendorName && (
-                          <div className="text-xs text-indigo-700 mt-0.5">
+                          <div className="text-xs text-teal-700 mt-0.5">
                             Sub-vendor: {subVendorName}
                           </div>
                         )}
@@ -1462,7 +1462,7 @@ export const TripsPage: React.FC = () => {
                           )}
                         </div>
                         {guardReq && (trip.guard?.pickupPoint || trip.guard?.pickupTime) && (
-                          <div className="text-[11px] text-indigo-700 flex items-center gap-1">
+                          <div className="text-[11px] text-teal-700 flex items-center gap-1">
                             <MapPin className="w-3 h-3 shrink-0" />
                             <span>
                               GUARD STOP: {trip.guard.pickupPoint || 'First Stop'}{' '}
@@ -1487,7 +1487,7 @@ export const TripsPage: React.FC = () => {
                               Billable (Locked)
                             </span>
                           ) : trip.closure?.closureStatus === 'Pending Approval' ? (
-                            <span className="font-semibold text-indigo-700">Closure Pending</span>
+                            <span className="font-semibold text-teal-700">Closure Pending</span>
                           ) : trip.closure?.closureStatus === 'Rejected' ? (
                             <span className="font-semibold text-rose-700">Closure Rejected</span>
                           ) : null}
@@ -1543,7 +1543,7 @@ export const TripsPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => openReplaceModal(trip)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-teal-200 bg-teal-50 text-xs font-medium text-teal-700 hover:bg-teal-100"
                             >
                               <UserCheck className="w-3 h-3" />
                               Guard
@@ -1658,7 +1658,7 @@ export const TripsPage: React.FC = () => {
                                     includeEmployees: !isVendorScoped && trip.stops.length > 0,
                                   })
                                 }
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-teal-200 bg-teal-50 text-xs font-medium text-teal-700 hover:bg-teal-100"
                               >
                                 <MessageSquare className="w-3 h-3" />
                                 Message
@@ -1669,7 +1669,7 @@ export const TripsPage: React.FC = () => {
                             <>
                               <Link
                                 to={`/driver?simulateDriverId=${trip.driverId}`}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-teal-200 bg-teal-50 text-xs font-medium text-teal-700 hover:bg-teal-100"
                               >
                                 <Smartphone className="w-3 h-3" />
                                 Simulate Driver
@@ -1952,12 +1952,12 @@ export const TripsPage: React.FC = () => {
             <form onSubmit={handleConfirmStartTrip} className="p-5 space-y-4">
               {Boolean(startTripTarget.guard?.required || startTripTarget.escortNeeded) ? (
                 <>
-                  <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3.5 space-y-1 text-xs">
-                    <div className="font-semibold text-indigo-900 flex items-center gap-1.5">
-                      <Shield className="w-4 h-4 text-indigo-600" />
+                  <div className="bg-teal-50 border border-teal-200 rounded-lg p-3.5 space-y-1 text-xs">
+                    <div className="font-semibold text-teal-900 flex items-center gap-1.5">
+                      <Shield className="w-4 h-4 text-teal-600" />
                       Guard Boarding Confirmation Required
                     </div>
-                    <div className="text-indigo-800">
+                    <div className="text-teal-800">
                       Assigned:{' '}
                       {startTripTarget.guard?.guardName
                         ? `${startTripTarget.guard.guardName} (${startTripTarget.guard.guardPhone || '—'})`
@@ -1966,7 +1966,7 @@ export const TripsPage: React.FC = () => {
                         : 'Unassigned Guard'}
                     </div>
                     {startTripTarget.guard?.pickupPoint && (
-                      <div className="text-indigo-700">
+                      <div className="text-teal-700">
                         GUARD STOP: {startTripTarget.guard.pickupPoint}{' '}
                         {startTripTarget.guard.pickupTime
                           ? `@ ${startTripTarget.guard.pickupTime}`

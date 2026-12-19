@@ -662,7 +662,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
 
         <div className="p-6 space-y-6 max-h-[82vh] overflow-y-auto">
           {isReadOnly && (
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-900">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-teal-200 bg-teal-50 px-4 py-3 text-xs text-teal-900">
               <div className="flex items-center gap-2">
                 <Lock className="h-4 w-4 shrink-0" />
                 <span>
@@ -963,7 +963,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
                       onClick={() => setPricingMode(pm.id)}
                       className={`flex-1 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
                         pricingMode === pm.id
-                          ? 'border-blue-600 bg-blue-50 text-blue-800'
+                          ? 'border-teal-600 bg-teal-50 text-teal-800'
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
@@ -1037,7 +1037,7 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
 
           {/* Optional Distance Slabs */}
           {pricingMode === 'DISTANCE_SLAB' && (
-            <div className="rounded-xl border border-blue-200 bg-blue-50/30 p-4 space-y-3">
+            <div className="rounded-xl border border-teal-200 bg-teal-50/30 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900">

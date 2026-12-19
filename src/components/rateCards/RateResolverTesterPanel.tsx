@@ -112,7 +112,7 @@ export const RateResolverTesterPanel: React.FC<RateResolverTesterPanelProps> = (
       {/* Live Rate Resolver Playground */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
         <div className="flex items-center gap-2">
-          <Calculator className="h-4 w-4 text-blue-600" />
+          <Calculator className="h-4 w-4 text-teal-600" />
           <div>
             <h3 className="font-display text-base font-semibold text-slate-900">
               Live Rate Resolver (`getRate`)
@@ -287,7 +287,7 @@ export const RateResolverTesterPanel: React.FC<RateResolverTesterPanelProps> = (
             type="checkbox"
             checked={escortRequired}
             onChange={(e) => setEscortRequired(e.target.checked)}
-            className="h-4 w-4 rounded border-slate-300 text-blue-600"
+            className="h-4 w-4 rounded border-slate-300 text-teal-600"
           />
           Guard Required
         </label>

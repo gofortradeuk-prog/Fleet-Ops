@@ -73,7 +73,7 @@ function cabBadgeClass(status: CabOperationalStatus | string): string {
     case 'FREE':
       return 'bg-emerald-600 text-white';
     case 'ON_TRIP':
-      return 'bg-blue-600 text-white';
+      return 'bg-teal-600 text-white';
     case 'ALLOCATED':
       return 'bg-amber-500 text-slate-950';
     case 'SOS':
@@ -620,7 +620,7 @@ export const ControlDeskPage: React.FC = () => {
                   type="button"
                   disabled={simulating}
                   onClick={() => void handleSimulateDutyComplete()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/50 px-3 py-1.5 text-xs font-semibold text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/50 px-3 py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-200 hover:bg-teal-100"
                 >
                   <FlaskConical className="h-3.5 w-3.5" />
                   {simulating ? 'Simulating…' : 'Simulate Duty Complete'}
@@ -698,7 +698,7 @@ export const ControlDeskPage: React.FC = () => {
                 key: 'ON_TRIP' as StatusTileFilter,
                 label: 'ON TRIP',
                 value: kpis.onTrip,
-                tone: 'border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/30 text-blue-800 dark:text-blue-300',
+                tone: 'border-teal-200 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/30 text-teal-800 dark:text-teal-300',
               },
               {
                 key: 'ALLOCATED' as StatusTileFilter,
@@ -884,7 +884,7 @@ export const ControlDeskPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setTileFilter('ALL')}
-                      className="ml-2 text-blue-600 hover:underline font-medium"
+                      className="ml-2 text-teal-600 hover:underline font-medium"
                     >
                       Clear filter
                     </button>
@@ -930,7 +930,7 @@ export const ControlDeskPage: React.FC = () => {
                             onClick={() => setSelectedCabId(cab.vehicleId)}
                             className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/60 ${
                               selectedCabId === cab.vehicleId
-                                ? 'bg-blue-50/50 dark:bg-blue-950/30'
+                                ? 'bg-teal-50/50 dark:bg-teal-950/30'
                                 : ''
                             }`}
                           >
@@ -953,7 +953,7 @@ export const ControlDeskPage: React.FC = () => {
                                 <a
                                   href={`tel:${cab.driverPhone}`}
                                   onClick={(e) => e.stopPropagation()}
-                                  className="text-[11px] text-blue-600 hover:underline inline-flex items-center gap-1"
+                                  className="text-[11px] text-teal-600 hover:underline inline-flex items-center gap-1"
                                 >
                                   <Phone className="h-3 w-3" />
                                   {cab.driverPhone}
@@ -1055,7 +1055,7 @@ export const ControlDeskPage: React.FC = () => {
                                           includeEmployees: !isVendorScoped,
                                         })
                                       }
-                                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/50 px-2 py-1 text-[11px] font-semibold text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100"
+                                      className="inline-flex items-center gap-1 rounded-lg border border-teal-300 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/50 px-2 py-1 text-[11px] font-semibold text-teal-800 dark:text-teal-200 hover:bg-teal-100"
                                     >
                                       <MessageSquare className="h-3 w-3" />
                                       Msg
@@ -1284,7 +1284,7 @@ export const ControlDeskPage: React.FC = () => {
                                   includeEmployees: true,
                                 })
                               }
-                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 dark:border-indigo-800 dark:bg-indigo-950/50 px-3 py-1.5 text-xs font-semibold text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100"
+                              className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 dark:border-teal-800 dark:bg-teal-950/50 px-3 py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-200 hover:bg-teal-100"
                             >
                               <MessageSquare className="h-3.5 w-3.5" />
                               Message Employees
@@ -1306,7 +1306,7 @@ export const ControlDeskPage: React.FC = () => {
                 </h3>
                 <Link
                   to="/trips"
-                  className="text-[11px] font-medium text-blue-600 hover:underline inline-flex items-center gap-1"
+                  className="text-[11px] font-medium text-teal-600 hover:underline inline-flex items-center gap-1"
                 >
                   Trips
                   <ExternalLink className="h-3 w-3" />

@@ -319,7 +319,7 @@ export const RatingExceptionsTab: React.FC<RatingExceptionsTabProps> = ({
                                 </p>
                                 <Link
                                   to="/rate-cards"
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 hover:underline"
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:underline"
                                 >
                                   Fix Rate Card
                                   <ExternalLink className="h-3 w-3" />
@@ -368,7 +368,7 @@ export const RatingExceptionsTab: React.FC<RatingExceptionsTabProps> = ({
                                       <span className="text-slate-500">Base Zone Rate</span>
                                       <span className="text-right font-mono">{formatInr(panel.data.baseRate)}</span>
                                       <span className="text-slate-500 flex items-center gap-1">
-                                        <Shield className="h-3 w-3 text-indigo-500" /> Guard Route Charge
+                                        <Shield className="h-3 w-3 text-teal-500" /> Guard Route Charge
                                       </span>
                                       <span className="text-right font-mono">{formatInr(panel.data.guardAmount)}</span>
                                       <span className="text-slate-500">Night + Wait + Toll/Park</span>

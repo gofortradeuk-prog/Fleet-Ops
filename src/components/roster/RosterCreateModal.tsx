@@ -180,7 +180,7 @@ export const RosterCreateModal: React.FC<RosterCreateModalProps> = ({
       <div className="w-full max-w-2xl rounded-2xl bg-white shadow-xl border border-slate-200 overflow-hidden my-8">
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
           <div className="flex items-center gap-2.5">
-            <Calendar className="h-5 w-5 text-blue-600" />
+            <Calendar className="h-5 w-5 text-teal-600" />
             <h2 className="font-display text-lg font-bold text-slate-900">
               Create Shift Roster
             </h2>
@@ -368,7 +368,7 @@ export const RosterCreateModal: React.FC<RosterCreateModalProps> = ({
               <label
                 className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 ${
                   employeeSource === 'MASTER'
-                    ? 'border-blue-600 bg-blue-50/50'
+                    ? 'border-teal-600 bg-teal-50/50'
                     : 'border-slate-200 hover:bg-slate-50'
                 }`}
               >
@@ -390,7 +390,7 @@ export const RosterCreateModal: React.FC<RosterCreateModalProps> = ({
               <label
                 className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 ${
                   employeeSource === 'EXCEL'
-                    ? 'border-blue-600 bg-blue-50/50'
+                    ? 'border-teal-600 bg-teal-50/50'
                     : 'border-slate-200 hover:bg-slate-50'
                 }`}
               >

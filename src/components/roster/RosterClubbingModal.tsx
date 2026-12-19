@@ -317,7 +317,7 @@ export const RosterClubbingModal: React.FC<RosterClubbingModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
           <div className="flex items-center gap-2.5">
-            <GitMerge className="h-5 w-5 text-indigo-600" />
+            <GitMerge className="h-5 w-5 text-teal-600" />
             <div>
               <h2 className="font-display text-lg font-bold text-slate-900">
                 Route Clubbing & Fleet Consolidation
@@ -344,7 +344,7 @@ export const RosterClubbingModal: React.FC<RosterClubbingModalProps> = ({
             <p className="mt-0.5 text-sm font-bold text-slate-900 flex items-center gap-1.5">
               <span>{beforeStats.cabCount}</span>
               <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
-              <span className="text-indigo-700">{afterStats.cabCount}</span>
+              <span className="text-teal-700">{afterStats.cabCount}</span>
             </p>
           </div>
           <div className="rounded-lg bg-white border border-slate-200 px-3 py-2">
@@ -373,7 +373,7 @@ export const RosterClubbingModal: React.FC<RosterClubbingModalProps> = ({
             <p className="mt-0.5 text-sm font-bold text-slate-900 flex items-center gap-1.5">
               <span>{beforeStats.totalKm} km</span>
               <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
-              <span className="text-blue-700">{afterStats.totalKm} km</span>
+              <span className="text-teal-700">{afterStats.totalKm} km</span>
             </p>
           </div>
           <div className="rounded-lg bg-white border border-slate-200 px-3 py-2">
@@ -431,7 +431,7 @@ export const RosterClubbingModal: React.FC<RosterClubbingModalProps> = ({
               type="button"
               disabled={applying || candidates.filter((c) => c.violations.length === 0).length === 0}
               onClick={handleAutoClub}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-40"
             >
               <Sparkles className="h-3.5 w-3.5" />
               Auto-Club to Fit Fleet
@@ -470,7 +470,7 @@ export const RosterClubbingModal: React.FC<RosterClubbingModalProps> = ({
                         hasViolations
                           ? 'border-red-200 bg-red-50/40'
                           : isChecked
-                          ? 'border-indigo-500 bg-indigo-50/30'
+                          ? 'border-teal-500 bg-teal-50/30'
                           : 'border-slate-200 bg-white'
                       }`}
                     >
@@ -486,7 +486,7 @@ export const RosterClubbingModal: React.FC<RosterClubbingModalProps> = ({
                                   : [...prev, cand.id]
                               )
                             }
-                            className="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600"
+                            className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-600"
                           />
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
@@ -504,7 +504,7 @@ export const RosterClubbingModal: React.FC<RosterClubbingModalProps> = ({
                                 </span>
                               )}
                               {cand.upsized && (
-                                <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
+                                <span className="rounded bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-700">
                                   Vehicle Upsized
                                 </span>
                               )}
@@ -638,7 +638,7 @@ export const RosterClubbingModal: React.FC<RosterClubbingModalProps> = ({
                       key={r.id}
                       className={`flex cursor-pointer items-center justify-between rounded-lg border p-3 text-xs ${
                         selected
-                          ? 'border-indigo-600 bg-indigo-50/50'
+                          ? 'border-teal-600 bg-teal-50/50'
                           : 'border-slate-200 hover:bg-slate-50'
                       }`}
                     >

@@ -607,7 +607,7 @@ export const SupervisorAlertHost: React.FC = () => {
               type="button"
               onClick={() => void requestDesktopNotificationPermission().then(setNotifPerm)}
               className={`underline font-medium ${
-                !audioUnlocked ? 'text-white' : 'text-blue-600'
+                !audioUnlocked ? 'text-white' : 'text-teal-600'
               }`}
             >
               Allow desktop alerts
@@ -711,7 +711,7 @@ export const SupervisorAlertHost: React.FC = () => {
                     {activeEvent.driverPhone && (
                       <a
                         href={`tel:${activeEvent.driverPhone}`}
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:underline"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-600 hover:underline"
                       >
                         <Phone className="h-3.5 w-3.5" />
                         {activeEvent.driverPhone}

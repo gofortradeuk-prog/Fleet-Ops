@@ -744,7 +744,7 @@ export const EmployeeBulkImportModal: React.FC<EmployeeBulkImportModalProps> = (
                       type="button"
                       disabled={!mapsReady || Boolean(geocodingProgress)}
                       onClick={handleGeocodeMissing}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-800 hover:bg-blue-100 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-100 disabled:opacity-50"
                     >
                       {geocodingProgress ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -809,7 +809,7 @@ export const EmployeeBulkImportModal: React.FC<EmployeeBulkImportModalProps> = (
                             ) : (
                               <span
                                 className={`font-semibold ${
-                                  r.isUpdate ? 'text-blue-700' : 'text-emerald-700'
+                                  r.isUpdate ? 'text-teal-700' : 'text-emerald-700'
                                 }`}
                               >
                                 {r.isUpdate ? 'Update' : 'Create'}
@@ -919,7 +919,7 @@ export const EmployeeBulkImportModal: React.FC<EmployeeBulkImportModalProps> = (
                   </div>
                   <div className="rounded-lg border border-slate-200 bg-white p-3">
                     <p className="text-[11px] text-slate-500">Updates (Upsert)</p>
-                    <p className="mt-1 text-xl font-bold text-blue-700">
+                    <p className="mt-1 text-xl font-bold text-teal-700">
                       {validRows.filter((r) => r.isUpdate).length}
                     </p>
                   </div>

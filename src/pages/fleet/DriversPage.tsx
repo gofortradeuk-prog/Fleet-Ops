@@ -462,7 +462,7 @@ export const DriversPage: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => setSelectedDriverId(d.id)}
-                                  className="font-semibold text-slate-900 hover:text-blue-600"
+                                  className="font-semibold text-slate-900 hover:text-teal-600"
                                 >
                                   {d.name}
                                 </button>
@@ -548,7 +548,7 @@ export const DriversPage: React.FC = () => {
                               <Link
                                 to={`/driver?simulateDriverId=${d.id}`}
                                 title="Simulate Driver App PWA"
-                                className="rounded-lg border border-indigo-200 bg-indigo-50 p-1.5 text-indigo-700 hover:bg-indigo-100"
+                                className="rounded-lg border border-teal-200 bg-teal-50 p-1.5 text-teal-700 hover:bg-teal-100"
                               >
                                 <Smartphone className="h-3.5 w-3.5" />
                               </Link>

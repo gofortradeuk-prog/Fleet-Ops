@@ -91,7 +91,7 @@ export const ReportScheduleModal: React.FC<ReportScheduleModalProps> = ({
       <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div className="flex items-center gap-2.5">
-            <CalendarClock className="h-5 w-5 text-indigo-600" />
+            <CalendarClock className="h-5 w-5 text-teal-600" />
             <div>
               <h2 className="font-display text-lg font-semibold text-slate-900">
                 Report Schedules &amp; Automated Delivery
@@ -225,7 +225,7 @@ export const ReportScheduleModal: React.FC<ReportScheduleModalProps> = ({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
                 >
                   <Plus className="h-4 w-4" />
                   {submitting ? 'Saving...' : 'Save Schedule'}

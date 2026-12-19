@@ -378,7 +378,7 @@ export const ReportsPage: React.FC = () => {
             onClick={() => setScheduleModalOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <CalendarClock className="h-3.5 w-3.5 text-indigo-600" />
+            <CalendarClock className="h-3.5 w-3.5 text-teal-600" />
             Schedules ({schedules.length})
           </button>
 
@@ -387,7 +387,7 @@ export const ReportsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => handleExport('EXCEL')}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-700"
               >
                 <FileSpreadsheet className="h-3.5 w-3.5" />
                 Excel
@@ -452,7 +452,7 @@ export const ReportsPage: React.FC = () => {
                         onClick={() => selectReport(item.key)}
                         className={`w-full text-left rounded-lg px-2.5 py-2 transition-colors ${
                           isActive
-                            ? 'bg-indigo-50 text-indigo-700 font-semibold border border-indigo-200'
+                            ? 'bg-teal-50 text-teal-700 font-semibold border border-teal-200'
                             : 'text-slate-700 hover:bg-slate-50 border border-transparent'
                         }`}
                       >
@@ -502,7 +502,7 @@ export const ReportsPage: React.FC = () => {
                 {dataset.actionNotice && (
                   <Link
                     to={dataset.actionNotice.linkTo}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-100"
                   >
                     {dataset.actionNotice.label}
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -522,7 +522,7 @@ export const ReportsPage: React.FC = () => {
                         : kpi.tone === 'rose'
                         ? 'text-rose-700'
                         : kpi.tone === 'indigo'
-                        ? 'text-indigo-700'
+                        ? 'text-teal-700'
                         : 'text-slate-900';
 
                     return (
@@ -759,9 +759,9 @@ export const ReportsPage: React.FC = () => {
                                   <span>{col.label}</span>
                                   {isSorted ? (
                                     sortDir === 'asc' ? (
-                                      <ArrowUp className="h-3.5 w-3.5 text-indigo-600" />
+                                      <ArrowUp className="h-3.5 w-3.5 text-teal-600" />
                                     ) : (
-                                      <ArrowDown className="h-3.5 w-3.5 text-indigo-600" />
+                                      <ArrowDown className="h-3.5 w-3.5 text-teal-600" />
                                     )
                                   ) : (
                                     <ArrowUpDown className="h-3 w-3 text-slate-400" />

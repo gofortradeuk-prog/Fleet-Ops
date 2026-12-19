@@ -190,7 +190,7 @@ export const MarginPreviewPanel: React.FC<MarginPreviewPanelProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
-              <TrendingUp className="h-4 w-4 text-blue-600" />
+              <TrendingUp className="h-4 w-4 text-teal-600" />
               Zone × Vehicle Margin Preview
             </h2>
             <p className="text-xs text-slate-500">
@@ -203,7 +203,7 @@ export const MarginPreviewPanel: React.FC<MarginPreviewPanelProps> = ({
               type="checkbox"
               checked={escortRequired}
               onChange={(e) => setEscortRequired(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-blue-600"
+              className="h-4 w-4 rounded border-slate-300 text-teal-600"
             />
             Include Guard Route Charge
           </label>

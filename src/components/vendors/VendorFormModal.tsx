@@ -367,7 +367,7 @@ export const VendorFormModal: React.FC<VendorFormModalProps> = ({
                         setCodeEditedManually(false);
                         setCode(generateVendorCode(legalName || 'OPR', effectiveLevel));
                       }}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-600 hover:text-teal-700"
                     >
                       <RefreshCw className="h-3 w-3" />
                       Auto-gen
@@ -520,7 +520,7 @@ export const VendorFormModal: React.FC<VendorFormModalProps> = ({
                     type="checkbox"
                     checked={tdsApplicable}
                     onChange={(e) => setTdsApplicable(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                    className="h-4 w-4 rounded border-slate-300 text-teal-600"
                   />
                 </div>
                 {tdsApplicable && (
@@ -546,7 +546,7 @@ export const VendorFormModal: React.FC<VendorFormModalProps> = ({
                     type="checkbox"
                     checked={gstApplicable}
                     onChange={(e) => setGstApplicable(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                    className="h-4 w-4 rounded border-slate-300 text-teal-600"
                   />
                 </div>
                 {gstApplicable && (
@@ -631,7 +631,7 @@ export const VendorFormModal: React.FC<VendorFormModalProps> = ({
                       key={client.id}
                       className={`rounded-lg border p-3.5 transition-colors ${
                         activeAssign
-                          ? 'border-blue-200 bg-blue-50/40'
+                          ? 'border-teal-200 bg-teal-50/40'
                           : 'border-slate-200 bg-white'
                       }`}
                     >
@@ -641,7 +641,7 @@ export const VendorFormModal: React.FC<VendorFormModalProps> = ({
                             type="checkbox"
                             checked={Boolean(activeAssign)}
                             onChange={() => toggleClientAssignment(client.id)}
-                            className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                            className="h-4 w-4 rounded border-slate-300 text-teal-600"
                           />
                           <span className="text-sm font-semibold text-slate-900">
                             {client.name}
@@ -649,7 +649,7 @@ export const VendorFormModal: React.FC<VendorFormModalProps> = ({
                           <span className="text-xs font-mono text-slate-500">{client.code}</span>
                         </div>
                         {activeAssign && (
-                          <span className="text-xs text-blue-700 tabular-nums">
+                          <span className="text-xs text-teal-700 tabular-nums">
                             {activeAssign.zoneIds.length} zone(s) · {activeAssign.siteIds.length}{' '}
                             site(s)
                           </span>
@@ -657,7 +657,7 @@ export const VendorFormModal: React.FC<VendorFormModalProps> = ({
                       </label>
 
                       {activeAssign && (
-                        <div className="mt-3 grid grid-cols-1 gap-3 border-t border-blue-100 pt-3 sm:grid-cols-2">
+                        <div className="mt-3 grid grid-cols-1 gap-3 border-t border-teal-100 pt-3 sm:grid-cols-2">
                           <div>
                             <div className="text-[11px] font-medium text-slate-600 mb-1.5">
                               Authorized Zones
@@ -675,7 +675,7 @@ export const VendorFormModal: React.FC<VendorFormModalProps> = ({
                                       onClick={() => toggleAssignmentZone(client.id, z.id)}
                                       className={`rounded-md border px-2 py-1 text-xs transition-colors ${
                                         selected
-                                          ? 'border-blue-600 bg-blue-600 text-white'
+                                          ? 'border-teal-600 bg-teal-600 text-white'
                                           : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                                       }`}
                                     >

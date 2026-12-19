@@ -30,11 +30,11 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({ metric
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Link
           to="/employees"
-          className="rounded-xl border border-slate-200 bg-white p-5 hover:border-slate-300 transition-colors"
+          className="card-interactive rounded-xl border border-slate-200 bg-white p-5 hover:border-teal-300 transition-colors"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Employees Transported</span>
-            <Users className="h-4 w-4 text-slate-400" />
+            <Users className="h-4 w-4 text-teal-600" />
           </div>
           <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900">
             {metrics.employeesTransportedToday}{' '}
@@ -45,10 +45,10 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({ metric
           </div>
         </Link>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="card-interactive rounded-xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>On-Time SLA %</span>
-            <Clock className="h-4 w-4 text-slate-400" />
+            <Clock className="h-4 w-4 text-teal-600" />
           </div>
           <div
             className={`mt-2 font-mono text-2xl font-bold tabular-nums ${
@@ -68,11 +68,11 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({ metric
 
         <Link
           to="/billing"
-          className="rounded-xl border border-slate-200 bg-white p-5 hover:border-slate-300 transition-colors"
+          className="card-interactive rounded-xl border border-slate-200 bg-white p-5 hover:border-teal-300 transition-colors"
         >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Transport Cost MTD</span>
-            <IndianRupee className="h-4 w-4 text-slate-400" />
+            <IndianRupee className="h-4 w-4 text-teal-600" />
           </div>
           <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900">
             ₹{metrics.costMtd.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
@@ -82,7 +82,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({ metric
           </div>
         </Link>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="card-interactive rounded-xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Complaints &amp; SLA Alerts</span>
             <AlertTriangle
@@ -118,7 +118,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({ metric
             </div>
             <Link
               to="/reports?report=EMPLOYEE_TRIP_REPORT"
-              className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
+              className="inline-flex items-center gap-1 text-xs font-medium text-teal-600 hover:text-teal-800"
             >
               Employee Log <ArrowRight className="h-3.5 w-3.5" />
             </Link>
@@ -146,8 +146,8 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({ metric
                     fontSize: '12px',
                   }}
                 />
-                <Bar dataKey="employees" name="Employees" fill="#4f46e5" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="trips" name="Trips" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="employees" name="Employees" fill="#0d9488" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="trips" name="Trips" fill="#14b8a6" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -165,7 +165,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({ metric
             </div>
             <Link
               to="/reports?report=ZONE_REVENUE_REPORT"
-              className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
+              className="inline-flex items-center gap-1 text-xs font-medium text-teal-600 hover:text-teal-800"
             >
               Zone Report <ArrowRight className="h-3.5 w-3.5" />
             </Link>
@@ -206,7 +206,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({ metric
                     }}
                     formatter={(val) => [`₹${Number(val ?? 0).toLocaleString('en-IN')}`, 'Cost']}
                   />
-                  <Bar dataKey="cost" name="Spend ₹" fill="#4f46e5" radius={[0, 4, 4, 0]} barSize={18} />
+                  <Bar dataKey="cost" name="Spend ₹" fill="#0d9488" radius={[0, 4, 4, 0]} barSize={18} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -227,7 +227,7 @@ export const ClientDashboardView: React.FC<ClientDashboardViewProps> = ({ metric
           </div>
           <Link
             to="/reports?report=DELAY_OTP_REPORT"
-            className="inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800"
+            className="inline-flex items-center gap-1 text-xs font-medium text-teal-600 hover:text-teal-800"
           >
             Delay &amp; SLA Report <ArrowRight className="h-3.5 w-3.5" />
           </Link>

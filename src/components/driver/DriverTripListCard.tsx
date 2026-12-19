@@ -96,11 +96,11 @@ export const DriverTripListCard: React.FC<DriverTripListCardProps> = ({
               <span className="text-base font-bold text-slate-900">
                 {trip.routeCode || trip.routeId}
               </span>
-              <span className="text-xs font-mono font-semibold text-indigo-700">
+              <span className="text-xs font-mono font-semibold text-teal-700">
                 {trip.direction}
               </span>
               {needsResponse && trip.supervisorAllocAt && (
-                <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-600 text-white">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-teal-600 text-white">
                   Control Desk Push
                 </span>
               )}
@@ -149,7 +149,7 @@ export const DriverTripListCard: React.FC<DriverTripListCardProps> = ({
                 className={`flex items-center justify-between text-xs font-semibold px-3 py-1.5 rounded-lg ${
                   remainingSec <= 300
                     ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                    : 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                    : 'bg-teal-50 text-teal-800 border border-teal-200'
                 }`}
               >
                 <span className="inline-flex items-center gap-1.5">
@@ -187,7 +187,7 @@ export const DriverTripListCard: React.FC<DriverTripListCardProps> = ({
             onClick={() => onOpenTrip(trip)}
             className={`w-full min-h-[48px] rounded-xl text-sm font-bold inline-flex items-center justify-center gap-2 transition ${
               trip.status === 'In Progress'
-                ? 'bg-sky-600 text-white hover:bg-sky-700'
+                ? 'bg-teal-600 text-white hover:bg-teal-700'
                 : isTerminal
                 ? 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                 : 'bg-slate-900 text-white hover:bg-slate-800'

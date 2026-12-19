@@ -6,6 +6,7 @@ export interface NavItem {
   path: string;
   group: 'Operations' | 'Network & Fleet' | 'Finance & Analytics' | 'Administration';
   phase: 1 | 2;
+  adminOnly?: boolean;
 }
 
 export const NAV_ITEMS: NavItem[] = [
@@ -29,9 +30,10 @@ export const NAV_ITEMS: NavItem[] = [
 
   { module: 'rateCards', label: 'Rate Cards', path: '/rate-cards', group: 'Finance & Analytics', phase: 2 },
   { module: 'billing', label: 'Billing & Statements', path: '/billing', group: 'Finance & Analytics', phase: 2 },
+  { module: 'billing', label: 'Cab Statements', path: '/billing/cab-statements', group: 'Finance & Analytics', phase: 2 },
   { module: 'reports', label: 'Reports', path: '/reports', group: 'Finance & Analytics', phase: 2 },
 
   { module: 'users', label: 'Users & Access', path: '/users', group: 'Administration', phase: 1 },
-  { module: 'settings', label: 'Audit Logs', path: '/audit-logs', group: 'Administration', phase: 2 },
+  { module: 'settings', label: 'Audit Logs', path: '/audit-logs', group: 'Administration', phase: 2, adminOnly: true },
   { module: 'settings', label: 'Settings', path: '/settings', group: 'Administration', phase: 2 },
 ];

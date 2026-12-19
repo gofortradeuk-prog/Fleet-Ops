@@ -539,7 +539,7 @@ export const VendorsPage: React.FC<VendorsPageProps> = ({ mode }) => {
                         <button
                           type="button"
                           onClick={() => setSelectedVendorId(v.id)}
-                          className="text-left font-medium text-slate-900 hover:text-blue-700"
+                          className="text-left font-medium text-slate-900 hover:text-teal-700"
                         >
                           {v.legalName}
                         </button>
@@ -721,7 +721,7 @@ export const VendorsPage: React.FC<VendorsPageProps> = ({ mode }) => {
                         <button
                           type="button"
                           onClick={() => setSelectedVendorId(v.id)}
-                          className="text-left font-medium text-slate-900 hover:text-blue-700"
+                          className="text-left font-medium text-slate-900 hover:text-teal-700"
                         >
                           {v.legalName}
                         </button>

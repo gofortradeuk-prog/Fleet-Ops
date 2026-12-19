@@ -303,7 +303,7 @@ export const SiteFormModal: React.FC<SiteFormModalProps> = ({
                       type="checkbox"
                       checked={selectedShiftIds.includes(s.id)}
                       onChange={() => toggleShift(s.id)}
-                      className="rounded border-slate-300 text-blue-600"
+                      className="rounded border-slate-300 text-teal-600"
                     />
                     {s.name} ({s.loginTime}–{s.logoutTime})
                   </label>

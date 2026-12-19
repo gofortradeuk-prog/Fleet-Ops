@@ -732,7 +732,7 @@ export const MessagingPage: React.FC = () => {
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       {due.quietHoursSuppressed ? (
-                        <Moon className="h-4 w-4 text-indigo-600" />
+                        <Moon className="h-4 w-4 text-teal-600" />
                       ) : due.kind === 'DELAY_ALERT' ? (
                         <AlertTriangle className="h-4 w-4 text-amber-600" />
                       ) : (
@@ -740,7 +740,7 @@ export const MessagingPage: React.FC = () => {
                       )}
                       <span className="font-semibold text-sm text-slate-900">{due.title}</span>
                       {due.quietHoursSuppressed && (
-                        <span className="text-xs font-medium text-indigo-700">
+                        <span className="text-xs font-medium text-teal-700">
                           · Quiet hours (low priority)
                         </span>
                       )}

@@ -319,7 +319,7 @@ export const BillingPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setBillingMonth('ALL')}
-                className="text-[11px] text-indigo-700 hover:underline"
+                className="text-[11px] text-teal-700 hover:underline"
               >
                 All
               </button>

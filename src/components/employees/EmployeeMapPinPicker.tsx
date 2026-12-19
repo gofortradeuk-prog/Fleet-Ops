@@ -129,7 +129,7 @@ export const EmployeeMapPinPicker: React.FC<EmployeeMapPinPickerProps> = ({
               {loading ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Navigation className="h-3.5 w-3.5 text-blue-600" />
+                <Navigation className="h-3.5 w-3.5 text-teal-600" />
               )}
               {loading ? 'Geocoding…' : 'Fetch from Address'}
             </button>

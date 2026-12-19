@@ -478,7 +478,7 @@ export const EmployeesPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setZoneFilter('ZONE_MISSING')}
-            className="mt-0.5 text-xs font-medium text-blue-700 hover:underline"
+            className="mt-0.5 text-xs font-medium text-teal-700 hover:underline"
           >
             Filter unmapped rows
           </button>
@@ -796,7 +796,7 @@ export const EmployeesPage: React.FC = () => {
                             </span>
                           )}
                           {emp.specialNeeds && (
-                            <span className="rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 text-[10px] font-semibold text-blue-800">
+                            <span className="rounded bg-teal-50 border border-teal-200 px-1.5 py-0.5 text-[10px] font-semibold text-teal-800">
                               Special Needs
                             </span>
                           )}

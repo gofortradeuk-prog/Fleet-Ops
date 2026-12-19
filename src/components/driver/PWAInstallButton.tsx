@@ -12,7 +12,7 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={() => void triggerInstall()}
-        className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 active:scale-[0.98] transition shrink-0"
+        className="inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded-lg bg-teal-600 text-white text-xs font-semibold hover:bg-teal-700 active:scale-[0.98] transition shrink-0"
       >
         <Download className="w-3.5 h-3.5" />
         Install App
@@ -41,13 +41,13 @@ export const PWAInstallButton: React.FC = () => {
             {isIos ? (
               <ol className="space-y-3 text-sm text-slate-800 bg-slate-50 rounded-xl p-4 border border-slate-200">
                 <li className="flex items-center gap-2.5">
-                  <Share2 className="w-5 h-5 text-indigo-600 shrink-0" />
+                  <Share2 className="w-5 h-5 text-teal-600 shrink-0" />
                   <span>
                     1. Tap the <strong>Share</strong> icon in Safari&apos;s toolbar.
                   </span>
                 </li>
                 <li className="flex items-center gap-2.5">
-                  <PlusSquare className="w-5 h-5 text-indigo-600 shrink-0" />
+                  <PlusSquare className="w-5 h-5 text-teal-600 shrink-0" />
                   <span>
                     2. Scroll down and tap <strong>Add to Home Screen</strong>.
                   </span>

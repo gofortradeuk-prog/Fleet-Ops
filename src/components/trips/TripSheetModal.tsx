@@ -216,7 +216,7 @@ export const TripSheetModal: React.FC<TripSheetModalProps> = ({
               <button
                 type="button"
                 onClick={() => void handleOpenMessaging(false, true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-xs font-medium text-indigo-800 hover:bg-indigo-100"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-teal-200 bg-teal-50 text-xs font-medium text-teal-800 hover:bg-teal-100"
               >
                 <MessageSquare className="w-3.5 h-3.5" />
                 Message employees of this trip
@@ -395,7 +395,7 @@ export const TripSheetModal: React.FC<TripSheetModalProps> = ({
                 Ordered Employee Stops ({stops.length})
               </h3>
               {trip.otpEnabled && (
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-indigo-700">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-teal-700">
                   <KeyRound className="w-3.5 h-3.5" />
                   Boarding OTP Enabled
                 </span>
@@ -423,7 +423,7 @@ export const TripSheetModal: React.FC<TripSheetModalProps> = ({
                           {s.employeeId} · {s.gender} · {phoneDisplay}
                         </span>
                         {trip.otpEnabled && s.otp && (
-                          <span className="px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-[11px] font-mono font-semibold text-indigo-800">
+                          <span className="px-2 py-0.5 rounded bg-teal-50 border border-teal-200 text-[11px] font-mono font-semibold text-teal-800">
                             OTP {s.otp}
                             {s.otpVerified ? ' (Verified)' : ''}
                           </span>

@@ -536,7 +536,7 @@ export const InvoiceDetailDrawer: React.FC<InvoiceDetailDrawerProps> = ({
                     <span className="font-mono">{formatInr(invoice.grandTotal)}</span>
                   </div>
                   {invoice.creditDebitAdjustmentTotal !== 0 && (
-                    <div className="flex justify-between text-indigo-700 font-semibold">
+                    <div className="flex justify-between text-teal-700 font-semibold">
                       <span>Post-Approval Credit/Debit Notes</span>
                       <span className="font-mono">
                         {formatInr(invoice.creditDebitAdjustmentTotal)}

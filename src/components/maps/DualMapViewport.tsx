@@ -64,7 +64,7 @@ export function statusMarkerHex(status: string): string {
     case 'FREE':
       return '#059669'; // emerald-600
     case 'ON_TRIP':
-      return '#2563eb'; // blue-600
+      return '#0d9488'; // teal-600
     case 'Delayed':
     case 'ALLOCATED':
       return '#d97706'; // amber-600
@@ -122,7 +122,7 @@ const GoogleMapOverlayLayer: React.FC<GoogleOverlayProps> = ({
       const poly = new mapsLib.Polyline({
         path: plannedPath,
         geodesic: true,
-        strokeColor: '#6366f1',
+        strokeColor: '#14b8a6',
         strokeOpacity: 0.55,
         strokeWeight: 3,
         icons: [
@@ -153,10 +153,10 @@ const GoogleMapOverlayLayer: React.FC<GoogleOverlayProps> = ({
       const circle = new mapsLib.Circle({
         center: { lat: gf.lat, lng: gf.lng },
         radius: gf.radiusM,
-        strokeColor: gf.color || '#2563eb',
+        strokeColor: gf.color || '#0d9488',
         strokeOpacity: 0.7,
         strokeWeight: 1.5,
-        fillColor: gf.color || '#3b82f6',
+        fillColor: gf.color || '#14b8a6',
         fillOpacity: 0.12,
         map,
       });
@@ -254,7 +254,7 @@ const LeafletViewport: React.FC<{
     if (plannedPath.length >= 2) {
       const latlngs = plannedPath.map((p) => [p.lat, p.lng] as [number, number]);
       L.polyline(latlngs, {
-        color: '#6366f1',
+        color: '#14b8a6',
         weight: 3,
         opacity: 0.7,
         dashArray: '6 6',
@@ -275,9 +275,9 @@ const LeafletViewport: React.FC<{
     geofences.forEach((gf) => {
       L.circle([gf.lat, gf.lng], {
         radius: gf.radiusM,
-        color: gf.color || '#2563eb',
+        color: gf.color || '#0d9488',
         weight: 1.5,
-        fillColor: gf.color || '#3b82f6',
+        fillColor: gf.color || '#14b8a6',
         fillOpacity: 0.12,
       }).addTo(group);
     });
@@ -301,7 +301,7 @@ const LeafletViewport: React.FC<{
           ? '#059669'
           : st.status === 'No-show'
           ? '#dc2626'
-          : '#4f46e5';
+          : '#0d9488';
       const icon = L.divIcon({
         className: 'fleetops-leaflet-stop',
         html: `<div style="background:${bg};color:#fff;width:22px;height:22px;border-radius:9999px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 5px rgba(0,0,0,0.3);">${st.sequence}</div>`,
@@ -496,7 +496,7 @@ export const DualMapViewport: React.FC<DualMapViewportProps> = ({
                   ? '#059669'
                   : st.status === 'No-show'
                   ? '#dc2626'
-                  : '#4f46e5';
+                  : '#0d9488';
               return (
                 <AdvancedMarker
                   key={st.id}

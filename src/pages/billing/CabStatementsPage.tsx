@@ -211,7 +211,7 @@ export const CabStatementsPage: React.FC = () => {
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-            <Receipt className="w-6 h-6 text-indigo-600" />
+            <Receipt className="w-6 h-6 text-teal-600" />
             Month-End Cab Billing &amp; Deduction Statements
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
@@ -332,7 +332,7 @@ export const CabStatementsPage: React.FC = () => {
                       <span className="px-2 py-0.5 rounded border border-slate-200 bg-white text-[11px] font-semibold uppercase text-slate-600">
                         {st.partyLevel}
                       </span>
-                      <span className="px-2 py-0.5 rounded border border-indigo-200 bg-indigo-50 text-[11px] font-semibold text-indigo-800">
+                      <span className="px-2 py-0.5 rounded border border-teal-200 bg-teal-50 text-[11px] font-semibold text-teal-800">
                         {st.deductBeforeGst ? 'Deduct Before GST' : 'Deduct After GST'}
                       </span>
                     </div>

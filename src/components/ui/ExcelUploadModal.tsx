@@ -124,7 +124,7 @@ export const ExcelUploadModal: React.FC<ExcelUploadModalProps> = ({
             <label className="block text-xs font-semibold text-slate-900 mb-2">
               Step 2: Upload completed .xlsx or .csv file
             </label>
-            <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white px-6 py-6 text-center hover:border-blue-400 hover:bg-blue-50/30 transition-colors">
+            <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white px-6 py-6 text-center hover:border-teal-400 hover:bg-teal-50/30 transition-colors">
               <Upload className="h-6 w-6 text-slate-400" />
               <span className="mt-2 text-sm font-medium text-slate-700">
                 {parsing

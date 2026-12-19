@@ -252,7 +252,7 @@ export const ComplianceReviewQueue: React.FC<ComplianceReviewQueueProps> = ({
     }
     if (d.status === 'Under Review') {
       return (
-        <span className="inline-flex rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">
+        <span className="inline-flex rounded-md bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-700">
           Under Review
         </span>
       );
@@ -281,7 +281,7 @@ export const ComplianceReviewQueue: React.FC<ComplianceReviewQueueProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search cab reg, driver, vendor, doc type..."
-              className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs focus:border-blue-500 focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-3 text-xs focus:border-teal-500 focus:outline-none"
             />
           </div>
 
@@ -335,7 +335,7 @@ export const ComplianceReviewQueue: React.FC<ComplianceReviewQueueProps> = ({
                     setRejectOpen(false);
                   }}
                   className={`w-full px-4 py-3 text-left transition-colors ${
-                    active ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                    active ? 'bg-teal-50/70' : 'hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -448,7 +448,7 @@ export const ComplianceReviewQueue: React.FC<ComplianceReviewQueueProps> = ({
                         type="button"
                         disabled={busyAction}
                         onClick={() => handleTransition('Under Review')}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-medium text-teal-700 hover:bg-teal-100 disabled:opacity-50"
                       >
                         <Play className="h-3.5 w-3.5" />
                         Mark Under Review
@@ -551,7 +551,7 @@ export const ComplianceReviewQueue: React.FC<ComplianceReviewQueueProps> = ({
                       onClick={() => setSelectedDocId(ver.id)}
                       className={`flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
                         isCurrent
-                          ? 'border-blue-400 bg-blue-50/50'
+                          ? 'border-teal-400 bg-teal-50/50'
                           : 'border-slate-200 hover:bg-slate-50'
                       }`}
                     >
@@ -573,7 +573,7 @@ export const ComplianceReviewQueue: React.FC<ComplianceReviewQueueProps> = ({
                           target="_blank"
                           rel="noreferrer"
                           onClick={(e) => e.stopPropagation()}
-                          className="text-blue-600 hover:underline"
+                          className="text-teal-600 hover:underline"
                         >
                           View
                         </a>

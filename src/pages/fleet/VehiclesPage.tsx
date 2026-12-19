@@ -475,7 +475,7 @@ export const VehiclesPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => setSelectedVehicleId(v.id)}
-                              className="font-mono font-bold text-slate-900 hover:text-blue-600"
+                              className="font-mono font-bold text-slate-900 hover:text-teal-600"
                             >
                               {v.regNo}
                             </button>

@@ -721,7 +721,7 @@ export const DeployTaxiModal: React.FC<DeployTaxiModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowQuickSupplier((v) => !v)}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   {showQuickSupplier ? 'Cancel Quick Add' : 'Quick Add Supplier'}
@@ -729,7 +729,7 @@ export const DeployTaxiModal: React.FC<DeployTaxiModalProps> = ({
               </div>
 
               {showQuickSupplier && (
-                <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3 space-y-2.5">
+                <div className="rounded-lg border border-teal-200 bg-teal-50/70 p-3 space-y-2.5">
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
                     <input
                       type="text"

@@ -418,7 +418,7 @@ export const VehicleDetailDrawer: React.FC<VehicleDetailDrawerProps> = ({
                 <div>
                   <span className="text-[11px] text-slate-500">Tracking Source</span>
                   <p className="text-sm font-medium text-slate-800 flex items-center gap-1">
-                    <Smartphone className="h-3.5 w-3.5 text-blue-600" />
+                    <Smartphone className="h-3.5 w-3.5 text-teal-600" />
                     {vehicle.gpsDeviceId ? `GPS: ${vehicle.gpsDeviceId}` : 'Driver Phone GPS'}
                   </p>
                 </div>
@@ -428,7 +428,7 @@ export const VehicleDetailDrawer: React.FC<VehicleDetailDrawerProps> = ({
               <div className="rounded-xl border border-slate-200 p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                    <UserCheck className="h-3.5 w-3.5 text-blue-600" />
+                    <UserCheck className="h-3.5 w-3.5 text-teal-600" />
                     Daily Driver Duty Check-In (Phase 9A Compatible)
                   </h3>
                   {vehicle.currentDutyDate && (
@@ -477,7 +477,7 @@ export const VehicleDetailDrawer: React.FC<VehicleDetailDrawerProps> = ({
                     <button
                       type="submit"
                       disabled={checkingIn}
-                      className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                      className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-700 disabled:opacity-50"
                     >
                       {checkingIn ? 'Logging…' : 'Log Duty Check-In'}
                     </button>
@@ -561,7 +561,7 @@ export const VehicleDetailDrawer: React.FC<VehicleDetailDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => onBlockDates(vehicle)}
-                      className="text-xs font-medium text-blue-600 hover:underline"
+                      className="text-xs font-medium text-teal-600 hover:underline"
                     >
                       + Block Dates
                     </button>
@@ -836,7 +836,7 @@ export const VehicleDetailDrawer: React.FC<VehicleDetailDrawerProps> = ({
                           <span
                             className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
                               m.mappingType === 'DAILY_DUTY_CHECKIN'
-                                ? 'bg-blue-50 text-blue-700'
+                                ? 'bg-teal-50 text-teal-700'
                                 : 'bg-slate-100 text-slate-700'
                             }`}
                           >

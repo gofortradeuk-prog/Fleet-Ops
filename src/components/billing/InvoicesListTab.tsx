@@ -160,7 +160,7 @@ export const InvoicesListTab: React.FC<InvoicesListTabProps> = ({
                       <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-slate-900">
                         {formatInr(inv.netPayableAmount)}
                         {inv.creditDebitAdjustmentTotal !== 0 && (
-                          <p className="text-[11px] font-normal text-indigo-700">
+                          <p className="text-[11px] font-normal text-teal-700">
                             C/D: {formatInr(inv.creditDebitAdjustmentTotal)}
                           </p>
                         )}

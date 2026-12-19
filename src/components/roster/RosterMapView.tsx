@@ -15,13 +15,13 @@ const MAPS_KEY_PRESENT = Boolean(
 );
 
 const ROUTE_COLORS = [
-  '#2563eb',
+  '#0d9488',
   '#059669',
   '#d97706',
-  '#7c3aed',
+  '#0f766e',
   '#e11d48',
   '#0891b2',
-  '#4f46e5',
+  '#0d9488',
   '#0d9488',
   '#c026d3',
   '#ea580c',
@@ -212,7 +212,7 @@ export const RosterMapView: React.FC<RosterMapViewProps> = ({
             <button
               type="button"
               onClick={() => setSelectedRouteId(null)}
-              className="text-xs font-medium text-blue-600 hover:underline"
+              className="text-xs font-medium text-teal-600 hover:underline"
             >
               Show All
             </button>

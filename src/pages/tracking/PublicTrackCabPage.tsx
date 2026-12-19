@@ -96,7 +96,7 @@ export const PublicTrackCabPage: React.FC = () => {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="bg-white border border-slate-200 rounded-2xl p-8 max-w-md w-full text-center space-y-2 shadow-sm">
-          <Navigation className="w-7 h-7 text-blue-600 mx-auto animate-pulse" />
+          <Navigation className="w-7 h-7 text-teal-600 mx-auto animate-pulse" />
           <p className="text-sm font-semibold text-slate-900">Loading live cab location...</p>
           <p className="text-xs text-slate-500">Connecting to live trip feed.</p>
         </div>
@@ -129,7 +129,7 @@ export const PublicTrackCabPage: React.FC = () => {
       <header className="bg-slate-950 text-white px-4 py-3.5 border-b border-slate-800">
         <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-xs shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center font-bold text-xs shrink-0">
               FO
             </div>
             <div className="min-w-0">

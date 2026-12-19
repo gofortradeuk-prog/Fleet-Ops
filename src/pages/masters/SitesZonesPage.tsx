@@ -316,7 +316,7 @@ export const SitesZonesPage: React.FC = () => {
               type="button"
               disabled={seeding}
               onClick={handleSeedDemo}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-700 hover:bg-teal-100 disabled:opacity-50"
             >
               <Database className="h-3.5 w-3.5" />
               {seeding ? 'Seeding…' : 'Seed Sample Masters'}
@@ -410,7 +410,7 @@ export const SitesZonesPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setBulkUploadTab('zone-mapping')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-teal-700"
                 >
                   <Upload className="h-3.5 w-3.5" />
                   Upload Pincode → Zone Mapping
@@ -421,7 +421,7 @@ export const SitesZonesPage: React.FC = () => {
 
           <div className="border-t pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5 border-slate-200 space-y-2.5">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-              <Compass className="h-4 w-4 text-blue-600" />
+              <Compass className="h-4 w-4 text-teal-600" />
               Test Address / Pincode Resolution
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">

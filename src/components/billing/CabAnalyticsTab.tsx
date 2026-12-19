@@ -205,7 +205,7 @@ export const CabAnalyticsTab: React.FC<CabAnalyticsTabProps> = ({
               <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
                 Avg Seat Utilisation
               </p>
-              <p className="mt-1 text-xl font-bold font-mono tabular-nums text-indigo-700">
+              <p className="mt-1 text-xl font-bold font-mono tabular-nums text-teal-700">
                 {kpis.avgSeatUtil.toFixed(1)}%
               </p>
             </div>
@@ -247,7 +247,7 @@ export const CabAnalyticsTab: React.FC<CabAnalyticsTabProps> = ({
 
           {!isPlatform && (
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-              <BarChart3 className="h-4 w-4 text-indigo-600" />
+              <BarChart3 className="h-4 w-4 text-teal-600" />
               Cab Fleet Utilisation ({billingMonth})
             </div>
           )}

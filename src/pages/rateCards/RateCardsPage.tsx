@@ -478,7 +478,7 @@ export const RateCardsPage: React.FC = () => {
                                 setEditingCard(rc);
                                 setModalOpen(true);
                               }}
-                              className="text-left font-medium text-slate-900 hover:text-blue-700"
+                              className="text-left font-medium text-slate-900 hover:text-teal-700"
                             >
                               {rc.name}
                             </button>

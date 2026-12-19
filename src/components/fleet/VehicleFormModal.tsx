@@ -440,7 +440,7 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
               />
             </div>
             <div className="flex items-start gap-2.5 text-xs text-slate-600">
-              <Smartphone className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
+              <Smartphone className="h-4 w-4 text-teal-600 shrink-0 mt-0.5" />
               <p>
                 No dedicated GPS hardware required. Live tracking streams from the assigned
                 driver&apos;s phone once they complete daily duty check-in in the Driver App.

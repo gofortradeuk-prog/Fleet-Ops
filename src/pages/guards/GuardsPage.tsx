@@ -570,7 +570,7 @@ export const GuardsPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <Shield className="h-6 w-6 text-indigo-600" />
+            <Shield className="h-6 w-6 text-teal-600" />
             <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
               Security Guards
             </h1>
@@ -606,7 +606,7 @@ export const GuardsPage: React.FC = () => {
             <button
               type="button"
               onClick={openCreate}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-xs hover:bg-blue-700"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white shadow-xs hover:bg-teal-700"
             >
               <Plus className="h-4 w-4" />
               Add Guard
@@ -644,7 +644,7 @@ export const GuardsPage: React.FC = () => {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search name, phone, ID, supplier..."
-            className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-3 text-xs focus:border-blue-500 focus:outline-none"
+            className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-3 text-xs focus:border-teal-500 focus:outline-none"
           />
         </div>
 
@@ -729,7 +729,7 @@ export const GuardsPage: React.FC = () => {
                               className="h-9 w-9 rounded-full object-cover border border-slate-200"
                             />
                           ) : (
-                            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-50 text-xs font-bold text-indigo-700">
+                            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-teal-50 text-xs font-bold text-teal-700">
                               {g.name.slice(0, 2).toUpperCase()}
                             </div>
                           )}
@@ -1079,7 +1079,7 @@ export const GuardsPage: React.FC = () => {
                           }
                           className={`rounded-md px-2.5 py-1 text-xs font-medium ${
                             checked
-                              ? 'bg-blue-600 text-white'
+                              ? 'bg-teal-600 text-white'
                               : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                           }`}
                         >
@@ -1112,7 +1112,7 @@ export const GuardsPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                  className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-medium text-white hover:bg-teal-700 disabled:opacity-50"
                 >
                   {saving ? 'Saving...' : 'Save Guard'}
                 </button>
@@ -1218,7 +1218,7 @@ export const GuardsPage: React.FC = () => {
                   <button
                     type="submit"
                     disabled={uploadingDoc || !docFile}
-                    className="w-full rounded-lg bg-blue-600 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                    className="w-full rounded-lg bg-teal-600 py-2 text-xs font-medium text-white hover:bg-teal-700 disabled:opacity-50"
                   >
                     {uploadingDoc ? 'Uploading...' : 'Upload Document'}
                   </button>
@@ -1270,7 +1270,7 @@ export const GuardsPage: React.FC = () => {
                             href={d.fileUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-blue-600 hover:bg-blue-50"
+                            className="rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-teal-600 hover:bg-teal-50"
                           >
                             View
                           </a>
@@ -1541,7 +1541,7 @@ export const GuardsPage: React.FC = () => {
                 type="button"
                 disabled={importing || importRows.filter((r) => r.errors.length === 0).length === 0}
                 onClick={() => void handleConfirmImport()}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-medium text-white hover:bg-teal-700 disabled:opacity-50"
               >
                 {importing
                   ? 'Importing...'

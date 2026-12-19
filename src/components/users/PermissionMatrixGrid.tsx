@@ -170,7 +170,7 @@ export const PermissionMatrixGrid: React.FC<PermissionMatrixGridProps> = ({
                           disabled={cellDisabled}
                           onChange={() => toggleCell(mod.key, act.key)}
                           aria-label={`${mod.label} ${act.label}`}
-                          className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                          className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
                         />
                       </td>
                     );

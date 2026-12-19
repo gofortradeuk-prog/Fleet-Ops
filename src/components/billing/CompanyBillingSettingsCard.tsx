@@ -171,7 +171,7 @@ export const CompanyBillingSettingsCard: React.FC<CompanyBillingSettingsCardProp
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
         <div className="flex items-center gap-2">
-          <Building2 className="h-4 w-4 text-indigo-600" />
+          <Building2 className="h-4 w-4 text-teal-600" />
           <div>
             <h3 className="text-sm font-semibold text-slate-900">
               Company Tax, Bank & Invoice Numbering Profile

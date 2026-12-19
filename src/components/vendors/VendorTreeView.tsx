@@ -82,12 +82,12 @@ export const VendorTreeView: React.FC<VendorTreeViewProps> = ({
                 <ChevronDown className="h-4 w-4" />
               )}
             </button>
-            <Truck className="h-4 w-4 text-blue-600" />
+            <Truck className="h-4 w-4 text-teal-600" />
             <div>
               <button
                 type="button"
                 onClick={() => onSelectVendor(vendor)}
-                className="text-left text-sm font-semibold text-slate-900 hover:text-blue-700"
+                className="text-left text-sm font-semibold text-slate-900 hover:text-teal-700"
               >
                 {vendor.legalName}
               </button>
@@ -161,7 +161,7 @@ export const VendorTreeView: React.FC<VendorTreeViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onSelectVendor(sub)}
-                          className="text-xs font-semibold text-slate-900 hover:text-blue-700"
+                          className="text-xs font-semibold text-slate-900 hover:text-teal-700"
                         >
                           {sub.legalName}
                         </button>

@@ -228,7 +228,7 @@ export const ComplianceDocTypesManager: React.FC<ComplianceDocTypesManagerProps>
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-700"
             >
               <Plus className="h-3.5 w-3.5" />
               Add Doc Type
@@ -450,7 +450,7 @@ export const ComplianceDocTypesManager: React.FC<ComplianceDocTypesManagerProps>
                     <button
                       type="button"
                       onClick={() => setSelectedClientIds([])}
-                      className="text-[11px] text-blue-600 hover:underline"
+                      className="text-[11px] text-teal-600 hover:underline"
                     >
                       Reset to All Clients
                     </button>
@@ -469,14 +469,14 @@ export const ComplianceDocTypesManager: React.FC<ComplianceDocTypesManagerProps>
                           onClick={() => toggleClientScope(c.id)}
                           className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs ${
                             checked
-                              ? 'bg-blue-50 font-medium text-blue-800'
+                              ? 'bg-teal-50 font-medium text-teal-800'
                               : 'text-slate-700 hover:bg-slate-50'
                           }`}
                         >
                           <span>
                             {c.name} ({c.code})
                           </span>
-                          {checked && <Check className="h-3.5 w-3.5 text-blue-600" />}
+                          {checked && <Check className="h-3.5 w-3.5 text-teal-600" />}
                         </button>
                       );
                     })
@@ -507,7 +507,7 @@ export const ComplianceDocTypesManager: React.FC<ComplianceDocTypesManagerProps>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                  className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-medium text-white hover:bg-teal-700 disabled:opacity-50"
                 >
                   {saving ? 'Saving...' : 'Save Rule'}
                 </button>

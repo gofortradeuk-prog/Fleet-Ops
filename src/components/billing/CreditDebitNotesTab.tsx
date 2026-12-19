@@ -184,7 +184,7 @@ export const CreditDebitNotesTab: React.FC<CreditDebitNotesTabProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenInvoice(inv)}
-                            className="font-mono font-semibold text-indigo-700 hover:underline"
+                            className="font-mono font-semibold text-teal-700 hover:underline"
                           >
                             {n.invoiceNumber}
                           </button>

@@ -29,8 +29,8 @@ export default defineConfig(() => {
           scope: '/',
           display: 'standalone',
           orientation: 'portrait',
-          theme_color: '#0f172a',
-          background_color: '#0f172a',
+          theme_color: '#042f2e',
+          background_color: '#042f2e',
           icons: [
             {
               src: '/pwa-192x192.png',

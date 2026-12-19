@@ -343,11 +343,11 @@ export const ComplianceDashboardPanel: React.FC<ComplianceDashboardPanelProps> =
           onClick={() => setBucketFilter('EXP_30')}
           className={`rounded-xl border p-4 text-left transition-all ${
             bucketFilter === 'EXP_30'
-              ? 'border-blue-500 bg-blue-50 ring-1 ring-blue-500'
-              : 'border-slate-200 bg-white hover:border-blue-300'
+              ? 'border-teal-500 bg-teal-50 ring-1 ring-teal-500'
+              : 'border-slate-200 bg-white hover:border-teal-300'
           }`}
         >
-          <div className="flex items-center justify-between text-blue-600">
+          <div className="flex items-center justify-between text-teal-600">
             <span className="text-xs font-medium">Expiring ≤ 30 Days</span>
             <Clock className="h-4 w-4" />
           </div>
@@ -358,14 +358,14 @@ export const ComplianceDashboardPanel: React.FC<ComplianceDashboardPanelProps> =
         <button
           type="button"
           onClick={onJumpToReviewQueue}
-          className="rounded-xl border border-slate-200 bg-white p-4 text-left transition-all hover:border-indigo-400 hover:bg-indigo-50/40"
+          className="rounded-xl border border-slate-200 bg-white p-4 text-left transition-all hover:border-teal-400 hover:bg-teal-50/40"
         >
-          <div className="flex items-center justify-between text-indigo-600">
+          <div className="flex items-center justify-between text-teal-600">
             <span className="text-xs font-medium">Pending Review</span>
             <ExternalLink className="h-4 w-4" />
           </div>
           <p className="mt-2 text-2xl font-bold text-slate-900">{metrics.pendingReview.length}</p>
-          <p className="mt-0.5 text-[11px] text-indigo-600">Open Review Queue →</p>
+          <p className="mt-0.5 text-[11px] text-teal-600">Open Review Queue →</p>
         </button>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -476,7 +476,7 @@ export const ComplianceDashboardPanel: React.FC<ComplianceDashboardPanelProps> =
                                 ? 'text-orange-600'
                                 : daysLeft <= 15
                                 ? 'text-amber-600'
-                                : 'text-blue-600'
+                                : 'text-teal-600'
                             }`}
                           >
                             {daysLeft < 0
@@ -539,7 +539,7 @@ export const ComplianceDashboardPanel: React.FC<ComplianceDashboardPanelProps> =
             value={vendorSearch}
             onChange={(e) => setVendorSearch(e.target.value)}
             placeholder="Filter vendor name or code..."
-            className="w-60 rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+            className="w-60 rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-teal-500 focus:outline-none"
           />
         </div>
 
@@ -586,7 +586,7 @@ export const ComplianceDashboardPanel: React.FC<ComplianceDashboardPanelProps> =
                       {v.nonCompliantCount}
                     </td>
                     <td className="px-4 py-2.5 text-right text-red-600">{v.expiredDocsCount}</td>
-                    <td className="px-4 py-2.5 text-right text-indigo-600">
+                    <td className="px-4 py-2.5 text-right text-teal-600">
                       {v.pendingReviewCount}
                     </td>
                     <td className="px-4 py-2.5 text-right text-rose-600">{v.rejectedCount}</td>
@@ -657,7 +657,7 @@ export const ComplianceDashboardPanel: React.FC<ComplianceDashboardPanelProps> =
               </button>
               <a
                 href={digest.mailtoHref}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-teal-700"
               >
                 <Download className="h-3.5 w-3.5" />
                 Open in Mail Client

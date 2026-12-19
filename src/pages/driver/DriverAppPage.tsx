@@ -1572,7 +1572,7 @@ export const DriverAppPage: React.FC = () => {
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-24">
       {/* Simulator Banner for Admins */}
       {isSimulationMode && (
-        <div className="bg-indigo-900 text-white px-3 py-2 text-xs flex items-center justify-between gap-2">
+        <div className="bg-teal-900 text-white px-3 py-2 text-xs flex items-center justify-between gap-2">
           <span>
             Admin Simulator: Viewing as <strong>{driver.name}</strong> ({driver.phone})
           </span>
@@ -1589,7 +1589,7 @@ export const DriverAppPage: React.FC = () => {
             <div className="text-sm font-bold text-slate-900 truncate">{driver.name}</div>
             <div className="flex items-center gap-2 mt-0.5">
               {onlineStatus.isSyncing ? (
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-teal-700">
                   <RefreshCw className="w-3 h-3 animate-spin" />
                   Syncing ({onlineStatus.pendingCount})
                 </span>
@@ -1736,7 +1736,7 @@ export const DriverAppPage: React.FC = () => {
       {/* Main Mobile Container */}
       <main className="max-w-lg mx-auto px-3 pt-3 space-y-4">
         {newTripAlertBanner && (
-          <div className="rounded-2xl bg-indigo-600 text-white p-3.5 flex items-center justify-between gap-3 shadow-sm">
+          <div className="rounded-2xl bg-teal-600 text-white p-3.5 flex items-center justify-between gap-3 shadow-sm">
             <div className="flex items-center gap-2.5 text-xs font-semibold">
               <Bell className="w-4 h-4 shrink-0" />
               <span>{newTripAlertBanner}</span>
@@ -1965,7 +1965,7 @@ export const DriverAppPage: React.FC = () => {
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
                 className={`min-h-[56px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition ${
-                  selected ? 'text-indigo-700 bg-indigo-50/60' : 'text-slate-500 hover:text-slate-800'
+                  selected ? 'text-teal-700 bg-teal-50/60' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 <div className="relative">
