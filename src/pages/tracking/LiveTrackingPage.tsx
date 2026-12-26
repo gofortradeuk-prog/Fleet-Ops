@@ -766,7 +766,15 @@ export const LiveTrackingPage: React.FC = () => {
             ) : (
               enrichedTrips.map((item) => {
                 const isSelected = item.trip.id === selectedTripId;
-                const shiftName = shiftMap.get(item.trip.shiftId)?.name ?? item.trip.shiftId;
+                const shiftName =
+                  shiftMap.get(item.trip.shiftId)?.name ??
+                  (item.trip.shiftTime
+                    ? `${item.trip.direction === 'PICKUP' ? 'Login' : 'Logout'} ${item.trip.shiftTime}`
+                    : item.trip.shiftId === 'MULTI'
+                    ? item.trip.direction === 'PICKUP'
+                      ? 'Login'
+                      : 'Logout'
+                    : item.trip.shiftId);
                 return (
                   <button
                     key={item.trip.id}

@@ -24,6 +24,7 @@ import {
   MessageSquare,
   MonitorDot,
   Navigation,
+  QrCode,
   Receipt,
   Route as RouteIcon,
   Search,
@@ -53,6 +54,7 @@ import {
 import type { AppModule, NotificationRecord } from '../../types/auth';
 import { NOTIFICATION_EVENT_META, type NotificationEventType } from '../../types/notifications';
 import { SupervisorAlertHost } from '../controlDesk/SupervisorAlertHost';
+import { DriverAppQrModal } from '../driver/DriverAppQrModal';
 
 const MODULE_ICONS: Record<AppModule, React.ComponentType<{ className?: string }>> = {
   dashboard: LayoutDashboard,
@@ -117,6 +119,7 @@ export const AppShell: React.FC = () => {
   const [loadingNotifs, setLoadingNotifs] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
+  const [driverQrOpen, setDriverQrOpen] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
   const cmdInputRef = useRef<HTMLInputElement>(null);
 
@@ -258,6 +261,13 @@ export const AppShell: React.FC = () => {
         subtitle: 'Standalone mobile screen',
         path: '/driver',
         icon: Smartphone,
+      },
+      {
+        id: 'driver-qr-install',
+        label: 'Driver App QR Code (Scan to Install)',
+        subtitle: 'Show QR code for mobile installation',
+        path: '#driver-qr',
+        icon: QrCode,
       },
       ...(userProfile?.orgType === 'platform' && userProfile?.role === 'SUPER_ADMIN'
         ? [
@@ -520,18 +530,34 @@ export const AppShell: React.FC = () => {
           })}
         </nav>
 
-        {/* Bottom Driver App launcher + org & role summary */}
+        {/* Bottom Driver App launcher + QR install + org & role summary */}
         <div className="border-t border-teal-900/70 p-2.5 space-y-2">
-          <NavLink
-            to="/driver"
-            title="Open Driver Mobile App"
-            className={`flex items-center gap-2.5 rounded-lg border border-teal-800/80 bg-teal-900/40 px-2.5 py-2 text-xs font-medium text-teal-100 hover:bg-teal-800/60 hover:text-white transition-colors whitespace-nowrap ${
-              isNarrow ? 'justify-center px-2' : ''
-            }`}
-          >
-            <Smartphone className="h-4 w-4 shrink-0 text-teal-300" />
-            {!isNarrow && <span className="truncate">Driver Mobile App</span>}
-          </NavLink>
+          <div className={`flex gap-1.5 ${isNarrow ? 'flex-col items-center' : 'items-center'}`}>
+            <NavLink
+              to="/driver"
+              title="Open Driver Mobile App"
+              className={`flex items-center gap-2.5 rounded-lg border border-teal-800/80 bg-teal-900/40 px-2.5 py-2 text-xs font-medium text-teal-100 hover:bg-teal-800/60 hover:text-white transition-colors whitespace-nowrap ${
+                isNarrow ? 'w-full justify-center px-2' : 'flex-1 min-w-0'
+              }`}
+            >
+              <Smartphone className="h-4 w-4 shrink-0 text-teal-300" />
+              {!isNarrow && <span className="truncate">Driver Mobile App</span>}
+            </NavLink>
+            <button
+              type="button"
+              onClick={() => {
+                if (isMobile) setMobileOpen(false);
+                setDriverQrOpen(true);
+              }}
+              title="Scan QR to install Driver App on mobile"
+              aria-label="Scan QR to install Driver App on mobile"
+              className={`flex shrink-0 items-center justify-center rounded-lg border border-teal-800/80 bg-teal-900/40 py-2 text-teal-200 hover:bg-teal-800/60 hover:text-white transition-colors ${
+                isNarrow ? 'w-full px-2' : 'px-2.5'
+              }`}
+            >
+              <QrCode className="h-4 w-4 shrink-0" />
+            </button>
+          </div>
 
           {!isNarrow && userProfile && (
             <div className="px-1.5 pt-1 text-xs text-teal-200/75">
@@ -869,7 +895,11 @@ export const AppShell: React.FC = () => {
                         type="button"
                         onClick={() => {
                           setCmdOpen(false);
-                          navigate(item.path);
+                          if (item.path === '#driver-qr') {
+                            setDriverQrOpen(true);
+                          } else {
+                            navigate(item.path);
+                          }
                         }}
                         className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-teal-50/80 transition-colors"
                       >
@@ -894,6 +924,9 @@ export const AppShell: React.FC = () => {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Driver Mobile App QR Code Install Modal */}
+      <DriverAppQrModal open={driverQrOpen} onClose={() => setDriverQrOpen(false)} />
     </div>
   );
 };

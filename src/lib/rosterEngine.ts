@@ -53,6 +53,7 @@ export function buildDefaultRosterConfig(clientId: string): Omit<
     escortMandatoryNight: true,
     allowSingleFemaleNight: false,
     clubbingMaxShiftGapMin: 30,
+    timeBandWidthMin: 30,
     adjacentZoneMaxKm: 10,
     useGoogleDistanceMatrix: false,
     allowVehicleUpsizing: true,
@@ -98,6 +99,7 @@ export function buildDefaultRosterConfig(clientId: string): Omit<
     deductTaxiBeforeGst: false,
     notifyEmployeesOnTaxiDeploy: true,
     messagingCountryCode: '+91',
+    hindiScript: 'roman',
     includeDriverPhoneInEmpMsg: true,
     includeEmpPhoneInDriverMsg: false,
     arrivalAlertMin: 10,
@@ -354,12 +356,24 @@ export function buildDefaultRouteGuardInfo(params: {
         ? existingGuard.chargeable
         : guardRules.chargeableByDefault,
     remark: existingGuard?.remark ?? null,
-    supervisorOverride: existingGuard?.supervisorOverride,
-    supervisorOverrideReason: existingGuard?.supervisorOverrideReason,
-    supervisorOverrideBy: existingGuard?.supervisorOverrideBy,
-    supervisorOverrideAt: existingGuard?.supervisorOverrideAt,
-    replacedFromGuardId: existingGuard?.replacedFromGuardId,
-    replacedReason: existingGuard?.replacedReason,
+    ...(existingGuard?.supervisorOverride !== undefined
+      ? { supervisorOverride: existingGuard.supervisorOverride }
+      : {}),
+    ...(existingGuard?.supervisorOverrideReason !== undefined
+      ? { supervisorOverrideReason: existingGuard.supervisorOverrideReason }
+      : {}),
+    ...(existingGuard?.supervisorOverrideBy !== undefined
+      ? { supervisorOverrideBy: existingGuard.supervisorOverrideBy }
+      : {}),
+    ...(existingGuard?.supervisorOverrideAt !== undefined
+      ? { supervisorOverrideAt: existingGuard.supervisorOverrideAt }
+      : {}),
+    ...(existingGuard?.replacedFromGuardId !== undefined
+      ? { replacedFromGuardId: existingGuard.replacedFromGuardId }
+      : {}),
+    ...(existingGuard?.replacedReason !== undefined
+      ? { replacedReason: existingGuard.replacedReason }
+      : {}),
   };
 }
 
@@ -1882,13 +1896,28 @@ export function evaluateClubMerge(params: {
   });
 
   const violations: string[] = [...mergedRoute.safetyWarnings];
+  // Check band reference shiftTime gap across clubbed routes (multi-time rosters)
+  const routeShiftTimes = selectedRoutes
+    .map((r) => r.shiftTime)
+    .filter((t): t is string => Boolean(t && /^\d{2}:\d{2}$/.test(t)))
+    .map(parseTimeToMinutes);
+  if (routeShiftTimes.length >= 2) {
+    const rawGap = Math.max(...routeShiftTimes) - Math.min(...routeShiftTimes);
+    const bandGap = Math.min(rawGap, 1440 - rawGap);
+    if (bandGap > config.clubbingMaxShiftGapMin) {
+      violations.push(
+        `Band shift gap (${bandGap} min) exceeds ${config.clubbingMaxShiftGapMin} min limit.`
+      );
+    }
+  }
   // Check pickup time spread between routes
   const firstPickupTimes = selectedRoutes
     .map((r) => r.stops[0]?.plannedTime)
     .filter((t): t is string => Boolean(t))
     .map(parseTimeToMinutes);
   if (firstPickupTimes.length >= 2) {
-    const spread = Math.max(...firstPickupTimes) - Math.min(...firstPickupTimes);
+    const rawSpread = Math.max(...firstPickupTimes) - Math.min(...firstPickupTimes);
+    const spread = Math.min(rawSpread, 1440 - rawSpread);
     if (spread > config.clubbingMaxShiftGapMin) {
       violations.push(
         `Pickup window gap (${spread} min) exceeds ${config.clubbingMaxShiftGapMin} min limit.`

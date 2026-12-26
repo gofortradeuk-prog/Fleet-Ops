@@ -1,17 +1,24 @@
-import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { RosterRecord } from '../types/roster';
 import { maskPhoneNumber } from '../services/employees.service';
+import {
+  buildDailyRosterWorkbook,
+  buildSingleRosterWorkbook,
+  type DailyRosterExportBuildOptions,
+  type ExportSheetStats,
+  type RosterExportBuildOptions,
+} from './rosterExportWorkbook';
 
-export function exportRosterToExcel(params: {
+export async function exportRosterToExcel(params: {
   roster: RosterRecord;
   clientName: string;
   siteName: string;
   shiftName: string;
   vendorNamesById: Record<string, string>;
   maskEmployeePhones?: boolean;
-}): void {
+}): Promise<void> {
+  const XLSX = await import('xlsx');
   const {
     roster,
     clientName,
@@ -267,3 +274,62 @@ export function exportRosterToPdf(params: {
   const filename = `trip_sheet_${roster.date}_${roster.direction.toLowerCase()}_${roster.id.slice(-6)}.pdf`;
   doc.save(filename);
 }
+
+// ---------------------------------------------------------------------------
+// STEP R5: Styled cab-and-driver roster Excel exports (single 3-sheet & daily 5-sheet)
+// ---------------------------------------------------------------------------
+export {
+  buildDailyRosterWorkbook,
+  buildRosterExportFilename,
+  buildSingleRosterWorkbook,
+  filterRoutesForScope,
+  formatDateDDMMYYYY,
+  formatGeneratedAt,
+  formatTimeHHmm,
+  isRouteAssigned,
+  sanitizeFileSegment,
+  snapshotFromRosterRecord,
+} from './rosterExportWorkbook';
+export type {
+  DailyRosterExportBuildOptions,
+  ExportSheetStats,
+  RosterExportBuildOptions,
+  RosterExportSnapshot,
+  RosterExportUserScope,
+  RosterWorkbookResult,
+} from './rosterExportWorkbook';
+
+async function triggerWorkbookDownload(
+  workbook: import('exceljs').Workbook,
+  filename: string
+): Promise<void> {
+  const buffer = await workbook.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadSingleRosterExcel(
+  options: RosterExportBuildOptions
+): Promise<{ filename: string; stats: ExportSheetStats }> {
+  const { workbook, filename, stats } = await buildSingleRosterWorkbook(options);
+  await triggerWorkbookDownload(workbook, filename);
+  return { filename, stats };
+}
+
+export async function downloadDailyRosterExcel(
+  options: DailyRosterExportBuildOptions
+): Promise<{ filename: string; stats: ExportSheetStats }> {
+  const { workbook, filename, stats } = await buildDailyRosterWorkbook(options);
+  await triggerWorkbookDownload(workbook, filename);
+  return { filename, stats };
+}
+

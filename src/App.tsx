@@ -69,6 +69,9 @@ const ReportsPage = lazy(() =>
 const RosterPage = lazy(() =>
   import('./pages/roster/RosterPage').then((m) => ({ default: m.RosterPage }))
 );
+const MasterDataPage = lazy(() =>
+  import('./pages/roster/MasterDataPage').then((m) => ({ default: m.MasterDataPage }))
+);
 const SettingsPage = lazy(() =>
   import('./pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 );
@@ -249,6 +252,14 @@ export default function App() {
               element={
                 <ProtectedRoute module="roster" action="view">
                   <RosterPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/roster/master-data"
+              element={
+                <ProtectedRoute module="roster" action="view" adminOnly>
+                  <MasterDataPage />
                 </ProtectedRoute>
               }
             />

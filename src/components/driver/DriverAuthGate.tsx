@@ -5,6 +5,7 @@ import {
   KeyRound,
   LogOut,
   Phone,
+  QrCode,
   ShieldAlert,
   Truck,
   X,
@@ -21,6 +22,7 @@ import type { DriverRecord } from '../../types/fleet';
 import { DRIVER_MANDATORY_DOC_TYPES } from '../../types/fleet';
 import type { VendorDocumentRecord } from '../../types/vendor';
 import { PWAInstallButton } from './PWAInstallButton';
+import { DriverAppQrModal } from './DriverAppQrModal';
 
 interface DriverAuthGateProps {
   loading: boolean;
@@ -67,6 +69,7 @@ export const DriverAuthGate: React.FC<DriverAuthGateProps> = ({
   const [docFile, setDocFile] = useState<File | null>(null);
   const [uploadingDoc, setUploadingDoc] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
+  const [qrOpen, setQrOpen] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -371,7 +374,18 @@ export const DriverAuthGate: React.FC<DriverAuthGateProps> = ({
             <div className="text-[11px] text-slate-500">Trip &amp; Duty Companion</div>
           </div>
         </div>
-        <PWAInstallButton />
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setQrOpen(true)}
+            title="Show QR code to install on mobile"
+            aria-label="Show QR code to install on mobile"
+            className="inline-flex items-center justify-center min-h-[38px] min-w-[38px] rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-teal-700 transition"
+          >
+            <QrCode className="w-4 h-4" />
+          </button>
+          <PWAInstallButton />
+        </div>
       </div>
 
       <div className="max-w-md mx-auto w-full my-auto py-8">
@@ -505,6 +519,8 @@ export const DriverAuthGate: React.FC<DriverAuthGateProps> = ({
       <div className="max-w-md mx-auto w-full text-center text-[11px] text-slate-400 pb-2">
         One active device per driver · Works offline with auto-sync
       </div>
+
+      <DriverAppQrModal open={qrOpen} onClose={() => setQrOpen(false)} hideOpenLink />
     </div>
   );
 };

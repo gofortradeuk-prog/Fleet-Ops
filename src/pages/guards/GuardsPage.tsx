@@ -17,7 +17,6 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { Can } from '../../components/auth/Can';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { useAuth } from '../../context/AuthContext';
@@ -488,7 +487,8 @@ export const GuardsPage: React.FC = () => {
     }
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await import('xlsx');
     const rows = filteredGuards.map((g) => {
       const ev = evalByGuardId.get(g.id);
       return {

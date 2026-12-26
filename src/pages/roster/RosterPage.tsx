@@ -7,6 +7,7 @@ import {
   CalendarPlus,
   Car,
   CheckCircle2,
+  Database,
   Download,
   FileSpreadsheet,
   GitMerge,
@@ -29,10 +30,21 @@ import {
   Users,
 } from 'lucide-react';
 import { SendQueueModal } from '../../components/messaging/SendQueueModal';
+import { CreateFromMasterModal } from '../../components/roster/CreateFromMasterModal';
+import { DailyRosterExportModal } from '../../components/roster/DailyRosterExportModal';
 import { RosterAllocationPanel } from '../../components/roster/RosterAllocationPanel';
 import { RosterClubbingModal } from '../../components/roster/RosterClubbingModal';
 import { RosterCreateModal } from '../../components/roster/RosterCreateModal';
 import { RosterMapView } from '../../components/roster/RosterMapView';
+import { TimeBandsPanel } from '../../components/roster/TimeBandsPanel';
+import { checkZoneMissingRate } from '../../services/masterRosterGenerator.service';
+import {
+  buildTimeBandsForRoster,
+  computeFleetGapByBand,
+  generateRoutesByTimeBands,
+  resolveTimeBandWidthMin,
+  toPersistedTimeBands,
+} from '../../lib/timeBands';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { usePermission } from '../../hooks/usePermission';
@@ -50,7 +62,15 @@ import {
   mergeGuardRules,
   sequenceAndMetricsForEmployees,
 } from '../../lib/rosterEngine';
-import { exportRosterToExcel, exportRosterToPdf } from '../../lib/rosterExport';
+import {
+  downloadSingleRosterExcel,
+  exportRosterToExcel,
+  exportRosterToPdf,
+  filterRoutesForScope,
+  isRouteAssigned,
+  snapshotFromRosterRecord,
+  type RosterExportUserScope,
+} from '../../lib/rosterExport';
 import {
   listScopedEmployees,
   listScopedShiftsForEmployees,
@@ -182,12 +202,16 @@ export const RosterPage: React.FC = () => {
 
   // Modals & Controlled Edit & Guard Actions
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [createFromMasterOpen, setCreateFromMasterOpen] = useState(false);
+  const [dailyExportOpen, setDailyExportOpen] = useState(false);
+  const [exportOnlyAssigned, setExportOnlyAssigned] = useState(false);
   const [clubbingModalOpen, setClubbingModalOpen] = useState(false);
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
   const [controlledEditModalOpen, setControlledEditModalOpen] = useState(false);
   const [controlledEditReason, setControlledEditReason] = useState('');
   const [activeControlledReason, setActiveControlledReason] = useState<string | null>(null);
   const [selectedRouteIds, setSelectedRouteIds] = useState<string[]>([]);
+  const [selectedBandId, setSelectedBandId] = useState('');
   const [replaceGuardModal, setReplaceGuardModal] = useState<{
     routeId: string;
     routeCode: string;
@@ -310,11 +334,12 @@ export const RosterPage: React.FC = () => {
     [filteredRosters, selectedRosterId]
   );
 
-  // Reset controlled-edit session & route selection when switching rosters
+  // Reset controlled-edit session, route selection, & band filter when switching rosters
   useEffect(() => {
     setActiveControlledReason(null);
     setControlledEditReason('');
     setSelectedRouteIds([]);
+    setSelectedBandId('');
   }, [activeRoster?.id]);
 
   // Load client RosterConfig & same-date Trips whenever activeRoster changes
@@ -346,10 +371,71 @@ export const RosterPage: React.FC = () => {
     [sites, activeRoster?.siteId]
   );
 
-  const activeShift = useMemo(
-    () => shifts.find((s) => s.id === activeRoster?.shiftId) ?? null,
-    [shifts, activeRoster?.shiftId]
-  );
+  const activeShift = useMemo<ShiftRecord | null>(() => {
+    if (!activeRoster) return null;
+    const found = shifts.find((s) => s.id === activeRoster.shiftId);
+    if (found) return found;
+    if (activeRoster.shiftId === 'MULTI' || activeRoster.shiftMode === 'MULTI') {
+      const times = (activeRoster.uploadedRosterRows ?? [])
+        .map((r) => r.shiftTime || '')
+        .filter(Boolean)
+        .sort();
+      const firstTime = times[0] || (activeRoster.direction === 'PICKUP' ? '09:00' : '18:00');
+      const hasNight = (activeRoster.uploadedRosterRows ?? []).some((r) => {
+        if (!r.shiftTime) return false;
+        const h = Number(r.shiftTime.split(':')[0]);
+        return Number.isFinite(h) && (h >= 20 || h < 6);
+      });
+      return {
+        id: 'MULTI',
+        clientId: activeRoster.clientId,
+        name:
+          activeRoster.direction === 'PICKUP'
+            ? 'Multi-time LOGIN'
+            : 'Multi-time LOGOUT',
+        loginTime: activeRoster.direction === 'PICKUP' ? firstTime : '',
+        logoutTime: activeRoster.direction === 'DROP' ? firstTime : '',
+        tripType: activeRoster.direction,
+        nightFlag: hasNight,
+        days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+        bufferMinutes: 0,
+        status: 'active',
+        isActive: true,
+        isDeleted: false,
+        createdBy: 'system',
+        updatedBy: 'system',
+        createdAt: null,
+        updatedAt: null,
+      };
+    }
+    return null;
+  }, [shifts, activeRoster]);
+
+  const uploadedRowByEmpDocId = useMemo(() => {
+    const map = new Map<string, NonNullable<RosterRecord['uploadedRosterRows']>[number]>();
+    for (const row of activeRoster?.uploadedRosterRows ?? []) {
+      map.set(row.employeeDocId, row);
+    }
+    return map;
+  }, [activeRoster]);
+
+  const zoneMissingRateMap = useMemo(() => {
+    const map = new Map<string, string | null>();
+    if (!activeRoster || isVendorPortal) return map;
+    for (const z of zones) {
+      if (z.clientId !== activeRoster.clientId) continue;
+      map.set(
+        z.id,
+        checkZoneMissingRate({
+          zoneId: z.id,
+          clientId: activeRoster.clientId,
+          date: activeRoster.date,
+          rateCards,
+        }).warning
+      );
+    }
+    return map;
+  }, [activeRoster, isVendorPortal, zones, rateCards]);
 
   const activeClient = useMemo(
     () => clients.find((c) => c.id === activeRoster?.clientId) ?? null,
@@ -450,6 +536,114 @@ export const RosterPage: React.FC = () => {
       eligibleRoutingEmployees: routingEmps,
     };
   }, [activeRoster, clientEmployees, employeesByDocId]);
+
+  const isMultiTimeRoster = Boolean(
+    activeRoster && (activeRoster.shiftMode === 'MULTI' || activeRoster.shiftId === 'MULTI')
+  );
+  const timeBandWidthMin = resolveTimeBandWidthMin(activeConfig);
+  const timeBands = useMemo(() => {
+    if (!activeRoster || !isMultiTimeRoster) return [];
+    return buildTimeBandsForRoster({
+      employees: eligibleRoutingEmployees,
+      uploadedRows: activeRoster.uploadedRosterRows,
+      direction: activeRoster.direction,
+      bandWidthMin: timeBandWidthMin,
+      shifts,
+      config: activeConfig,
+      existingBands: activeRoster.bands ?? [],
+      clientId: activeRoster.clientId,
+    });
+  }, [activeRoster, isMultiTimeRoster, eligibleRoutingEmployees, timeBandWidthMin, shifts, activeConfig]);
+
+  const bandGaps = useMemo(
+    () => (activeRoster ? computeFleetGapByBand(timeBands, activeRoster.routes) : []),
+    [timeBands, activeRoster]
+  );
+
+  const visibleRoutes = useMemo(() => {
+    if (!activeRoster) return [];
+    if (!selectedBandId) return activeRoster.routes;
+    return activeRoster.routes.filter((r) => r.bandId === selectedBandId);
+  }, [activeRoster, selectedBandId]);
+
+  const rosterExportScope = useMemo<RosterExportUserScope>(
+    () => ({
+      uid: userProfile?.uid ?? '',
+      name: userProfile?.name || userProfile?.email || userProfile?.uid || 'User',
+      orgType: userProfile?.orgType ?? 'platform',
+      orgId: userProfile?.orgId ?? '',
+      maskEmployeePhones: isVendorPortal,
+    }),
+    [userProfile, isVendorPortal]
+  );
+
+  const activeRosterExportStats = useMemo(() => {
+    if (!activeRoster) return { total: 0, assigned: 0, unassigned: 0 };
+    const scoped = filterRoutesForScope(activeRoster.routes ?? [], rosterExportScope);
+    const assigned = scoped.filter((r) => isRouteAssigned(r)).length;
+    return {
+      total: scoped.length,
+      assigned,
+      unassigned: scoped.length - assigned,
+    };
+  }, [activeRoster, rosterExportScope]);
+
+  const handleDownloadSingleCabDriverExcel = async () => {
+    if (!activeRoster || !userProfile) return;
+    if (activeRosterExportStats.assigned === 0) return;
+    setBusyAction('export_r5');
+    try {
+      const shiftLabel =
+        activeRoster.shiftMode === 'MULTI' || activeRoster.shiftId === 'MULTI'
+          ? ''
+          : activeRoster.direction === 'PICKUP'
+          ? activeShift?.loginTime
+          : activeShift?.logoutTime;
+      const snapshot = snapshotFromRosterRecord({
+        roster: activeRoster,
+        clientName: activeClient?.name ?? activeRoster.clientId,
+        siteName: activeSite?.name ?? activeRoster.siteId,
+        shiftLabel,
+        vendorNamesById,
+      });
+      const { filename, stats } = await downloadSingleRosterExcel({
+        snapshot,
+        scope: rosterExportScope,
+        onlyAssignedRoutes: exportOnlyAssigned,
+      });
+      await writeAuditLog({
+        userId: userProfile.uid ?? '',
+        action: 'ROSTER_EXCEL_EXPORT',
+        entity: 'rosters',
+        entityId: activeRoster.id,
+        after: {
+          filename,
+          direction: activeRoster.direction,
+          date: activeRoster.date,
+          routeCount: stats.routeCount,
+          assignedRouteCount: stats.assignedRouteCount,
+          unassignedRouteCount: stats.unassignedRouteCount,
+          employeeCount: stats.employeeCount,
+          onlyAssignedRoutes: exportOnlyAssigned,
+          maskedEmployeePhones: rosterExportScope.maskEmployeePhones,
+          orgType: userProfile.orgType,
+        },
+      });
+      showToast({
+        title: `Downloaded ${filename}`,
+        description: `${stats.routeCount} route(s), ${stats.employeeCount} employee row(s).`,
+        variant: 'success',
+      });
+    } catch (err) {
+      showToast({
+        title: 'Export failed',
+        description: err instanceof Error ? err.message : 'Unable to generate Excel file.',
+        variant: 'error',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   // Busy vehicle/driver/guard IDs from OTHER rosters/trips at same date + shift + direction
   const { busyVehicleIds, busyDriverIds, busyGuardIds } = useMemo(() => {
@@ -784,8 +978,8 @@ export const RosterPage: React.FC = () => {
     }
   };
 
-  // 8B Auto Route Generation
-  const handleGenerateRoutes = async () => {
+  // 8B Auto Route Generation (SINGLE shift OR per-band for MULTI rosters)
+  const handleGenerateRoutes = async (onlyBandId?: string) => {
     if (!activeRoster || !activeSite || !activeShift || !userProfile?.uid) return;
     if (eligibleRoutingEmployees.length === 0) {
       showToast({
@@ -817,26 +1011,63 @@ export const RosterPage: React.FC = () => {
         }
       }
 
-      const generated = generateRoutesForRoster({
-        employees: eligibleRoutingEmployees,
-        existingRoutes: activeRoster.routes,
-        site: activeSite,
-        shift: activeShift,
-        direction: activeRoster.direction,
-        vehicleTypes,
-        zones,
-        config: activeConfig,
-        matrix,
-        uploadedRows: activeRoster.uploadedRosterRows,
-      });
+      if (isMultiTimeRoster && timeBands.length > 0) {
+        const generated = generateRoutesByTimeBands({
+          bands: timeBands,
+          existingRoutes: activeRoster.routes,
+          clientId: activeRoster.clientId,
+          site: activeSite,
+          direction: activeRoster.direction,
+          vehicleTypes,
+          zones,
+          config: activeConfig,
+          matrix,
+          uploadedRows: activeRoster.uploadedRosterRows,
+          onlyBandId,
+        });
+        const persistedBands = toPersistedTimeBands(timeBands);
+        await updateRosterDoc(userProfile.uid, activeRoster.id, {
+          routes: generated,
+          bands: persistedBands,
+          status: 'Routes Generated',
+        });
+        setRosters((prev) =>
+          prev.map((r) =>
+            r.id === activeRoster.id
+              ? { ...r, routes: generated, bands: persistedBands, status: 'Routes Generated' }
+              : r
+          )
+        );
+        setWorkspaceTab('routes');
+        showToast({
+          title: onlyBandId
+            ? `Regenerated routes for band (${timeBands.find((b) => b.bandId === onlyBandId)?.referenceTime ?? onlyBandId})`
+            : `Generated ${generated.length} route(s) across ${timeBands.length} time band(s)`,
+          description: `Covered ${eligibleRoutingEmployees.length} active employee(s).`,
+          variant: 'success',
+        });
+      } else {
+        const generated = generateRoutesForRoster({
+          employees: eligibleRoutingEmployees,
+          existingRoutes: activeRoster.routes,
+          site: activeSite,
+          shift: activeShift,
+          direction: activeRoster.direction,
+          vehicleTypes,
+          zones,
+          config: activeConfig,
+          matrix,
+          uploadedRows: activeRoster.uploadedRosterRows,
+        });
 
-      await commitRoutesChange(generated, 'Routes Generated');
-      setWorkspaceTab('routes');
-      showToast({
-        title: `Generated ${generated.length} optimized route(s)`,
-        description: `Covered ${eligibleRoutingEmployees.length} active employee(s).`,
-        variant: 'success',
-      });
+        await commitRoutesChange(generated, 'Routes Generated');
+        setWorkspaceTab('routes');
+        showToast({
+          title: `Generated ${generated.length} optimized route(s)`,
+          description: `Covered ${eligibleRoutingEmployees.length} active employee(s).`,
+          variant: 'success',
+        });
+      }
     } catch (err) {
       showToast({
         title: 'Route generation failed',
@@ -846,6 +1077,34 @@ export const RosterPage: React.FC = () => {
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const handleToggleLockBand = async (bandId: string) => {
+    if (!activeRoster || !userProfile?.uid) return;
+    const targetBand = timeBands.find((b) => b.bandId === bandId);
+    if (!targetBand) return;
+    const nextLocked = !targetBand.locked;
+    const nextBands = toPersistedTimeBands(
+      timeBands.map((b) => (b.bandId === bandId ? { ...b, locked: nextLocked } : b))
+    );
+    const nextRoutes = activeRoster.routes.map((r) =>
+      r.bandId === bandId ? { ...r, locked: nextLocked } : r
+    );
+    await updateRosterDoc(userProfile.uid, activeRoster.id, {
+      bands: nextBands,
+      routes: nextRoutes,
+    });
+    setRosters((prev) =>
+      prev.map((r) =>
+        r.id === activeRoster.id ? { ...r, bands: nextBands, routes: nextRoutes } : r
+      )
+    );
+    showToast({
+      title: nextLocked
+        ? `Locked band ${targetBand.referenceTime}`
+        : `Unlocked band ${targetBand.referenceTime}`,
+      variant: 'success',
+    });
   };
 
   const handleToggleRouteLock = async (routeId: string) => {
@@ -1647,6 +1906,18 @@ export const RosterPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {!isVendorPortal &&
+              userProfile?.orgType === 'platform' &&
+              (userProfile.role === 'SUPER_ADMIN' || userProfile.role === 'ADMIN') && (
+                <Link
+                  to="/roster/master-data"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+                >
+                  <Database className="h-4 w-4" />
+                  Master Data
+                </Link>
+              )}
+
             {!isVendorPortal && (
               <Link
                 to="/settings"
@@ -1698,14 +1969,24 @@ export const RosterPage: React.FC = () => {
             )}
 
             {!isVendorPortal && canCreate && (
-              <button
-                type="button"
-                onClick={() => setCreateModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-              >
-                <CalendarPlus className="h-4 w-4" />
-                New Roster
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setCreateFromMasterOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 shadow-xs"
+                >
+                  <Database className="h-4 w-4" />
+                  Create from Master
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreateModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <CalendarPlus className="h-4 w-4" />
+                  New Roster
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -1755,15 +2036,31 @@ export const RosterPage: React.FC = () => {
               {filteredRosters.map((r) => {
                 const cli = clients.find((c) => c.id === r.clientId);
                 const sh = shifts.find((s) => s.id === r.shiftId);
+                const dirLabel = r.direction === 'PICKUP' ? 'LOGIN' : 'LOGOUT';
+                const shLabel =
+                  r.shiftId === 'MULTI' || r.shiftMode === 'MULTI'
+                    ? r.title || `${r.date} ${dirLabel}`
+                    : sh?.name ?? r.shiftId;
                 return (
                   <option key={r.id} value={r.id}>
-                    {r.date} · {r.direction} · {cli?.code ?? r.clientId} · {sh?.name ?? r.shiftId} [
+                    {r.date} · {dirLabel} · {cli?.code ?? r.clientId} · {shLabel} [
                     {r.status}] ({r.routes.length} routes)
                   </option>
                 );
               })}
             </select>
           </div>
+
+          {canExport && (
+            <button
+              type="button"
+              onClick={() => setDailyExportOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Daily Export
+            </button>
+          )}
         </div>
       </div>
 
@@ -1808,14 +2105,30 @@ export const RosterPage: React.FC = () => {
                 >
                   {activeRoster.status}
                 </span>
+                <span
+                  className={`rounded-md px-2.5 py-1 text-xs font-bold ${
+                    activeRoster.direction === 'PICKUP'
+                      ? 'bg-sky-100 text-sky-800'
+                      : 'bg-indigo-100 text-indigo-800'
+                  }`}
+                >
+                  {activeRoster.direction === 'PICKUP' ? 'LOGIN' : 'LOGOUT'}
+                </span>
                 <span className="text-sm font-bold text-slate-900">
                   {activeClient?.name ?? activeRoster.clientId} ·{' '}
                   {activeSite?.name ?? activeRoster.siteId}
                 </span>
+                <span className="text-xs font-semibold text-slate-700">
+                  {activeRoster.date}
+                </span>
                 <span className="text-xs text-slate-500">
-                  {activeRoster.date} · {activeShift?.name ?? activeRoster.shiftId} (
-                  {activeRoster.direction})
+                  · {activeShift?.name ?? activeRoster.shiftId}
                   {activeShift?.nightFlag && ' · Night Shift'}
+                  {(activeRoster.shiftMode === 'MULTI' || activeRoster.shiftId === 'MULTI') && (
+                    <span className="ml-1.5 rounded bg-teal-50 border border-teal-200 px-1.5 py-0.5 text-[10px] font-semibold text-teal-800">
+                      MULTI-TIME ({timeBands.length} bands)
+                    </span>
+                  )}
                 </span>
               </div>
 
@@ -1837,7 +2150,7 @@ export const RosterPage: React.FC = () => {
                       <button
                         type="button"
                         disabled={busyAction !== null}
-                        onClick={handleGenerateRoutes}
+                        onClick={() => void handleGenerateRoutes()}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
                       >
                         <Play className="h-3.5 w-3.5" />
@@ -1923,6 +2236,54 @@ export const RosterPage: React.FC = () => {
                 </span>
               )}
             </div>
+
+            {/* STEP R5: Cab & Driver Excel Export Strip */}
+            {canExport && activeRosterExportStats.total > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 pt-2.5">
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={activeRosterExportStats.assigned === 0 || busyAction === 'export_r5'}
+                    onClick={() => void handleDownloadSingleCabDriverExcel()}
+                    title={
+                      activeRosterExportStats.assigned === 0
+                        ? 'Allocate at least one cab and driver to enable this export'
+                        : 'Download styled 3-sheet Excel workbook with cab and driver details'
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    {busyAction === 'export_r5'
+                      ? 'Generating Excel...'
+                      : 'Download Excel (cab and driver)'}
+                  </button>
+
+                  {activeRosterExportStats.unassigned > 0 && (
+                    <>
+                      <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        {activeRosterExportStats.unassigned} routes not assigned
+                      </span>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={exportOnlyAssigned}
+                          onChange={(e) => setExportOnlyAssigned(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                        />
+                        Only assigned routes
+                      </label>
+                    </>
+                  )}
+                </div>
+
+                {activeRosterExportStats.assigned === 0 && (
+                  <span className="text-xs text-slate-500">
+                    Assign at least one cab &amp; driver to enable download.
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {publishMsgReady && publishMsgReady.rosterId === activeRoster.id && (
@@ -2043,9 +2404,24 @@ export const RosterPage: React.FC = () => {
           {/* TAB 1: ROUTES */}
           {workspaceTab === 'routes' && (
             <>
+              {isMultiTimeRoster && timeBands.length > 0 && (
+                <TimeBandsPanel
+                  bands={timeBands}
+                  bandGaps={bandGaps}
+                  direction={activeRoster.direction}
+                  bandWidthMin={timeBandWidthMin}
+                  selectedBandId={selectedBandId}
+                  canMutate={!isVendorPortal && canMutateRoutes}
+                  busyAction={busyAction}
+                  onSelectBand={setSelectedBandId}
+                  onGenerateBand={(bId) => void handleGenerateRoutes(bId)}
+                  onToggleLockBand={(bId) => void handleToggleLockBand(bId)}
+                />
+              )}
+
               {routesViewMode === 'map' && activeSite ? (
                 <RosterMapView
-                  routes={activeRoster.routes}
+                  routes={visibleRoutes}
                   site={activeSite}
                   direction={activeRoster.direction}
                 />
@@ -2191,7 +2567,7 @@ export const RosterPage: React.FC = () => {
                     </div>
                   )}
 
-                  {activeRoster.routes.map((route) => {
+                  {visibleRoutes.map((route) => {
                     const allocColor =
                       route.allocationStatus === 'Allocated'
                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -2716,7 +3092,13 @@ export const RosterPage: React.FC = () => {
                                     </div>
                                   </td>
                                   <td className="py-2 pr-3 font-mono font-semibold text-slate-900">
-                                    {stop.plannedTime}
+                                    <div>{stop.plannedTime}</div>
+                                    <div className="text-[10px] font-sans font-semibold text-slate-500">
+                                      {activeRoster.direction === 'PICKUP' ? 'Login' : 'Logout'}
+                                      {uploadedRowByEmpDocId.get(stop.employeeDocId)?.shiftTime
+                                        ? ` · ${uploadedRowByEmpDocId.get(stop.employeeDocId)?.shiftTime}`
+                                        : ''}
+                                    </div>
                                   </td>
                                   <td className="py-2 pr-3">
                                     <div className="flex items-center gap-1.5">
@@ -2746,7 +3128,17 @@ export const RosterPage: React.FC = () => {
                                     </div>
                                   </td>
                                   <td className="py-2 pr-3 text-slate-600">{stop.gender}</td>
-                                  <td className="py-2 pr-3 text-slate-700">{stop.zoneName}</td>
+                                  <td className="py-2 pr-3 text-slate-700">
+                                    <div>{stop.zoneName}</div>
+                                    {!isVendorPortal && zoneMissingRateMap.get(stop.zoneId) && (
+                                      <span
+                                        title={zoneMissingRateMap.get(stop.zoneId) ?? ''}
+                                        className="inline-block rounded bg-amber-100 px-1 py-0.5 text-[9px] font-semibold text-amber-800"
+                                      >
+                                        No rate
+                                      </span>
+                                    )}
+                                  </td>
                                   <td className="py-2 pr-3 text-slate-600 max-w-xs truncate">
                                     {stop.address}
                                   </td>
@@ -2882,6 +3274,7 @@ export const RosterPage: React.FC = () => {
                   <thead>
                     <tr className="text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
                       <th className="py-2 pr-3">Employee</th>
+                      <th className="py-2 pr-3">Login/Logout &amp; Time</th>
                       <th className="py-2 pr-3">Gender</th>
                       <th className="py-2 pr-3">Zone</th>
                       <th className="py-2 pr-3">Address / Landmark</th>
@@ -2904,18 +3297,50 @@ export const RosterPage: React.FC = () => {
                       })
                       .map((emp) => {
                         const excl = excludedMap.get(emp.id);
+                        const upRow = uploadedRowByEmpDocId.get(emp.id);
+                        const dirLabel =
+                          (upRow?.direction ?? activeRoster.direction) === 'PICKUP'
+                            ? 'Login'
+                            : 'Logout';
+                        const timeLabel =
+                          upRow?.shiftTime || emp.lastShiftTime || '—';
+                        const rateWarn = zoneMissingRateMap.get(emp.zoneId);
                         return (
                           <tr key={emp.id} className={excl ? 'bg-slate-50/80 opacity-75' : ''}>
                             <td className="py-2.5 pr-3">
                               <span className="font-semibold text-slate-900">{emp.name}</span>
                               <span className="ml-1.5 text-slate-400">({emp.employeeId})</span>
                             </td>
+                            <td className="py-2.5 pr-3 whitespace-nowrap">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  dirLabel === 'Login'
+                                    ? 'bg-sky-50 text-sky-700'
+                                    : 'bg-indigo-50 text-indigo-700'
+                                }`}
+                              >
+                                {dirLabel}
+                              </span>
+                              <span className="ml-1.5 font-mono text-slate-700">
+                                {timeLabel}
+                              </span>
+                            </td>
                             <td className="py-2.5 pr-3 text-slate-600">{emp.gender}</td>
                             <td className="py-2.5 pr-3 text-slate-700">
-                              {zonesById.get(emp.zoneId)?.name ?? emp.zoneId}
+                              <div>{zonesById.get(emp.zoneId)?.name ?? emp.zoneId}</div>
+                              {!isVendorPortal && rateWarn && (
+                                <span
+                                  title={rateWarn}
+                                  className="inline-block rounded bg-amber-100 px-1 py-0.5 text-[9px] font-semibold text-amber-800"
+                                >
+                                  No rate
+                                </span>
+                              )}
                             </td>
                             <td className="py-2.5 pr-3 text-slate-600 max-w-xs truncate">
-                              {emp.pickupPoint || emp.homeAddress}
+                              {upRow?.address || emp.pickupPoint || emp.homeAddress || (
+                                <span className="text-amber-700 font-medium">Address missing</span>
+                              )}
                             </td>
                             <td className="py-2.5 pr-3">
                               <select
@@ -2972,6 +3397,34 @@ export const RosterPage: React.FC = () => {
         defaultClientId={filterClientId || activeRoster?.clientId || clients[0]?.id || ''}
         onCreate={handleCreateRosters}
       />
+
+      {/* Step R3: Create from Master Modal */}
+      {!isVendorPortal && userProfile?.uid && (
+        <CreateFromMasterModal
+          open={createFromMasterOpen}
+          actorUid={userProfile.uid}
+          clients={clients}
+          sites={sites}
+          zones={zones}
+          shifts={shifts}
+          employees={employees}
+          rateCards={rateCards}
+          defaultClientId={filterClientId || activeRoster?.clientId || clients[0]?.id || ''}
+          defaultDate={filterDate || ''}
+          onClose={() => setCreateFromMasterOpen(false)}
+          onCreated={({ date: createdDate, rosterIds, message }) => {
+            setCreateFromMasterOpen(false);
+            setFilterDate(createdDate);
+            if (rosterIds[0]) setSelectedRosterId(rosterIds[0]);
+            showToast({
+              variant: 'success',
+              title: 'Daily roster(s) ready',
+              description: message,
+            });
+            void loadWorkspace();
+          }}
+        />
+      )}
 
       {/* Clubbing Modal */}
       {activeRoster && activeSite && activeShift && userProfile?.uid && (
@@ -3190,6 +3643,35 @@ export const RosterPage: React.FC = () => {
             setMsgQueueModal((prev) =>
               prev ? { ...prev, messages: updater(prev.messages) } : null
             )
+          }
+        />
+      )}
+
+      {dailyExportOpen && userProfile && (
+        <DailyRosterExportModal
+          open={dailyExportOpen}
+          onClose={() => setDailyExportOpen(false)}
+          rosters={rosters}
+          clients={clients}
+          sites={sites}
+          shifts={shifts}
+          vendorNamesById={vendorNamesById}
+          userProfile={userProfile}
+          defaultDate={filterDate || activeRoster?.date || new Date().toISOString().slice(0, 10)}
+          defaultClientId={filterClientId || activeRoster?.clientId || ''}
+          onExported={({ filename, routeCount, employeeCount }) =>
+            showToast({
+              title: `Downloaded ${filename}`,
+              description: `${routeCount} route(s), ${employeeCount} employee row(s).`,
+              variant: 'success',
+            })
+          }
+          onError={(message) =>
+            showToast({
+              title: 'Daily export failed',
+              description: message,
+              variant: 'error',
+            })
           }
         />
       )}

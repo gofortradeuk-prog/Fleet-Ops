@@ -40,6 +40,8 @@ export interface ZoneRecord extends AuditFields {
   distanceBand: DistanceBand;
   pricingModel: ZonePricingModel;
   guardMandatory?: boolean;
+  autoCreated?: boolean;
+  importBatchId?: string | null;
   status: 'active' | 'inactive';
 }
 
@@ -55,6 +57,8 @@ export interface ShiftRecord extends AuditFields {
   nightFlag: boolean;
   days: string[];
   bufferMinutes: number;
+  autoCreated?: boolean;
+  importBatchId?: string | null;
   status: 'active' | 'inactive';
 }
 

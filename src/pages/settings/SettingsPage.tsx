@@ -190,6 +190,7 @@ export const SettingsPage: React.FC = () => {
           escortMandatoryNight: cfg.escortMandatoryNight,
           allowSingleFemaleNight: cfg.allowSingleFemaleNight,
           clubbingMaxShiftGapMin: cfg.clubbingMaxShiftGapMin,
+          timeBandWidthMin: cfg.timeBandWidthMin ?? cfg.clubbingMaxShiftGapMin ?? 30,
           adjacentZoneMaxKm: cfg.adjacentZoneMaxKm,
           useGoogleDistanceMatrix: cfg.useGoogleDistanceMatrix,
           allowVehicleUpsizing: cfg.allowVehicleUpsizing,
@@ -236,6 +237,7 @@ export const SettingsPage: React.FC = () => {
           repeatDenialDelayAlertCount: Number(cfg.repeatDenialDelayAlertCount) || 3,
           notifyEmployeesOnTaxiDeploy: cfg.notifyEmployeesOnTaxiDeploy !== false,
           messagingCountryCode: cfg.messagingCountryCode || '+91',
+          hindiScript: cfg.hindiScript === 'devanagari' ? 'devanagari' : 'roman',
           includeDriverPhoneInEmpMsg: cfg.includeDriverPhoneInEmpMsg !== false,
           includeEmpPhoneInDriverMsg: Boolean(cfg.includeEmpPhoneInDriverMsg),
           arrivalAlertMin: Number(cfg.arrivalAlertMin) || 10,
@@ -749,6 +751,23 @@ export const SettingsPage: React.FC = () => {
                     setForm((p) => ({
                       ...p,
                       clubbingMaxShiftGapMin: Number(e.target.value) || 30,
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Time Band Width (min)
+                <input
+                  type="number"
+                  min={0}
+                  max={180}
+                  value={form.timeBandWidthMin ?? 30}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      timeBandWidthMin: Math.max(0, Math.min(180, Number(e.target.value) || 0)),
                     }))
                   }
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
@@ -1835,7 +1854,7 @@ export const SettingsPage: React.FC = () => {
               </p>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-5 text-sm">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 text-sm">
               <label className="block text-xs font-medium text-slate-700">
                 Default Country Code
                 <input
@@ -1848,6 +1867,23 @@ export const SettingsPage: React.FC = () => {
                   placeholder="+91"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
                 />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Hindi Template Script
+                <select
+                  value={form.hindiScript ?? 'roman'}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      hindiScript: e.target.value === 'devanagari' ? 'devanagari' : 'roman',
+                    }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                >
+                  <option value="roman">Roman (Hinglish)</option>
+                  <option value="devanagari">Devanagari (हिन्दी)</option>
+                </select>
               </label>
 
               <label className="block text-xs font-medium text-slate-700">

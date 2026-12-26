@@ -1,6 +1,5 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
 import type {
   CabMonthlyStatementRecord,
   CabPartyRollupSummary,
@@ -297,14 +296,15 @@ export function downloadCabStatementPdf(params: {
   doc.save(fileName);
 }
 
-export function exportCabStatementsToExcel(params: {
+export async function exportCabStatementsToExcel(params: {
   billingMonth: string;
   statements: CabMonthlyStatementRecord[];
   vendorRollups: CabPartyRollupSummary[];
   subVendorRollups: CabPartyRollupSummary[];
   includeMarginColumns?: boolean;
   includeRateInfo?: boolean;
-}): void {
+}): Promise<void> {
+  const XLSX = await import('xlsx');
   const {
     billingMonth,
     statements,

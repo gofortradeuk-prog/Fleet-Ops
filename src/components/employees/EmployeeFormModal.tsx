@@ -203,21 +203,17 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
       setError('Employee name must be at least 2 characters.');
       return;
     }
-    const phoneCheck = normalizeIndianPhone(phone);
-    if (!phoneCheck.valid) {
-      setError('Enter a valid 10-digit mobile number or phone number.');
-      return;
+    let formattedPhone = '';
+    if (phone.trim()) {
+      const phoneCheck = normalizeIndianPhone(phone);
+      if (!phoneCheck.valid) {
+        setError('Enter a valid 10-digit mobile number or phone number.');
+        return;
+      }
+      formattedPhone = phoneCheck.formatted;
     }
     if (!siteId) {
       setError('Select a site / office.');
-      return;
-    }
-    if (!defaultShiftId) {
-      setError('Select a default shift.');
-      return;
-    }
-    if (homeAddress.trim().length < 2) {
-      setError('Home address is required.');
       return;
     }
 
@@ -236,7 +232,7 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
           employeeId: employeeId.trim(),
           name: name.trim(),
           gender,
-          phone: phoneCheck.formatted,
+          phone: formattedPhone,
           email: email.trim(),
           clientId,
           department: department.trim(),
@@ -372,11 +368,10 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Phone *
+                Phone (optional)
               </label>
               <input
                 type="tel"
-                required
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="+91 98450 12345"
@@ -433,7 +428,7 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Default Shift *
+                Default Shift (optional)
               </label>
               <select
                 value={defaultShiftId}
@@ -490,11 +485,10 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Home Address *
+                Home Address (optional)
               </label>
               <input
                 type="text"
-                required
                 value={homeAddress}
                 onChange={(e) => setHomeAddress(e.target.value)}
                 onBlur={() => {

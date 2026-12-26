@@ -10,7 +10,6 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import * as XLSX from 'xlsx';
 import { db } from '../config/firebase';
 import {
   buildCreateAuditFields,
@@ -2444,7 +2443,8 @@ export interface ParsedTripImportRow {
   errors: string[];
 }
 
-export function downloadTripImportTemplate(): void {
+export async function downloadTripImportTemplate(): Promise<void> {
+  const XLSX = await import('xlsx');
   const sample = [
     {
       Date: new Date().toISOString().slice(0, 10),
@@ -2477,6 +2477,7 @@ export async function parseTripImportExcel(params: {
   vendors: VendorRecord[];
   employees: EmployeeRecord[];
 }): Promise<ParsedTripImportRow[]> {
+  const XLSX = await import('xlsx');
   const { file, clients, sites, shifts, vehicleTypes, vendors, employees } = params;
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: 'array' });
@@ -2627,7 +2628,8 @@ export async function bulkImportTripsFromParsedRows(params: {
   return { createdCount };
 }
 
-export function downloadTripClosureTemplate(trips: TripRecord[]): void {
+export async function downloadTripClosureTemplate(trips: TripRecord[]): Promise<void> {
+  const XLSX = await import('xlsx');
   const unlocked = trips.filter((t) => !t.rateLocked).slice(0, 50);
   const rows =
     unlocked.length > 0
@@ -2674,6 +2676,7 @@ export async function bulkUploadTripClosuresFromExcel(params: {
   shiftsById: Map<string, ShiftRecord>;
   configsMap: Map<string, RosterConfigRecord>;
 }): Promise<{ updated: number; autoApproved: number; skippedLocked: number; notFound: number }> {
+  const XLSX = await import('xlsx');
   const { currentUser, file, trips, rateCards, shiftsById, configsMap } = params;
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: 'array' });

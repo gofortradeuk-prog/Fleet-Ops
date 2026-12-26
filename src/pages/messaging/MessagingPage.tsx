@@ -843,7 +843,8 @@ export const MessagingPage: React.FC = () => {
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                 >
                   <option value="en">English (en)</option>
-                  <option value="hi">Hindi (hi)</option>
+                  <option value="hi">Hindi – Roman / Hinglish (hi)</option>
+                  <option value="hi_devanagari">Hindi – Devanagari (हिन्दी)</option>
                 </select>
               </label>
             </div>
@@ -1144,7 +1145,8 @@ export const MessagingPage: React.FC = () => {
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
                 >
                   <option value="en">English</option>
-                  <option value="hi">Hindi (हिन्दी)</option>
+                  <option value="hi">Hindi – Roman / Hinglish</option>
+                  <option value="hi_devanagari">Hindi – Devanagari (हिन्दी)</option>
                 </select>
               </label>
               <label className="block font-medium text-slate-700">

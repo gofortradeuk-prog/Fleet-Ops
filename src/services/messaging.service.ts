@@ -140,8 +140,15 @@ export const DEFAULT_TEMPLATES: Array<{
     id: 'default_DRIVER_ROSTER_hi',
     messageType: 'DRIVER_ROSTER',
     language: 'hi',
-    name: 'Driver Roster / Trip Details (Hindi)',
+    name: 'Driver Roster / Trip Details (Hindi - Roman)',
     body: 'Namaste {driver_name}, {date} ({shift}, {direction}) ki trip {trip_id}. Cab {cab_no}. Pehla pickup {first_pickup_time} par {first_pickup_point}. Karamchari: {employee_count}. Stops: {stops_list}. Guard: {guard_details}. Drop: {site_name}. App kholein: {driver_app_link}',
+  },
+  {
+    id: 'default_DRIVER_ROSTER_hi_devanagari',
+    messageType: 'DRIVER_ROSTER',
+    language: 'hi_devanagari',
+    name: 'Driver Roster / Trip Details (हिन्दी - देवनागरी)',
+    body: 'नमस्ते {driver_name}, {date} ({shift}, {direction}) की ट्रिप {trip_id}। कैब {cab_no}। पहला पिकअप {first_pickup_time} बजे {first_pickup_point} पर। कर्मचारी: {employee_count}। स्टॉप्स: {stops_list}। गार्ड: {guard_details}। ड्रॉप: {site_name}। ऐप खोलें: {driver_app_link}',
   },
   {
     id: 'default_DRIVER_UPDATE_en',
@@ -154,8 +161,15 @@ export const DEFAULT_TEMPLATES: Array<{
     id: 'default_DRIVER_UPDATE_hi',
     messageType: 'DRIVER_UPDATE',
     language: 'hi',
-    name: 'Driver Re-allocated / Updated Trip (Hindi)',
+    name: 'Driver Re-allocated / Updated Trip (Hindi - Roman)',
     body: 'UPDATE: Namaste {driver_name}, {date} ({shift}, {direction}) ki trip {trip_id} badli gayi hai. Cab {cab_no}. Pehla pickup {first_pickup_time} par {first_pickup_point}. Karamchari: {employee_count}. Stops: {stops_list}. Guard: {guard_details}. Drop: {site_name}. App kholein: {driver_app_link}',
+  },
+  {
+    id: 'default_DRIVER_UPDATE_hi_devanagari',
+    messageType: 'DRIVER_UPDATE',
+    language: 'hi_devanagari',
+    name: 'Driver Re-allocated / Updated Trip (हिन्दी - देवनागरी)',
+    body: 'अपडेट: नमस्ते {driver_name}, {date} ({shift}, {direction}) की ट्रिप {trip_id} बदल दी गई है। कैब {cab_no}। पहला पिकअप {first_pickup_time} बजे {first_pickup_point} पर। कर्मचारी: {employee_count}। स्टॉप्स: {stops_list}। गार्ड: {guard_details}। ड्रॉप: {site_name}। ऐप खोलें: {driver_app_link}',
   },
   {
     id: 'default_DRIVER_CANCELLED_en',
@@ -168,8 +182,15 @@ export const DEFAULT_TEMPLATES: Array<{
     id: 'default_DRIVER_CANCELLED_hi',
     messageType: 'DRIVER_CANCELLED',
     language: 'hi',
-    name: 'Driver Trip Cancelled (Hindi)',
+    name: 'Driver Trip Cancelled (Hindi - Roman)',
     body: 'RADD: Namaste {driver_name}, {date} ({shift}, {direction}) ki trip {trip_id} radd kar di gayi hai. Kripya pickup ke liye na jayein. App kholein: {driver_app_link}',
+  },
+  {
+    id: 'default_DRIVER_CANCELLED_hi_devanagari',
+    messageType: 'DRIVER_CANCELLED',
+    language: 'hi_devanagari',
+    name: 'Driver Trip Cancelled (हिन्दी - देवनागरी)',
+    body: 'रद्द: नमस्ते {driver_name}, {date} ({shift}, {direction}) की ट्रिप {trip_id} रद्द कर दी गई है। कृपया पिकअप के लिए न जाएं। ऐप खोलें: {driver_app_link}',
   },
   {
     id: 'default_EMP_BOOKING_en',
@@ -182,8 +203,15 @@ export const DEFAULT_TEMPLATES: Array<{
     id: 'default_EMP_BOOKING_hi',
     messageType: 'EMP_BOOKING',
     language: 'hi',
-    name: 'Employee Booking Confirmation (Hindi)',
+    name: 'Employee Booking Confirmation (Hindi - Roman)',
     body: 'Namaste {employee_name}, {date} {shift} {direction} ke liye aapki cab {cab_no} ({vehicle_type}) hai. Driver: {driver_name}{driver_phone_paren}. Pickup samay {pickup_time}, sthan {pickup_point}.{guard_line} Live track: {tracking_link}',
+  },
+  {
+    id: 'default_EMP_BOOKING_hi_devanagari',
+    messageType: 'EMP_BOOKING',
+    language: 'hi_devanagari',
+    name: 'Employee Booking Confirmation (हिन्दी - देवनागरी)',
+    body: 'नमस्ते {employee_name}, {date} {shift} {direction} के लिए आपकी कैब {cab_no} ({vehicle_type}) है। ड्राइवर: {driver_name}{driver_phone_paren}। पिकअप समय {pickup_time}, स्थान {pickup_point}।{guard_line} लाइव ट्रैक: {tracking_link}',
   },
   {
     id: 'default_EMP_ARRIVING_en',
@@ -196,8 +224,15 @@ export const DEFAULT_TEMPLATES: Array<{
     id: 'default_EMP_ARRIVING_hi',
     messageType: 'EMP_ARRIVING',
     language: 'hi',
-    name: 'Employee Cab Arriving Soon (Hindi)',
+    name: 'Employee Cab Arriving Soon (Hindi - Roman)',
     body: 'Cab {cab_no} aapke pickup sthan {pickup_point} se {eta_minutes} minute door hai. Driver {driver_name}{driver_phone_paren}. Kripya taiyar rahein.',
+  },
+  {
+    id: 'default_EMP_ARRIVING_hi_devanagari',
+    messageType: 'EMP_ARRIVING',
+    language: 'hi_devanagari',
+    name: 'Employee Cab Arriving Soon (हिन्दी - देवनागरी)',
+    body: 'कैब {cab_no} आपके पिकअप स्थान {pickup_point} से {eta_minutes} मिनट दूर है। ड्राइवर {driver_name}{driver_phone_paren}। कृपया तैयार रहें।',
   },
   {
     id: 'default_EMP_DELAY_en',
@@ -210,8 +245,15 @@ export const DEFAULT_TEMPLATES: Array<{
     id: 'default_EMP_DELAY_hi',
     messageType: 'EMP_DELAY',
     language: 'hi',
-    name: 'Employee Delay Alert (Hindi)',
+    name: 'Employee Delay Alert (Hindi - Roman)',
     body: 'Update: Aapki cab {cab_no} {delay_minutes} minute late chal rahi hai. Naya samay: {new_eta}. Live track: {tracking_link}',
+  },
+  {
+    id: 'default_EMP_DELAY_hi_devanagari',
+    messageType: 'EMP_DELAY',
+    language: 'hi_devanagari',
+    name: 'Employee Delay Alert (हिन्दी - देवनागरी)',
+    body: 'अपडेट: आपकी कैब {cab_no} {delay_minutes} मिनट देरी से चल रही है। नया समय: {new_eta}। लाइव ट्रैक: {tracking_link}',
   },
   {
     id: 'default_EMP_CAB_CHANGE_en',
@@ -224,8 +266,15 @@ export const DEFAULT_TEMPLATES: Array<{
     id: 'default_EMP_CAB_CHANGE_hi',
     messageType: 'EMP_CAB_CHANGE',
     language: 'hi',
-    name: 'Employee Cab / Driver Changed (Hindi)',
+    name: 'Employee Cab / Driver Changed (Hindi - Roman)',
     body: '{date} {shift} ke liye cab badli hai: Nayi cab {cab_no} ({vehicle_type}), Driver {driver_name}{driver_phone_paren}. Pickup {pickup_time} par {pickup_point} rahega. Track: {tracking_link}',
+  },
+  {
+    id: 'default_EMP_CAB_CHANGE_hi_devanagari',
+    messageType: 'EMP_CAB_CHANGE',
+    language: 'hi_devanagari',
+    name: 'Employee Cab / Driver Changed (हिन्दी - देवनागरी)',
+    body: '{date} {shift} के लिए कैब बदली गई है: नई कैब {cab_no} ({vehicle_type}), ड्राइवर {driver_name}{driver_phone_paren}। पिकअप {pickup_time} बजे {pickup_point} पर ही रहेगा। ट्रैक: {tracking_link}',
   },
   {
     id: 'default_EMP_CANCELLED_en',
@@ -238,8 +287,15 @@ export const DEFAULT_TEMPLATES: Array<{
     id: 'default_EMP_CANCELLED_hi',
     messageType: 'EMP_CANCELLED',
     language: 'hi',
-    name: 'Employee Trip Cancelled (Hindi)',
+    name: 'Employee Trip Cancelled (Hindi - Roman)',
     body: 'Suchna: Aapki {date} {shift} {direction} cab trip ({trip_id}) radd kar di gayi hai. Jankari ke liye transport desk se sampark karein.',
+  },
+  {
+    id: 'default_EMP_CANCELLED_hi_devanagari',
+    messageType: 'EMP_CANCELLED',
+    language: 'hi_devanagari',
+    name: 'Employee Trip Cancelled (हिन्दी - देवनागरी)',
+    body: 'सूचना: आपकी {date} {shift} {direction} कैब ट्रिप ({trip_id}) रद्द कर दी गई है। जानकारी के लिए ट्रांसपोर्ट डेस्क से संपर्क करें।',
   },
 ];
 
@@ -280,8 +336,8 @@ export function validatePhoneForMessaging(
       valid: false,
       waDigits: '',
       smsTarget: '',
-      display: 'Missing',
-      error: 'Phone number missing',
+      display: 'No phone',
+      error: 'No phone',
     };
   }
   const digits = raw.replace(/\D/g, '');
@@ -354,7 +410,7 @@ export function formatPhoneForUi(phone: string, viewer: UserRecord): string {
   if (viewer.orgType === 'vendor' || viewer.orgType === 'subvendor') {
     return maskPhoneNumber(phone);
   }
-  return phone || '—';
+  return phone || 'No phone';
 }
 
 // ---------------------------------------------------------------------------
@@ -551,7 +607,15 @@ export function resolveTemplate(params: {
   );
   if (builtIn) return builtIn;
 
-  // 4. English fallback
+  // 4. Roman Hindi fallback if Devanagari template is unavailable
+  if (language === 'hi_devanagari') {
+    const romanHi = DEFAULT_TEMPLATES.find(
+      (t) => t.messageType === messageType && t.language === 'hi'
+    );
+    if (romanHi) return romanHi;
+  }
+
+  // 5. English fallback
   const eng = DEFAULT_TEMPLATES.find(
     (t) => t.messageType === messageType && t.language === 'en'
   );
@@ -648,7 +712,15 @@ export function buildDriverMessageVars(params: {
   return {
     trip_id: trip.routeCode || trip.id,
     date: trip.date,
-    shift: shiftLabel || trip.shiftTime || trip.shiftId,
+    shift:
+      shiftLabel ||
+      (trip.shiftTime
+        ? `${trip.direction === 'PICKUP' ? 'Login' : 'Logout'} ${trip.shiftTime}`
+        : trip.shiftId === 'MULTI'
+        ? trip.direction === 'PICKUP'
+          ? 'Login'
+          : 'Logout'
+        : trip.shiftId),
     direction: trip.direction,
     cab_no: cabNo,
     vehicle_type: trip.vehicleTypeName || 'Cab',
@@ -723,7 +795,15 @@ export function buildEmployeeMessageVars(params: {
   return {
     trip_id: trip.routeCode || trip.id,
     date: trip.date,
-    shift: shiftLabel || trip.shiftTime || trip.shiftId,
+    shift:
+      shiftLabel ||
+      (trip.shiftTime
+        ? `${trip.direction === 'PICKUP' ? 'Login' : 'Logout'} ${trip.shiftTime}`
+        : trip.shiftId === 'MULTI'
+        ? trip.direction === 'PICKUP'
+          ? 'Login'
+          : 'Logout'
+        : trip.shiftId),
     direction: trip.direction,
     cab_no: cabNo,
     vehicle_type: vehicleType,
@@ -1328,9 +1408,13 @@ export async function prepareMessagesForTrips(params: {
     const countryCode = cfg.messagingCountryCode || '+91';
     const siteName = sitesById?.get(trip.siteId)?.name || 'Office Campus';
     const shiftRec = shiftsById?.get(trip.shiftId);
-    const shiftLabel = shiftRec
-      ? `${shiftRec.name} (${trip.direction === 'PICKUP' ? shiftRec.loginTime : shiftRec.logoutTime})`
-      : trip.shiftTime || trip.shiftId;
+    const dirLabel = trip.direction === 'PICKUP' ? 'Login' : 'Logout';
+    const shiftLabel =
+      shiftRec && shiftRec.id !== 'MULTI'
+        ? `${shiftRec.name} (${trip.shiftTime || (trip.direction === 'PICKUP' ? shiftRec.loginTime : shiftRec.logoutTime)})`
+        : trip.shiftTime
+        ? `${dirLabel} ${trip.shiftTime}`
+        : dirLabel;
     const guardRec = trip.guard?.guardId ? guardsById?.get(trip.guard.guardId) : undefined;
 
     // Generate / fetch tokenised zero-PII tracking URL if trip has cab/taxi and we are preparing employee messages
@@ -1437,8 +1521,11 @@ export async function prepareMessagesForTrips(params: {
         const empMaster =
           employeesById?.get(stop.employeeDocId) ?? employeesById?.get(stop.employeeId);
         const optedOut = Boolean(empMaster?.doNotMessage);
-        const lang: MessageLanguage = empMaster?.preferredLanguage === 'hi' ? 'hi' : 'en';
-        const rawPhone = stop.phone || empMaster?.phone || '';
+        const hindiLang: MessageLanguage =
+          cfg.hindiScript === 'devanagari' ? 'hi_devanagari' : 'hi';
+        const lang: MessageLanguage = empMaster?.preferredLanguage === 'hi' ? hindiLang : 'en';
+        const rawPhone = (stop.phone || empMaster?.phone || '').trim();
+        const phoneMissing = rawPhone.length === 0;
         const phoneCheck = validatePhoneForMessaging(rawPhone, countryCode);
         if (!optedOut && !phoneCheck.valid) invalidPhoneCount++;
         if (optedOut) skippedOptOutCount++;
@@ -1489,8 +1576,12 @@ export async function prepareMessagesForTrips(params: {
           templateId: tpl.id,
           finalText,
           trackingUrl: trackingUrl || null,
-          status: optedOut ? 'Skipped' : 'Prepared',
-          skipReason: optedOut ? 'Employee Do-Not-Message opt-out' : null,
+          status: optedOut || phoneMissing ? 'Skipped' : 'Prepared',
+          skipReason: optedOut
+            ? 'Employee Do-Not-Message opt-out'
+            : phoneMissing
+            ? 'No phone'
+            : null,
           sentBy: null,
           sentByName: null,
           sentAt: null,

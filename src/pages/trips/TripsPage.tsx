@@ -1346,7 +1346,15 @@ export const TripsPage: React.FC = () => {
                 {filteredTrips.map((trip) => {
                   const clientName = clientMap.get(trip.clientId)?.name ?? trip.clientId;
                   const siteName = siteMap.get(trip.siteId)?.name ?? trip.siteId;
-                  const shiftName = shiftMap.get(trip.shiftId)?.name ?? trip.shiftId;
+                  const shiftName =
+                    shiftMap.get(trip.shiftId)?.name ??
+                    (trip.shiftTime
+                      ? `${trip.direction === 'PICKUP' ? 'Login' : 'Logout'} ${trip.shiftTime}`
+                      : trip.shiftId === 'MULTI'
+                      ? trip.direction === 'PICKUP'
+                        ? 'Login'
+                        : 'Logout'
+                      : trip.shiftId);
                   const vendorName = trip.vendorId
                     ? vendorMap.get(trip.vendorId)?.tradeName ??
                       vendorMap.get(trip.vendorId)?.legalName ??

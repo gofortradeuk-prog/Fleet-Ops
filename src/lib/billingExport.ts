@@ -1,6 +1,5 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
 import type { CreditDebitNoteRecord, InvoiceRecord } from '../types/billing';
 
 function fmtPdfInr(amount: number): string {
@@ -470,11 +469,12 @@ export async function downloadInvoicePdf(
   doc.save(`${safeFilename}.pdf`);
 }
 
-export function exportInvoiceToExcel(
+export async function exportInvoiceToExcel(
   invoice: InvoiceRecord,
   notes: CreditDebitNoteRecord[] = [],
   options?: { includeRateInfo?: boolean }
-): void {
+): Promise<void> {
+  const XLSX = await import('xlsx');
   const includeRateInfo = options?.includeRateInfo !== false;
   const wb = XLSX.utils.book_new();
 

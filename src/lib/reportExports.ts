@@ -1,6 +1,5 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
 import type { ReportColumnDef, ReportFilterState } from '../types/reports';
 
 function formatCellValue(
@@ -53,7 +52,7 @@ function sanitizeFileSlug(title: string): string {
     .slice(0, 48);
 }
 
-export function exportReportToExcel(params: {
+export async function exportReportToExcel(params: {
   title: string;
   columns: ReportColumnDef[];
   rows: Array<Record<string, string | number | null>>;
@@ -63,7 +62,8 @@ export function exportReportToExcel(params: {
     rows: Array<Record<string, string | number | null>>;
   } | null;
   todayIso: string;
-}): void {
+}): Promise<void> {
+  const XLSX = await import('xlsx');
   const { title, columns, rows, secondaryPanel, todayIso } = params;
   const sheetRows = rows.map((row) => {
     const out: Record<string, string | number> = {};
@@ -97,12 +97,13 @@ export function exportReportToExcel(params: {
   XLSX.writeFile(wb, `${sanitizeFileSlug(title)}_${todayIso}.xlsx`);
 }
 
-export function exportReportToCsv(params: {
+export async function exportReportToCsv(params: {
   title: string;
   columns: ReportColumnDef[];
   rows: Array<Record<string, string | number | null>>;
   todayIso: string;
-}): void {
+}): Promise<void> {
+  const XLSX = await import('xlsx');
   const { title, columns, rows, todayIso } = params;
   const sheetRows = rows.map((row) => {
     const out: Record<string, string | number> = {};

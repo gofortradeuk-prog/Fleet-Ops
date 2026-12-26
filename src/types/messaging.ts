@@ -4,7 +4,7 @@ export type MessageChannel = 'whatsapp' | 'sms' | 'copy' | 'share' | 'email' | '
 
 export type RecipientType = 'DRIVER' | 'EMPLOYEE';
 
-export type MessageLanguage = 'en' | 'hi';
+export type MessageLanguage = 'en' | 'hi' | 'hi_devanagari';
 
 export type MessageType =
   | 'DRIVER_ROSTER'

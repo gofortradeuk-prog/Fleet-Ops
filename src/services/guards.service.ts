@@ -10,7 +10,6 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
-import * as XLSX from 'xlsx';
 import { db, storage } from '../config/firebase';
 import { buildCreateAuditFields, buildUpdateAuditFields, writeAuditLog } from '../lib/auditFields';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
@@ -397,7 +396,8 @@ export interface GuardImportRow {
   errors: string[];
 }
 
-export function downloadGuardTemplate(): void {
+export async function downloadGuardTemplate(): Promise<void> {
+  const XLSX = await import('xlsx');
   const sampleRows = [
     {
       'Guard Name *': 'Ramesh Verma',
@@ -434,6 +434,7 @@ export async function parseGuardExcel(
   vendors: VendorRecord[],
   clients: ClientRecord[]
 ): Promise<GuardImportRow[]> {
+  const XLSX = await import('xlsx');
   const buffer = await file.arrayBuffer();
   const wb = XLSX.read(buffer, { type: 'array' });
   const sheet = wb.Sheets[wb.SheetNames[0]];

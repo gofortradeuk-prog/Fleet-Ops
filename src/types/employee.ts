@@ -2,6 +2,13 @@ import type { AuditFields } from './auth';
 
 export type EmployeeGender = 'Male' | 'Female' | 'Other';
 export type EmployeeStatus = 'Active' | 'Inactive';
+export type EmployeeSource = 'MANUAL' | 'BULK_UPLOAD' | 'MASTER_UPLOAD';
+
+export interface EmployeeDataQuality {
+  phoneMissing: boolean;
+  addressMissing: boolean;
+  zoneAutoCreated: boolean;
+}
 
 export interface EmployeeRecord extends AuditFields {
   id: string;
@@ -25,6 +32,14 @@ export interface EmployeeRecord extends AuditFields {
   escortRequired: boolean;
   preferredLanguage?: 'en' | 'hi';
   doNotMessage?: boolean;
+  source?: EmployeeSource;
+  importBatchId?: string | null;
+  dataQuality?: EmployeeDataQuality;
+  lastDirection?: 'PICKUP' | 'DROP' | null;
+  lastShiftTime?: string | null;
+  archived?: boolean;
+  archivedAt?: string | null;
+  archivedReason?: string | null;
   status: EmployeeStatus;
 }
 
@@ -32,23 +47,31 @@ export interface EmployeeInput {
   employeeId: string;
   name: string;
   gender: EmployeeGender;
-  phone: string;
+  phone?: string;
   email?: string;
   clientId: string;
   department?: string;
   siteId: string;
-  homeAddress: string;
+  homeAddress?: string;
   pincode?: string;
   lat?: number | null;
   lng?: number | null;
   zoneId: string;
-  defaultShiftId: string;
+  defaultShiftId?: string;
   pickupPoint?: string;
   preferredDropPoint?: string;
   specialNeeds: boolean;
   escortRequired: boolean;
   preferredLanguage?: 'en' | 'hi';
   doNotMessage?: boolean;
+  source?: EmployeeSource;
+  importBatchId?: string | null;
+  dataQuality?: EmployeeDataQuality;
+  lastDirection?: 'PICKUP' | 'DROP' | null;
+  lastShiftTime?: string | null;
+  archived?: boolean;
+  archivedAt?: string | null;
+  archivedReason?: string | null;
   status: EmployeeStatus;
 }
 

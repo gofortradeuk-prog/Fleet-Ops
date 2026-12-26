@@ -740,10 +740,18 @@ export const EmployeesPage: React.FC = () => {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-1.5 font-mono text-xs text-slate-800">
-                          {phoneMasked && <Lock className="h-3 w-3 text-slate-400" />}
-                          <span>
-                            {phoneMasked ? maskPhoneNumber(emp.phone) : emp.phone}
-                          </span>
+                          {!emp.phone ? (
+                            <span className="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 font-sans text-[11px] font-semibold text-amber-800">
+                              No phone
+                            </span>
+                          ) : (
+                            <>
+                              {phoneMasked && <Lock className="h-3 w-3 text-slate-400" />}
+                              <span>
+                                {phoneMasked ? maskPhoneNumber(emp.phone) : emp.phone}
+                              </span>
+                            </>
+                          )}
                         </div>
                         {emp.email && (
                           <p className="mt-0.5 text-xs text-slate-500 truncate max-w-[180px]">
@@ -771,9 +779,15 @@ export const EmployeesPage: React.FC = () => {
                             </span>
                           )}
                         </div>
-                        <p className="mt-0.5 truncate text-xs text-slate-500" title={emp.homeAddress}>
-                          {emp.pickupPoint || emp.homeAddress}
-                        </p>
+                        {emp.pickupPoint || emp.homeAddress ? (
+                          <p className="mt-0.5 truncate text-xs text-slate-500" title={emp.homeAddress}>
+                            {emp.pickupPoint || emp.homeAddress}
+                          </p>
+                        ) : (
+                          <p className="mt-0.5 text-[11px] font-medium text-amber-700">
+                            Address missing
+                          </p>
+                        )}
                         <p className="mt-0.5 text-[11px] text-slate-400">
                           {emp.lat != null && emp.lng != null
                             ? `Pin: ${emp.lat.toFixed(4)}, ${emp.lng.toFixed(4)}`
@@ -782,7 +796,11 @@ export const EmployeesPage: React.FC = () => {
                       </td>
                       <td className="px-4 py-3">
                         <p className="text-xs font-medium text-slate-800">
-                          {shift ? `${shift.name} (${shift.loginTime})` : emp.defaultShiftId}
+                          {shift
+                            ? `${shift.name} (${shift.loginTime})`
+                            : emp.defaultShiftId || (
+                                <span className="text-slate-400 font-normal">No shift</span>
+                              )}
                         </p>
                         <div className="mt-1 flex flex-wrap gap-1.5">
                           {shift?.nightFlag && (

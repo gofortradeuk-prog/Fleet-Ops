@@ -10,7 +10,6 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import * as XLSX from 'xlsx';
 import { db } from '../config/firebase';
 import {
   buildCreateAuditFields,
@@ -135,6 +134,7 @@ export async function getRosterConfig(clientId: string): Promise<RosterConfigRec
         deductTaxiFromParentVendorToo: Boolean(data.deductTaxiFromParentVendorToo),
         deductTaxiBeforeGst: Boolean(data.deductTaxiBeforeGst),
         notifyEmployeesOnTaxiDeploy: data.notifyEmployeesOnTaxiDeploy !== false,
+        hindiScript: data.hindiScript === 'devanagari' ? 'devanagari' : 'roman',
         guardRules: {
           ...DEFAULT_GUARD_RULES,
           ...(data.guardRules ?? {}),
@@ -236,6 +236,10 @@ export async function saveRosterConfig(
         0,
         Math.min(180, Number(input.clubbingMaxShiftGapMin) || 30)
       ),
+      timeBandWidthMin: Math.max(
+        0,
+        Math.min(180, Number(input.timeBandWidthMin ?? input.clubbingMaxShiftGapMin ?? 30))
+      ),
       adjacentZoneMaxKm: Math.max(1, Math.min(100, Number(input.adjacentZoneMaxKm) || 10)),
       useGoogleDistanceMatrix: Boolean(input.useGoogleDistanceMatrix),
       allowVehicleUpsizing: Boolean(input.allowVehicleUpsizing),
@@ -301,6 +305,9 @@ export async function saveRosterConfig(
       deductTaxiFromParentVendorToo: Boolean(input.deductTaxiFromParentVendorToo),
       deductTaxiBeforeGst: Boolean(input.deductTaxiBeforeGst),
       notifyEmployeesOnTaxiDeploy: input.notifyEmployeesOnTaxiDeploy !== false,
+      hindiScript: (input.hindiScript === 'devanagari' ? 'devanagari' : 'roman') as
+        | 'roman'
+        | 'devanagari',
       guardRules: cleanGuardRules,
       cabBillingRules: cleanCabBillingRules,
       vendorAllocations: cleanAllocations,
@@ -571,6 +578,25 @@ export async function createRostersBatch(
   }
 }
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const proto = Object.getPrototypeOf(value);
+    if (proto === Object.prototype || proto === null) {
+      const cleaned: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (v !== undefined) {
+          cleaned[k] = stripUndefinedDeep(v);
+        }
+      }
+      return cleaned as T;
+    }
+  }
+  return value;
+}
+
 export async function updateRosterDoc(
   actorUid: string,
   rosterId: string,
@@ -583,6 +609,7 @@ export async function updateRosterDoc(
       | 'removedEmployeeIds'
       | 'excludedEmployees'
       | 'uploadedRosterRows'
+      | 'bands'
       | 'routes'
       | 'clubHistory'
       | 'shortfallSummary'
@@ -590,12 +617,13 @@ export async function updateRosterDoc(
     >
   >
 ): Promise<void> {
-  const assignedVendorIds = patch.routes
-    ? extractAssignedVendorIds(patch.routes)
+  const cleanedPatch = stripUndefinedDeep(patch);
+  const assignedVendorIds = cleanedPatch.routes
+    ? extractAssignedVendorIds(cleanedPatch.routes)
     : undefined;
   try {
     await updateDoc(doc(db, 'rosters', rosterId), {
-      ...patch,
+      ...cleanedPatch,
       ...(assignedVendorIds !== undefined ? { assignedVendorIds } : {}),
       ...buildUpdateAuditFields(actorUid),
     });
@@ -607,7 +635,8 @@ export async function updateRosterDoc(
 // ---------------------------------------------------------------------------
 // DAILY ROSTER EXCEL TEMPLATE & PARSER
 // ---------------------------------------------------------------------------
-export function downloadDailyRosterTemplate(): void {
+export async function downloadDailyRosterTemplate(): Promise<void> {
+  const XLSX = await import('xlsx');
   const sampleRows = [
     {
       'Employee ID': 'EMP001',
@@ -642,6 +671,7 @@ export async function parseDailyRosterExcel(
   clientShifts: ShiftRecord[],
   targetDirection: RosterDirection
 ): Promise<ParsedDailyRosterResult> {
+  const XLSX = await import('xlsx');
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: 'array' });
   const sheet = wb.Sheets[wb.SheetNames[0]];
@@ -783,11 +813,13 @@ function buildTripPayloadFromRoute(params: {
     source: 'ROSTER' as const,
     clientId: roster.clientId,
     siteId: roster.siteId,
-    shiftId: roster.shiftId,
+    shiftId: route.shiftId || roster.shiftId,
     date: roster.date,
     direction: roster.direction,
-    shiftTime: roster.direction === 'PICKUP' ? shift.loginTime : shift.logoutTime,
-    nightShift: Boolean(shift.nightFlag),
+    shiftTime:
+      route.shiftTime || (roster.direction === 'PICKUP' ? shift.loginTime : shift.logoutTime),
+    nightShift:
+      typeof route.nightShift === 'boolean' ? route.nightShift : Boolean(shift.nightFlag),
     vehicleTypeId: route.vehicleTypeId,
     vehicleTypeName: vt?.name ?? route.vehicleTypeName,
     vendorId: route.vendorId ?? null,
@@ -1123,10 +1155,11 @@ export async function updateRouteAllocationAndSyncTrip(params: {
   targetRoute: RosterRoute;
 }): Promise<void> {
   const { actorUid, roster, updatedRoutes, targetRoute } = params;
-  const assignedVendorIds = extractAssignedVendorIds(updatedRoutes);
+  const cleanedRoutes = stripUndefinedDeep(updatedRoutes);
+  const assignedVendorIds = extractAssignedVendorIds(cleanedRoutes);
   try {
     await updateDoc(doc(db, 'rosters', roster.id), {
-      routes: updatedRoutes,
+      routes: cleanedRoutes,
       assignedVendorIds,
       ...buildUpdateAuditFields(actorUid),
     });

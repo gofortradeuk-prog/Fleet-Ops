@@ -255,11 +255,22 @@ export async function upsertEmployee(
       }
     }
 
-    const phoneValidation = normalizeIndianPhone(input.phone);
-    if (!phoneValidation.valid) {
-      throw new Error('Enter a valid 10-digit Indian mobile number (+91XXXXXXXXXX).');
+    const rawPhone = (input.phone ?? '').trim();
+    let normalizedPhone = '';
+    if (rawPhone) {
+      const phoneValidation = normalizeIndianPhone(rawPhone);
+      if (!phoneValidation.valid) {
+        throw new Error('Enter a valid 10-digit Indian mobile number (+91XXXXXXXXXX).');
+      }
+      normalizedPhone = phoneValidation.formatted;
     }
-    const normalizedPhone = phoneValidation.formatted;
+    const cleanAddress = (input.homeAddress ?? '').trim();
+    const cleanShiftId = (input.defaultShiftId ?? '').trim();
+    const dataQuality = {
+      phoneMissing: !normalizedPhone,
+      addressMissing: !cleanAddress,
+      zoneAutoCreated: Boolean(input.dataQuality?.zoneAutoCreated),
+    };
     const baseFields = {
       id: docId,
       employeeId: input.employeeId.trim(),
@@ -270,18 +281,23 @@ export async function upsertEmployee(
       clientId: input.clientId,
       department: input.department?.trim() || null,
       siteId: input.siteId,
-      homeAddress: input.homeAddress.trim(),
+      homeAddress: cleanAddress,
       pincode: input.pincode?.trim() || null,
       lat: typeof input.lat === 'number' && !Number.isNaN(input.lat) ? input.lat : null,
       lng: typeof input.lng === 'number' && !Number.isNaN(input.lng) ? input.lng : null,
       zoneId: input.zoneId.trim(),
-      defaultShiftId: input.defaultShiftId,
+      defaultShiftId: cleanShiftId,
       pickupPoint: input.pickupPoint?.trim() || null,
       preferredDropPoint: input.preferredDropPoint?.trim() || null,
       specialNeeds: Boolean(input.specialNeeds),
       escortRequired: Boolean(input.escortRequired),
       preferredLanguage: input.preferredLanguage === 'hi' ? ('hi' as const) : ('en' as const),
       doNotMessage: Boolean(input.doNotMessage),
+      ...(input.source ? { source: input.source } : {}),
+      ...(input.importBatchId !== undefined ? { importBatchId: input.importBatchId } : {}),
+      dataQuality,
+      ...(input.lastDirection !== undefined ? { lastDirection: input.lastDirection } : {}),
+      ...(input.lastShiftTime !== undefined ? { lastShiftTime: input.lastShiftTime } : {}),
       status: input.status,
     };
 
@@ -459,28 +475,55 @@ export async function bulkUpsertEmployees(
         const existing = existingEmployeeIdsMap[docId] ?? existingEmployeeIdsMap[key];
         const targetId = existing ? existing.id : docId;
         const targetRef = doc(db, 'employees', targetId);
-        const normalizedPhone = normalizeIndianPhone(item.phone).formatted;
+        const rawPhone = (item.phone ?? '').trim();
+        const normalizedPhone = rawPhone ? normalizeIndianPhone(rawPhone).formatted : '';
+        const incomingAddr = (item.homeAddress ?? '').trim();
+        const incomingShiftId = (item.defaultShiftId ?? '').trim();
+
+        const effectivePhone = normalizedPhone || existing?.phone || '';
+        const effectiveAddr = incomingAddr || existing?.homeAddress || '';
+        const effectiveShiftId = incomingShiftId || existing?.defaultShiftId || '';
+
+        const dataQuality = {
+          phoneMissing: !effectivePhone,
+          addressMissing: !effectiveAddr,
+          zoneAutoCreated: Boolean(
+            item.dataQuality?.zoneAutoCreated ?? existing?.dataQuality?.zoneAutoCreated
+          ),
+        };
 
         const baseFields = {
           id: targetId,
           employeeId: item.employeeId.trim(),
           name: item.name.trim(),
           gender: item.gender,
-          phone: normalizedPhone,
-          email: item.email?.trim().toLowerCase() || null,
+          phone: effectivePhone,
+          email: item.email?.trim().toLowerCase() || existing?.email || null,
           clientId: item.clientId,
-          department: item.department?.trim() || null,
+          department: item.department?.trim() || existing?.department || null,
           siteId: item.siteId,
-          homeAddress: item.homeAddress.trim(),
-          pincode: item.pincode?.trim() || null,
-          lat: typeof item.lat === 'number' && !Number.isNaN(item.lat) ? item.lat : null,
-          lng: typeof item.lng === 'number' && !Number.isNaN(item.lng) ? item.lng : null,
-          zoneId: item.zoneId.trim(),
-          defaultShiftId: item.defaultShiftId,
-          pickupPoint: item.pickupPoint?.trim() || null,
-          preferredDropPoint: item.preferredDropPoint?.trim() || null,
-          specialNeeds: Boolean(item.specialNeeds),
-          escortRequired: Boolean(item.escortRequired),
+          homeAddress: effectiveAddr,
+          pincode: item.pincode?.trim() || existing?.pincode || null,
+          lat:
+            typeof item.lat === 'number' && !Number.isNaN(item.lat)
+              ? item.lat
+              : existing?.lat ?? null,
+          lng:
+            typeof item.lng === 'number' && !Number.isNaN(item.lng)
+              ? item.lng
+              : existing?.lng ?? null,
+          zoneId: item.zoneId.trim() || existing?.zoneId || '',
+          defaultShiftId: effectiveShiftId,
+          pickupPoint: item.pickupPoint?.trim() || existing?.pickupPoint || null,
+          preferredDropPoint:
+            item.preferredDropPoint?.trim() || existing?.preferredDropPoint || null,
+          specialNeeds: Boolean(item.specialNeeds || existing?.specialNeeds),
+          escortRequired: Boolean(item.escortRequired || existing?.escortRequired),
+          ...(item.source ? { source: item.source } : {}),
+          ...(item.importBatchId !== undefined ? { importBatchId: item.importBatchId } : {}),
+          dataQuality,
+          ...(item.lastDirection !== undefined ? { lastDirection: item.lastDirection } : {}),
+          ...(item.lastShiftTime !== undefined ? { lastShiftTime: item.lastShiftTime } : {}),
           status: item.status,
           isActive: item.status === 'Active',
         };

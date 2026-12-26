@@ -758,6 +758,8 @@ service cloud.firestore {
           'distanceBand',
           'pricingModel',
           'guardMandatory',
+          'autoCreated',
+          'importBatchId',
           'status',
           'isActive',
           'isDeleted',
@@ -777,6 +779,8 @@ service cloud.firestore {
         && data.distanceBand is map && data.distanceBand.size() <= 5
         && (!('pricingModel' in data) || data.pricingModel in ['SITE_TO_ZONE', 'ZONE_TO_ZONE'])
         && (!('guardMandatory' in data) || data.guardMandatory is bool)
+        && (!('autoCreated' in data) || data.autoCreated is bool)
+        && (!('importBatchId' in data) || data.importBatchId == null || (data.importBatchId is string && data.importBatchId.size() <= 128))
         && data.status in ['active', 'inactive']
         && data.isActive is bool
         && data.isDeleted is bool;
@@ -841,6 +845,8 @@ service cloud.firestore {
           'nightFlag',
           'days',
           'bufferMinutes',
+          'autoCreated',
+          'importBatchId',
           'status',
           'isActive',
           'isDeleted',
@@ -858,6 +864,8 @@ service cloud.firestore {
         && data.nightFlag is bool
         && data.days is list && data.days.size() <= 7
         && data.bufferMinutes is number && data.bufferMinutes >= 0 && data.bufferMinutes <= 240
+        && (!('autoCreated' in data) || data.autoCreated is bool)
+        && (!('importBatchId' in data) || data.importBatchId == null || (data.importBatchId is string && data.importBatchId.size() <= 128))
         && data.status in ['active', 'inactive']
         && data.isActive is bool
         && data.isDeleted is bool;
@@ -2178,6 +2186,14 @@ service cloud.firestore {
           'escortRequired',
           'preferredLanguage',
           'doNotMessage',
+          'source',
+          'importBatchId',
+          'dataQuality',
+          'lastDirection',
+          'lastShiftTime',
+          'archived',
+          'archivedAt',
+          'archivedReason',
           'status',
           'isActive',
           'isDeleted',
@@ -2190,23 +2206,32 @@ service cloud.firestore {
         && data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 64
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
         && data.gender in ['Male', 'Female', 'Other']
-        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 24
+        && data.phone is string && data.phone.size() <= 24
         && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 160))
         && isValidId(data.clientId)
         && (!('department' in data) || data.department == null || (data.department is string && data.department.size() <= 80))
         && isValidId(data.siteId)
-        && data.homeAddress is string && data.homeAddress.size() >= 2 && data.homeAddress.size() <= 300
+        && data.homeAddress is string && data.homeAddress.size() <= 300
         && (!('pincode' in data) || data.pincode == null || (data.pincode is string && data.pincode.size() <= 16))
         && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
         && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
         && data.zoneId is string && data.zoneId.size() <= 128
-        && isValidId(data.defaultShiftId)
+        && data.defaultShiftId is string && data.defaultShiftId.size() <= 128
+        && (data.defaultShiftId == '' || isValidId(data.defaultShiftId))
         && (!('pickupPoint' in data) || data.pickupPoint == null || (data.pickupPoint is string && data.pickupPoint.size() <= 200))
         && (!('preferredDropPoint' in data) || data.preferredDropPoint == null || (data.preferredDropPoint is string && data.preferredDropPoint.size() <= 200))
         && data.specialNeeds is bool
         && data.escortRequired is bool
         && (!('preferredLanguage' in data) || data.preferredLanguage == null || data.preferredLanguage in ['en', 'hi'])
         && (!('doNotMessage' in data) || data.doNotMessage is bool)
+        && (!('source' in data) || data.source == null || data.source in ['MANUAL', 'BULK_UPLOAD', 'MASTER_UPLOAD'])
+        && (!('importBatchId' in data) || data.importBatchId == null || (data.importBatchId is string && data.importBatchId.size() <= 128))
+        && (!('dataQuality' in data) || data.dataQuality == null || (data.dataQuality is map && data.dataQuality.size() <= 6))
+        && (!('lastDirection' in data) || data.lastDirection == null || data.lastDirection in ['PICKUP', 'DROP'])
+        && (!('lastShiftTime' in data) || data.lastShiftTime == null || (data.lastShiftTime is string && data.lastShiftTime.size() <= 10))
+        && (!('archived' in data) || data.archived is bool)
+        && (!('archivedAt' in data) || data.archivedAt == null || (data.archivedAt is string && data.archivedAt.size() <= 40))
+        && (!('archivedReason' in data) || data.archivedReason == null || (data.archivedReason is string && data.archivedReason.size() <= 200))
         && data.status in ['Active', 'Inactive']
         && data.isActive is bool
         && data.isDeleted is bool;
@@ -2237,7 +2262,10 @@ service cloud.firestore {
         )
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId));
 
-      allow delete: if false;
+      allow delete: if isPlatformAdmin()
+        && isValidId(empDocId)
+        && 'source' in existing()
+        && existing().source == 'MASTER_UPLOAD';
     }
 
     // -------------------------------------------------------------------------
@@ -2282,6 +2310,7 @@ service cloud.firestore {
           'escortMandatoryNight',
           'allowSingleFemaleNight',
           'clubbingMaxShiftGapMin',
+          'timeBandWidthMin',
           'adjacentZoneMaxKm',
           'useGoogleDistanceMatrix',
           'allowVehicleUpsizing',
@@ -2319,6 +2348,7 @@ service cloud.firestore {
           'deductTaxiBeforeGst',
           'notifyEmployeesOnTaxiDeploy',
           'messagingCountryCode',
+          'hindiScript',
           'includeDriverPhoneInEmpMsg',
           'includeEmpPhoneInDriverMsg',
           'arrivalAlertMin',
@@ -2357,8 +2387,10 @@ service cloud.firestore {
         && data.femaleNotLastDropNight is bool
         && data.escortMandatoryNight is bool
         && data.allowSingleFemaleNight is bool
+        && (!('timeBandWidthMin' in data) || (data.timeBandWidthMin is number && data.timeBandWidthMin >= 0 && data.timeBandWidthMin <= 180))
         && (!('emergencyContactPhones' in data) || (data.emergencyContactPhones is list && data.emergencyContactPhones.size() <= 10))
         && (!('defaultTripPayableByReason' in data) || (data.defaultTripPayableByReason is map && data.defaultTripPayableByReason.size() <= 15))
+        && (!('hindiScript' in data) || data.hindiScript in ['roman', 'devanagari'])
         && (!('guardRules' in data) || (data.guardRules is map && data.guardRules.size() <= 15))
         && (!('cabBillingRules' in data) || (data.cabBillingRules is map && data.cabBillingRules.size() <= 10))
         && data.vendorAllocations is list && data.vendorAllocations.size() <= 100
@@ -2418,6 +2450,8 @@ service cloud.firestore {
           'clientId',
           'siteId',
           'shiftId',
+          'shiftMode',
+          'bands',
           'date',
           'direction',
           'title',
@@ -2451,6 +2485,8 @@ service cloud.firestore {
         && isValidId(data.clientId)
         && isValidId(data.siteId)
         && isValidId(data.shiftId)
+        && (!('shiftMode' in data) || data.shiftMode == null || data.shiftMode in ['SINGLE', 'MULTI'])
+        && (!('bands' in data) || (data.bands is list && data.bands.size() <= 100))
         && data.date is string && data.date.size() >= 8 && data.date.size() <= 32
         && data.direction in ['PICKUP', 'DROP']
         && (!('title' in data) || data.title == null || (data.title is string && data.title.size() <= 160))
@@ -2521,7 +2557,9 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if false;
+      allow delete: if isPlatformAdmin()
+        && isValidId(rosterId)
+        && existing().status == 'Draft';
     }
 
     // -------------------------------------------------------------------------
@@ -4271,7 +4309,7 @@ service cloud.firestore {
           'DRIVER_ROSTER', 'DRIVER_UPDATE', 'DRIVER_CANCELLED',
           'EMP_BOOKING', 'EMP_CAB_CHANGE', 'EMP_ARRIVING', 'EMP_DELAY', 'EMP_CANCELLED'
         ]
-        && data.language in ['en', 'hi']
+        && data.language in ['en', 'hi', 'hi_devanagari']
         && data.name is string && data.body is string
         && data.isDefault is bool && data.isActive is bool && data.isDeleted is bool;
     }
@@ -4640,6 +4678,197 @@ service cloud.firestore {
         && incoming().createdBy == existing().createdBy;
 
       allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /masterImports/{batchId} — Master Sheet Upload Batches
+    // -------------------------------------------------------------------------
+    function isValidMasterImport(data, batchId) {
+      return data.keys().hasAll([
+          'id',
+          'clientId',
+          'siteId',
+          'fileName',
+          'importedBy',
+          'importedAt',
+          'mode',
+          'isDummy',
+          'status',
+          'counts',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'clientId',
+          'siteId',
+          'fileName',
+          'importedBy',
+          'importedAt',
+          'mode',
+          'isDummy',
+          'status',
+          'counts',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == batchId
+        && isValidId(data.clientId)
+        && isValidId(data.siteId)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255
+        && data.importedBy is string && data.importedBy.size() >= 1 && data.importedBy.size() <= 128
+        && data.importedAt is string && data.importedAt.size() >= 10 && data.importedAt.size() <= 40
+        && data.mode in ['MERGE', 'REPLACE']
+        && data.isDummy is bool
+        && data.status in ['ACTIVE', 'DELETED']
+        && data.counts is map
+        && data.counts.keys().hasAll(['rows', 'employees', 'dutyRows', 'zonesCreated', 'shiftsCreated', 'warnings'])
+        && data.counts.keys().hasOnly(['rows', 'employees', 'dutyRows', 'zonesCreated', 'shiftsCreated', 'warnings'])
+        && data.counts.rows is number && data.counts.rows >= 0
+        && data.counts.employees is number && data.counts.employees >= 0
+        && data.counts.dutyRows is number && data.counts.dutyRows >= 0
+        && data.counts.zonesCreated is number && data.counts.zonesCreated >= 0
+        && data.counts.shiftsCreated is number && data.counts.shiftsCreated >= 0
+        && data.counts.warnings is number && data.counts.warnings >= 0
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /masterImports/{batchId} {
+      allow get: if isCallerActive()
+        && isValidId(batchId)
+        && (
+          isPlatformAdmin()
+          || (callerDoc().orgType == 'platform' && (hasPerm('roster', 'view') || hasPerm('employees', 'view')))
+        );
+
+      allow list: if isCallerActive()
+        && (
+          isPlatformAdmin()
+          || (callerDoc().orgType == 'platform' && (hasPerm('roster', 'view') || hasPerm('employees', 'view')))
+        );
+
+      allow create: if isPlatformAdmin()
+        && isValidId(batchId)
+        && isValidMasterImport(incoming(), batchId)
+        && incoming().importedBy == request.auth.uid
+        && isCreateAudit();
+
+      allow update: if isPlatformAdmin()
+        && isValidId(batchId)
+        && isValidMasterImport(incoming(), batchId)
+        && incoming().id == existing().id
+        && incoming().clientId == existing().clientId
+        && incoming().siteId == existing().siteId
+        && isUpdateAudit();
+
+      allow delete: if isPlatformAdmin() && isValidId(batchId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /employeeDuties/{dutyId} — Deterministic Master Duty Rows
+    // -------------------------------------------------------------------------
+    function isValidEmployeeDuty(data, dutyId) {
+      return data.keys().hasAll([
+          'id',
+          'clientId',
+          'siteId',
+          'employeeDocId',
+          'employeeId',
+          'date',
+          'direction',
+          'loginLogout',
+          'shiftTime',
+          'shiftId',
+          'zoneId',
+          'zoneName',
+          'address',
+          'guardRequired',
+          'importBatchId',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'clientId',
+          'siteId',
+          'employeeDocId',
+          'employeeId',
+          'date',
+          'direction',
+          'loginLogout',
+          'shiftTime',
+          'shiftId',
+          'zoneId',
+          'zoneName',
+          'address',
+          'guardRequired',
+          'importBatchId',
+          'isActive',
+          'isDeleted',
+          'createdBy',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id == dutyId
+        && isValidId(data.clientId)
+        && isValidId(data.siteId)
+        && isValidId(data.employeeDocId)
+        && data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 64
+        && data.date is string && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.direction in ['PICKUP', 'DROP']
+        && data.loginLogout in ['LOGIN', 'LOGOUT']
+        && data.shiftTime is string && data.shiftTime.size() <= 10
+        && data.shiftId is string && data.shiftId.size() <= 128
+        && data.zoneId is string && data.zoneId.size() <= 128
+        && data.zoneName is string && data.zoneName.size() <= 120
+        && data.address is string && data.address.size() <= 300
+        && data.guardRequired is bool
+        && data.importBatchId is string && data.importBatchId.size() >= 1 && data.importBatchId.size() <= 128
+        && data.isActive is bool
+        && data.isDeleted is bool;
+    }
+
+    match /employeeDuties/{dutyId} {
+      allow get: if isCallerActive()
+        && isValidId(dutyId)
+        && (
+          (callerDoc().orgType == 'platform' && (hasPerm('roster', 'view') || hasPerm('employees', 'view') || hasPerm('trips', 'view')))
+          || (callerDoc().orgType == 'client' && existing().clientId == callerDoc().orgId && (hasPerm('roster', 'view') || hasPerm('employees', 'view')))
+        );
+
+      allow list: if isCallerActive()
+        && (
+          (callerDoc().orgType == 'platform' && (hasPerm('roster', 'view') || hasPerm('employees', 'view') || hasPerm('trips', 'view')))
+          || (callerDoc().orgType == 'client' && resource.data.clientId == callerDoc().orgId && (hasPerm('roster', 'view') || hasPerm('employees', 'view')))
+        );
+
+      allow create: if isPlatformAdmin()
+        && isValidId(dutyId)
+        && isValidEmployeeDuty(incoming(), dutyId)
+        && isCreateAudit();
+
+      allow update: if isPlatformAdmin()
+        && isValidId(dutyId)
+        && isValidEmployeeDuty(incoming(), dutyId)
+        && incoming().id == existing().id
+        && incoming().clientId == existing().clientId
+        && isUpdateAudit();
+
+      allow delete: if isPlatformAdmin() && isValidId(dutyId);
     }
   }
 }

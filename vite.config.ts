@@ -122,6 +122,19 @@ export default defineConfig(() => {
         output: {
           manualChunks(id: string) {
             const norm = id.replace(/\\/g, '/');
+            if (norm.includes('/node_modules/xlsx/')) {
+              return 'vendor-xlsx';
+            }
+            if (
+              norm.includes('/node_modules/firebase/') ||
+              norm.includes('/node_modules/@firebase/') ||
+              norm.includes('/node_modules/react/') ||
+              norm.includes('/node_modules/react-dom/') ||
+              norm.includes('/node_modules/react-router') ||
+              norm.includes('/node_modules/lucide-react/')
+            ) {
+              return 'vendor';
+            }
             if (
               norm.includes('/node_modules/recharts/') ||
               norm.includes('/node_modules/d3-') ||
@@ -135,14 +148,6 @@ export default defineConfig(() => {
               norm.includes('/src/components/maps/')
             ) {
               return 'maps';
-            }
-            if (
-              norm.includes('/src/pages/driver/') ||
-              norm.includes('/src/components/driver/') ||
-              norm.includes('/src/services/driverApp.service') ||
-              norm.includes('/src/services/nativeDriver.service')
-            ) {
-              return 'driver-app';
             }
             return undefined;
           },

@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import { BarChart3, Download, Search, TrendingUp, Users } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { formatInr } from '../../lib/billingMath';
 import type { UserRecord } from '../../types/auth';
 import type { CabBillingPortfolioResult } from '../../types/billing';
@@ -88,7 +87,8 @@ export const CabAnalyticsTab: React.FC<CabAnalyticsTabProps> = ({
     };
   }, [rows]);
 
-  const handleExportAnalytics = () => {
+  const handleExportAnalytics = async () => {
+    const XLSX = await import('xlsx');
     const sheetRows = rows.map((r) => {
       const base: Record<string, string | number> = {
         'Cab Reg No': r.vehicleRegNo,

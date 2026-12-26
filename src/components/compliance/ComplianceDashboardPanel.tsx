@@ -13,7 +13,6 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { useToast } from '../../context/ToastContext';
 import {
   buildComplianceEmailDigest,
@@ -167,7 +166,8 @@ export const ComplianceDashboardPanel: React.FC<ComplianceDashboardPanelProps> =
     [data, latestDocs, reports, todayIso]
   );
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await import('xlsx');
     const entityRows = reports.map((r) => ({
       'Entity Type': r.entityType.toUpperCase(),
       Entity: r.entityLabel,

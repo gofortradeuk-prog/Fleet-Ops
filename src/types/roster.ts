@@ -43,6 +43,7 @@ export interface RosterConfigRecord extends AuditFields {
   escortMandatoryNight: boolean;
   allowSingleFemaleNight: boolean;
   clubbingMaxShiftGapMin: number;
+  timeBandWidthMin?: number;
   adjacentZoneMaxKm: number;
   useGoogleDistanceMatrix: boolean;
   allowVehicleUpsizing: boolean;
@@ -80,6 +81,7 @@ export interface RosterConfigRecord extends AuditFields {
   deductTaxiBeforeGst?: boolean;
   notifyEmployeesOnTaxiDeploy?: boolean;
   messagingCountryCode?: string;
+  hindiScript?: 'roman' | 'devanagari';
   includeDriverPhoneInEmpMsg?: boolean;
   includeEmpPhoneInDriverMsg?: boolean;
   arrivalAlertMin?: number;
@@ -129,12 +131,18 @@ export interface RosterExclusion {
   reason: RosterExclusionReason;
 }
 
+export type RosterShiftMode = 'SINGLE' | 'MULTI';
+
 export interface UploadedRosterRow {
   employeeDocId: string;
   employeeId: string;
   shiftId?: string;
+  shiftTime?: string;
   direction?: RosterDirection;
   guardRequired?: boolean;
+  zoneId?: string;
+  zoneName?: string;
+  address?: string;
 }
 
 export interface RecurrenceRule {
@@ -207,7 +215,18 @@ export interface RosterRoute {
   isClubbed: boolean;
   clubGroupId: string | null;
   originalZoneIds: string[];
+  bandId?: string;
+  shiftTime?: string;
+  shiftId?: string;
   guard?: RouteGuardInfo;
+}
+
+export interface RosterTimeBand {
+  bandId: string;
+  referenceTime: string; // HH:mm (earliest for LOGIN, latest for LOGOUT)
+  shiftId: string;
+  employeeCount: number;
+  locked?: boolean;
 }
 
 export interface RosterClubHistoryEntry {
@@ -239,6 +258,8 @@ export interface RosterRecord extends AuditFields {
   clientId: string;
   siteId: string;
   shiftId: string;
+  shiftMode?: RosterShiftMode | null;
+  bands?: RosterTimeBand[];
   date: string;
   direction: RosterDirection;
   title?: string | null;

@@ -8,7 +8,6 @@ import {
   Search,
   ShieldAlert,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
@@ -134,11 +133,12 @@ export const AuditLogsPage: React.FC = () => {
     return { total: rows.length, logins, securityChanges, operationalEdits };
   }, [rows]);
 
-  const handleExport = (format: 'csv' | 'xlsx') => {
+  const handleExport = async (format: 'csv' | 'xlsx') => {
     if (rows.length === 0) {
       showToast({ variant: 'info', title: 'No audit rows to export' });
       return;
     }
+    const XLSX = await import('xlsx');
     const exportRows = rows.map((r) => ({
       Timestamp: r.timestampIso,
       ActorName: r.actorName,
