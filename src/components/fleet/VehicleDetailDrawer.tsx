@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { getDefaultLocation } from '../../lib/locationDefaults';
 import {
   AlertTriangle,
   CalendarOff,
@@ -88,8 +89,8 @@ export const VehicleDetailDrawer: React.FC<VehicleDetailDrawerProps> = ({
   // Duty Check-in form
   const [dutyDriverId, setDutyDriverId] = useState('');
   const [dutyDate, setDutyDate] = useState(getTodayIso());
-  const [dutyLat, setDutyLat] = useState('12.9716');
-  const [dutyLng, setDutyLng] = useState('77.5946');
+  const [dutyLat, setDutyLat] = useState(() => String(getDefaultLocation().center.lat));
+  const [dutyLng, setDutyLng] = useState(() => String(getDefaultLocation().center.lng));
   const [dutyNotes, setDutyNotes] = useState('');
   const [checkingIn, setCheckingIn] = useState(false);
 

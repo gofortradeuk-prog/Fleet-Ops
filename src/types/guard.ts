@@ -4,6 +4,7 @@ import type { FleetComplianceStatus } from './fleet';
 export type GuardSuppliedBy = 'Company' | 'Vendor' | 'Sub-vendor' | 'Client';
 export type GuardGender = 'Male' | 'Female' | 'Other';
 export type GuardStatus = 'Active' | 'Inactive';
+export type GuardMode = 'MANUAL' | 'AUTO';
 export type GuardBillingMode = 'PER_ROUTE' | 'PER_GUARD';
 
 export type RouteGuardStatus =
@@ -14,7 +15,11 @@ export type RouteGuardStatus =
   | 'Not Boarded'
   | 'Absent';
 
-export type RouteGuardAssignmentMode = 'NONE' | 'NAMED_GUARD' | 'VENDOR_TO_ASSIGN';
+export type RouteGuardAssignmentMode =
+  | 'NONE'
+  | 'TICKED'
+  | 'NAMED_GUARD'
+  | 'VENDOR_TO_ASSIGN';
 
 export const GUARD_MANDATORY_DOC_TYPES = [
   'ID Proof',
@@ -53,6 +58,8 @@ export interface GuardRecord extends AuditFields {
 }
 
 export interface GuardRulesConfig {
+  guardMode: GuardMode;
+  showGuardAdvisory: boolean;
   nightStartTime: string;
   nightEndTime: string;
   femaleNightWindowEnabled: boolean;
@@ -66,6 +73,8 @@ export interface GuardRulesConfig {
 }
 
 export const DEFAULT_GUARD_RULES: GuardRulesConfig = {
+  guardMode: 'MANUAL',
+  showGuardAdvisory: true,
   nightStartTime: '20:00',
   nightEndTime: '06:00',
   femaleNightWindowEnabled: true,
@@ -73,14 +82,16 @@ export const DEFAULT_GUARD_RULES: GuardRulesConfig = {
   mandateShiftIds: [],
   guardOccupiesSeat: true,
   chargeableByDefault: true,
-  chargeOnlyIfBoarded: true,
+  chargeOnlyIfBoarded: false,
   blockTripStartWithoutGuard: false,
   guardBillingMode: 'PER_ROUTE',
 };
 
 export interface RouteGuardInfo {
   required: boolean;
+  source?: 'MANUAL_TICK' | 'AUTO' | null;
   autoRequiredReason?: string | null;
+  advisoryReason?: string | null;
   assignmentMode: RouteGuardAssignmentMode;
   guardId: string | null;
   guardName: string | null;
@@ -94,6 +105,8 @@ export interface RouteGuardInfo {
   boardedAt?: string | null;
   notBoardedReason?: string | null;
   chargeable: boolean;
+  tickedBy?: string | null;
+  tickedAt?: string | null;
   remark?: string | null;
   supervisorOverride?: boolean;
   supervisorOverrideReason?: string | null;

@@ -559,7 +559,12 @@ export function computeTripGuardAmounts(
     };
   }
 
-  const defaultChargeOnlyIfBoarded = guardRules?.chargeOnlyIfBoarded ?? true;
+  const guardMode = guardRules?.guardMode ?? 'MANUAL';
+  const defaultChargeOnlyIfBoarded = Boolean(guardRules?.chargeOnlyIfBoarded);
+  const isManualTick =
+    guard?.source === 'MANUAL_TICK' ||
+    guard?.assignmentMode === 'TICKED' ||
+    guard?.autoRequiredReason === 'Manual';
   const boarded = guard ? Boolean(guard.boarded) : Boolean(escortVerified);
   const shiftArg: ShiftRecord | RateShiftType | 'day' | 'night' =
     shift ?? (nightShift ? 'NIGHT' : 'DAY');
@@ -587,7 +592,9 @@ export function computeTripGuardAmounts(
       ? rateCards.find((c) => c.id === res.rateCardId)
       : undefined;
     const cardOnlyIfBoarded =
-      matchedCard?.clubbingRule?.guardChargeOnlyIfBoarded ?? defaultChargeOnlyIfBoarded;
+      guardMode === 'MANUAL' && isManualTick
+        ? defaultChargeOnlyIfBoarded
+        : matchedCard?.clubbingRule?.guardChargeOnlyIfBoarded ?? defaultChargeOnlyIfBoarded;
     if (!assumeBoardedForEstimate && cardOnlyIfBoarded && !boarded) {
       return { amount: 0, chargeOnlyIfBoarded: cardOnlyIfBoarded };
     }

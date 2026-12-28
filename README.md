@@ -100,7 +100,7 @@ Go to **Administration → Settings → Demo Data** (`/settings?tab=demo`) or cl
 
 The seeder uses deterministic Firestore IDs and is safe to re-run without duplicates. It loads:
 - **1 Client** (`NexaTech Solutions`)
-- **2 Sites** (`Bellandur`, `Whitefield`), **5 Zones**, **3 Shifts** (including Night Shift), **3 Vehicle Types** (`Hatch`, `Sedan`, `SUV`)
+- **2 Sites** (Delhi NCR Campuses), **5 Zones**, **3 Shifts** (including Night Shift), **3 Vehicle Types** (`Hatch`, `Sedan`, `SUV`)
 - **2 Vendors** (`Apex Mobility`, `Metro Fleet`) & **2 Sub-vendors** (`Zenith Cabs`, `Horizon Travels`)
 - **30 Vehicles** & **30 Drivers** (4 drivers with expiring/expired compliance documents)
 - **80 Employees** & **10 Security Guards**
@@ -113,7 +113,7 @@ The seeder uses deterministic Firestore IDs and is safe to re-run without duplic
 ### Test Driver Login (Mobile PWA)
 - **URL**: `/driver` (accessible from Sidebar footer or Login page)
 - **Driver ID**: `demo_drv_01`
-- **Vehicle**: `KA01AB1001`
+- **Vehicle**: `DL01AB1001`
 - **Email**: `driver.test@fleetops.in`
 - **Phone**: `+919800010001`
 
@@ -135,7 +135,7 @@ Execute in the following order on a clean or demo-seeded environment:
 8. **Clubbing**: Verify the deliberate cab shortfall banner; run Route Clubbing to merge compatible stops while respecting capacity, detour, and female-safety constraints.
 9. **Publish**: Publish the roster; verify published trips appear and trigger in-app notifications.
 10. **Vendor Dispatch**: Open **Trips & Tracking** (`/trips`); verify vendor/sub-vendor cab and driver assignments.
-11. **Driver Receives Trip (Mobile App)**: Open `/driver`; verify assigned trip appears for `KA01AB1001`.
+11. **Driver Receives Trip (Mobile App)**: Open `/driver`; verify assigned trip appears for `DL01AB1001` (or your selected NCR city's RTO prefix).
 12. **Driver Accepts & Runs Trip**: Tap **Accept** → **Start Trip**; simulate stop pickups/drops.
 13. **Guard Routes Marked**: Confirm night-shift female routes automatically require a guard and display guard assignment chips on Roster & Trip sheets.
 14. **Send Queue (Driver & Employees)**: Open **Messaging Centre** (`/messaging`); send the roster details to the Driver and cab/driver/ETA details to Employees via the free `wa.me` / `sms:` / `mailto:` / Copy links (EN & HI templates).
@@ -152,9 +152,9 @@ Execute in the following order on a clean or demo-seeded environment:
 
 ---
 
-## Verified Worked Billing Example (`demo_trip_worked` / `NX-EC-N01`)
+## Verified Worked Billing Example (`demo_trip_worked` / `NX-Z4-N01`)
 
-Scenario: **Electronic City · Sedan (4-Seater) · Drop · Night Logout (22:30) · Guard Boarded · 30 min Waiting (15 free = 1 block) · Toll ₹60 · Parking ₹40**
+Scenario: **Rohini (Delhi NCR Sample) · Sedan (4-Seater) · Drop · Night Logout (22:30) · Guard Boarded · 30 min Waiting (15 free = 1 block) · Toll ₹60 · Parking ₹40**
 
 | Component | Client (₹) | Vendor (₹) | Sub-vendor (₹) |
 | --- | ---: | ---: | ---: |
@@ -167,7 +167,7 @@ Scenario: **Electronic City · Sedan (4-Seater) · Drop · Night Logout (22:30) 
 
 - **Platform Gross Margin** (Client − Vendor): **₹310.00 (20.8%)**
 - **Vendor Margin** (Vendor − Sub-vendor): **₹185.00 (15.7%)**
-- **Taxi Deduction** (denied trip `demo_trip_denied_01` / `KA01AB1005`): **−₹1,100.00** (Approved against Apex Mobility)
+- **Taxi Deduction** (denied trip `demo_trip_denied_01` / `DL01AB1005`): **−₹1,100.00** (Approved against Apex Mobility)
 
 ---
 

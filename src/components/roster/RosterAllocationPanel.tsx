@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { UserRecord, VendorRecord } from '../../types/auth';
 import type { DriverRecord, VehicleRecord } from '../../types/fleet';
+import type { GuardMode } from '../../types/guard';
 import type { FleetGapSummary, RosterRoute } from '../../types/roster';
 
 interface RosterAllocationPanelProps {
@@ -38,6 +39,10 @@ interface RosterAllocationPanelProps {
   ) => Promise<void>;
   onOpenClubbing: () => void;
   onShortfallAction: (action: 'REQUEST_EXTRA_CABS' | 'SPLIT_SHIFT' | 'ESCALATE') => void;
+  guardMode?: GuardMode;
+  guardOccupiesSeat?: boolean;
+  showGuardAdvisory?: boolean;
+  onToggleRouteGuard?: (route: RosterRoute, checked: boolean) => Promise<void>;
 }
 
 export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
@@ -51,6 +56,9 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
   onUpdateRouteAllocation,
   onOpenClubbing,
   onShortfallAction,
+  guardOccupiesSeat = false,
+  showGuardAdvisory = true,
+  onToggleRouteGuard,
 }) => {
   const isVendorPortal =
     currentUser.orgType === 'vendor' || currentUser.orgType === 'subvendor';
@@ -223,7 +231,8 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
                 <th className="py-2 pr-3">Primary Vendor</th>
                 <th className="py-2 pr-3">Sub-vendor</th>
                 <th className="py-2 pr-3">Compliant Cab</th>
-                <th className="py-2">Compliant Driver</th>
+                <th className="py-2 pr-3">Compliant Driver</th>
+                <th className="py-2">Guard</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -374,7 +383,7 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
                         ))}
                       </select>
                     </td>
-                    <td className="py-2.5 min-w-[170px]">
+                    <td className="py-2.5 pr-3 min-w-[170px]">
                       <select
                         disabled={!canEditAllocation}
                         value={route.driverId ?? ''}
@@ -402,6 +411,59 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
                           </option>
                         ))}
                       </select>
+                    </td>
+                    <td className="py-2.5 min-w-[180px]">
+                      {(() => {
+                        const isGuardTicked = Boolean(route.guard?.required || route.escortNeeded);
+                        const overCap = isGuardTicked && route.seatsUsed > route.usableSeats;
+                        const advisory =
+                          !isGuardTicked && showGuardAdvisory && route.guard?.advisoryReason
+                            ? route.guard.advisoryReason
+                            : null;
+                        return (
+                          <div className="space-y-1">
+                            <label
+                              className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                                !canEditAllocation || isVendorPortal || route.locked || !onToggleRouteGuard
+                                  ? 'text-slate-400 cursor-not-allowed'
+                                  : 'text-slate-800 cursor-pointer'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isGuardTicked}
+                                disabled={
+                                  !canEditAllocation ||
+                                  isVendorPortal ||
+                                  route.locked ||
+                                  !onToggleRouteGuard
+                                }
+                                onChange={(e) => {
+                                  if (onToggleRouteGuard) {
+                                    void onToggleRouteGuard(route, e.target.checked);
+                                  }
+                                }}
+                                className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
+                              />
+                              <span>Guard (client requested)</span>
+                            </label>
+                            {isGuardTicked && overCap && (
+                              <p className="text-[11px] font-medium text-amber-700">
+                                Over capacity ({route.seatsUsed}/{route.usableSeats}
+                                {guardOccupiesSeat ? ' incl. guard' : ''})
+                              </p>
+                            )}
+                            {advisory && (
+                              <p
+                                className="text-[11px] leading-snug text-amber-700"
+                                title={advisory}
+                              >
+                                Advisory: {advisory}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                   </tr>
                 );

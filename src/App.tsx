@@ -6,6 +6,7 @@ import { ProtectedRoute } from './components/auth/Can';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorBoundary } from './components/layout/ErrorBoundary';
 import { AuthProvider } from './context/AuthContext';
+import { LocationProvider } from './context/LocationContext';
 import { ToastProvider } from './context/ToastContext';
 import { resolveRuntimeMapsApiKey } from './services/mapsConfig.service';
 
@@ -364,18 +365,20 @@ export default function App() {
     <ErrorBoundary>
       <ToastProvider>
         <AuthProvider>
-          {mapsApiKey ? (
-            <APIProvider
-              apiKey={mapsApiKey}
-              libraries={['marker', 'places', 'routes', 'maps']}
-              language="en"
-              region="IN"
-            >
-              {routerContent}
-            </APIProvider>
-          ) : (
-            routerContent
-          )}
+          <LocationProvider>
+            {mapsApiKey ? (
+              <APIProvider
+                apiKey={mapsApiKey}
+                libraries={['marker', 'places', 'routes', 'maps']}
+                language="en"
+                region="IN"
+              >
+                {routerContent}
+              </APIProvider>
+            ) : (
+              routerContent
+            )}
+          </LocationProvider>
         </AuthProvider>
       </ToastProvider>
     </ErrorBoundary>

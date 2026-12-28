@@ -8,6 +8,7 @@ import {
 } from '@vis.gl/react-google-maps';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { getDefaultLocation } from '../../lib/locationDefaults';
 import type { LiveCabMarkerStatus } from '../../types/roster';
 
 const MAPS_KEY_CONFIGURED = Boolean(
@@ -465,7 +466,7 @@ export const DualMapViewport: React.FC<DualMapViewportProps> = ({
     }
     if (replayMarker) return { lat: replayMarker.lat, lng: replayMarker.lng };
     if (fitPoints.length > 0) return fitPoints[0];
-    return { lat: 12.9716, lng: 77.5946 };
+    return { ...getDefaultLocation().center };
   }, [selectedMarkerId, cabMarkers, replayMarker, fitPoints]);
 
   const fitPointsKey = useMemo(

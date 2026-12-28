@@ -16,21 +16,33 @@ import {
 } from 'lucide-react';
 import { Can } from '../../components/auth/Can';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
+import { PincodeZoneUploadModal } from '../../components/masters/PincodeZoneUploadModal';
 import { ShiftFormModal } from '../../components/masters/ShiftFormModal';
 import { SiteFormModal } from '../../components/masters/SiteFormModal';
 import { VehicleTypeFormModal } from '../../components/masters/VehicleTypeFormModal';
 import { ZoneFormModal } from '../../components/masters/ZoneFormModal';
 import { ExcelUploadModal } from '../../components/ui/ExcelUploadModal';
 import { useAuth } from '../../context/AuthContext';
+import { useDefaultLocation } from '../../context/LocationContext';
 import { useToast } from '../../context/ToastContext';
-import { exportToExcel } from '../../lib/excel';
-import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
 import {
-  bulkImportPincodeZoneMapping,
+  downloadExcelTemplate,
+  exportToExcel,
+  SHIFT_HEADER_FIELDS,
+  SITE_HEADER_FIELDS,
+  VEHICLE_TYPE_HEADER_FIELDS,
+  ZONE_HEADER_FIELDS,
+} from '../../lib/excel';
+import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
+import { NCR_STANDARD_ZONES_DISPLAY } from '../../lib/locationDefaults';
+import {
   bulkImportShifts,
   bulkImportSites,
   bulkImportVehicleTypes,
   bulkImportZones,
+  DELHI_NCR_PINCODE_ZONE_TEMPLATE_HEADERS,
+  DELHI_NCR_PINCODE_ZONE_TEMPLATE_ROWS,
+  ensureStandardNcrZones,
   listClients,
   listShifts,
   listSites,
@@ -55,6 +67,7 @@ type TabKey = 'sites' | 'zones' | 'shifts' | 'vehicle-types';
 
 export const SitesZonesPage: React.FC = () => {
   const { userProfile } = useAuth();
+  const { location: defaultLocation } = useDefaultLocation();
   const { showToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -98,6 +111,7 @@ export const SitesZonesPage: React.FC = () => {
   const [lookupClientId, setLookupClientId] = useState('');
   const [lookupPincode, setLookupPincode] = useState('');
   const [lookupArea, setLookupArea] = useState('');
+  const [addingNcrZones, setAddingNcrZones] = useState(false);
 
   const loadAll = useCallback(async () => {
     if (!userProfile) return;
@@ -161,6 +175,61 @@ export const SitesZonesPage: React.FC = () => {
       });
     } finally {
       setSeeding(false);
+    }
+  };
+
+  const targetNcrClient = useMemo(() => {
+    if (clientFilter !== 'ALL') {
+      return clients.find((c) => c.id === clientFilter) ?? null;
+    }
+    if (lookupClientId) {
+      return clients.find((c) => c.id === lookupClientId) ?? null;
+    }
+    return clients[0] ?? null;
+  }, [clients, clientFilter, lookupClientId]);
+
+  const missingNcrCodes = useMemo(() => {
+    if (!targetNcrClient) return NCR_STANDARD_ZONES_DISPLAY.map((s) => s.code);
+    const existingCodes = new Set(
+      zones
+        .filter((z) => !z.isDeleted && z.clientId === targetNcrClient.id)
+        .map((z) => z.code.trim().toUpperCase())
+    );
+    return NCR_STANDARD_ZONES_DISPLAY.filter((s) => !existingCodes.has(s.code)).map((s) => s.code);
+  }, [targetNcrClient, zones]);
+
+  const handleAddStandardNcrZones = async () => {
+    if (!userProfile?.uid || !targetNcrClient) {
+      showToast({
+        variant: 'warning',
+        title: 'Select a client first',
+        description: 'Add or select a client before creating standard NCR zones.',
+      });
+      return;
+    }
+    setAddingNcrZones(true);
+    try {
+      const res = await ensureStandardNcrZones(userProfile.uid, targetNcrClient, zones);
+      showToast({
+        variant: 'success',
+        title:
+          res.created.length > 0
+            ? `Added ${res.created.join(', ')} for ${targetNcrClient.code}`
+            : `All standard NCR zones already exist for ${targetNcrClient.code}`,
+        description:
+          res.skipped.length > 0 && res.created.length > 0
+            ? `Skipped existing: ${res.skipped.join(', ')}.`
+            : undefined,
+      });
+      await loadAll();
+    } catch (err) {
+      showToast({
+        variant: 'error',
+        title: 'Could not create NCR zones',
+        description: extractFriendlyErrorMessage(err),
+      });
+    } finally {
+      setAddingNcrZones(false);
     }
   };
 
@@ -395,17 +464,81 @@ export const SitesZonesPage: React.FC = () => {
 
       {/* Zone Mapping & Lookup Bar (Visible on Zones tab) */}
       {activeTab === 'zones' && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 rounded-xl border border-slate-200 bg-white p-5">
-          <div className="flex flex-col justify-between gap-3">
-            <div>
-              <h2 className="font-display text-sm font-semibold text-slate-900">
-                Pincode → Zone Mapping Tool
-              </h2>
-              <p className="mt-1 text-xs text-slate-600">
-                Upload a mapping Excel sheet (<span className="font-mono">Client Code, Zone Code, Pincode, Area</span>) to automatically attach pincodes and localities to existing zones.
-              </p>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-4">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-sm font-semibold text-slate-900">
+                  Standard NCR Zones
+                </h2>
+                {targetNcrClient && (
+                  <span className="text-xs text-slate-500">
+                    for {targetNcrClient.name} ({targetNcrClient.code})
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {NCR_STANDARD_ZONES_DISPLAY.map((spec) => {
+                  const match = targetNcrClient
+                    ? zones.find(
+                        (z) =>
+                          !z.isDeleted &&
+                          z.clientId === targetNcrClient.id &&
+                          z.code.trim().toUpperCase() === spec.code
+                      )
+                    : undefined;
+                  return (
+                    <span
+                      key={spec.code}
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${
+                        match
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : 'border-slate-200 bg-slate-50 text-slate-600'
+                      }`}
+                    >
+                      <span className="font-mono font-semibold">{spec.code}</span>
+                      <span>{spec.name}</span>
+                      {match && (
+                        <span className="text-[11px] tabular-nums text-emerald-700">
+                          · {(match.pincodes || []).length} pin
+                        </span>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
             </div>
-            <div>
+            <Can module="sitesZones" action="create">
+              <button
+                type="button"
+                disabled={addingNcrZones || !targetNcrClient || missingNcrCodes.length === 0}
+                onClick={() => void handleAddStandardNcrZones()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {addingNcrZones
+                  ? 'Adding…'
+                  : missingNcrCodes.length === 0
+                  ? 'All 5 NCR Zones Added'
+                  : `Add Missing NCR Zones (${missingNcrCodes.join(', ')})`}
+              </button>
+            </Can>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 rounded-xl border border-slate-200 bg-white p-5">
+            <div className="flex flex-col justify-between gap-3">
+              <div>
+                <h2 className="font-display text-sm font-semibold text-slate-900">
+                  Pincode → Zone Mapping Tool
+                </h2>
+                <p className="mt-1 text-xs text-slate-600">
+                  Upload a full Delhi (DEL), Gurugram/Gurgaon (GGN), Faridabad (FBD), Noida (NOD), or Greater Noida (GNOD) pincode sheet (.xlsx, .xls, .csv, .tsv) to map existing zones, auto-create zones, or mix both. Up to 3,000 pincodes and 3,000 areas per zone.
+                </p>
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  Both zone codes (DEL, GGN, FBD, NOD, GNOD) and city names (Delhi, Gurgaon, Gurugram, Faridabad, Noida, Greater Noida) are matched automatically.
+                </p>
+              </div>
+            <div className="flex flex-wrap items-center gap-2">
               <Can module="sitesZones" action="create">
                 <button
                   type="button"
@@ -416,6 +549,21 @@ export const SitesZonesPage: React.FC = () => {
                   Upload Pincode → Zone Mapping
                 </button>
               </Can>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadExcelTemplate(
+                    DELHI_NCR_PINCODE_ZONE_TEMPLATE_HEADERS,
+                    DELHI_NCR_PINCODE_ZONE_TEMPLATE_ROWS,
+                    'NCR_Pincode_Zone',
+                    'delhi_ncr_pincode_zone_template'
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Delhi NCR Template
+              </button>
             </div>
           </div>
 
@@ -441,14 +589,14 @@ export const SitesZonesPage: React.FC = () => {
                 type="text"
                 value={lookupPincode}
                 onChange={(e) => setLookupPincode(e.target.value)}
-                placeholder="Pincode (e.g. 560103)"
+                placeholder={`Pincode (e.g. ${defaultLocation.samplePincodes[0]})`}
                 className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
               />
               <input
                 type="text"
                 value={lookupArea}
                 onChange={(e) => setLookupArea(e.target.value)}
-                placeholder="or Area (e.g. Whitefield)"
+                placeholder={`or Area (e.g. ${defaultLocation.sampleLocalities[0]})`}
                 className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
               />
             </div>
@@ -474,6 +622,7 @@ export const SitesZonesPage: React.FC = () => {
               )}
             </div>
           </div>
+        </div>
         </div>
       )}
 
@@ -1005,7 +1154,7 @@ export const SitesZonesPage: React.FC = () => {
           <ExcelUploadModal
             isOpen={bulkUploadTab === 'sites'}
             title="Bulk Import Sites"
-            description="Upload client office sites using exact Client Code and Zone Code."
+            description="Upload client office sites. Latitude/Longitude and Zone Code are optional; Guard columns are saved as informational notes only."
             templateHeaders={[
               'Client Code',
               'Site Name',
@@ -1014,30 +1163,42 @@ export const SitesZonesPage: React.FC = () => {
               'Longitude',
               'Zone Code',
               'Guard Night',
+              'Guard Mandatory',
               'Geofence Meters',
             ]}
             templateSampleRows={[
               {
                 'Client Code': clients[0]?.code || 'TECH01',
-                'Site Name': 'Whitefield SEZ',
-                Address: 'ITPL Main Rd, Whitefield, Bengaluru 560066',
-                Latitude: 12.9855,
-                Longitude: 77.7366,
+                'Site Name': `${defaultLocation.label} Tech Campus`,
+                Address: `${defaultLocation.sampleLocalities[0]}, ${defaultLocation.label}, ${defaultLocation.state} ${defaultLocation.samplePincodes[0]} (SAMPLE ONLY)`,
+                Latitude: defaultLocation.center.lat,
+                Longitude: defaultLocation.center.lng,
                 'Zone Code': zones[0]?.code || 'ZONE_B',
-                'Guard Night': 'true',
+                'Guard Night': 'No',
+                'Guard Mandatory': 'No',
                 'Geofence Meters': 250,
               },
             ]}
             templateFilename="fleetops_sites_template"
-            onImport={async (rows) => {
-              const res = await bulkImportSites(userProfile.uid!, rows, clients, zones);
+            mappingFields={SITE_HEADER_FIELDS}
+            clients={clients}
+            showFallbackClient
+            extraNotice="If Latitude/Longitude are blank or 0, the default city center is used with an approximate-location warning. Guard Night / Guard Mandatory columns are stored as informational notes and do NOT auto-enable escort rules."
+            onImportWithOptions={async (rows, ctx) => {
+              const res = await bulkImportSites(userProfile.uid!, rows, clients, zones, {
+                fallbackClientId: ctx.fallbackClientId || undefined,
+                columnMap: ctx.columnMap,
+                existingSites: sites,
+                onProgress: ctx.onProgress,
+              });
               showToast({
-                variant: 'success',
-                title: `Imported ${res.imported} sites`,
-                description: res.skipped ? `${res.skipped} rows skipped.` : undefined,
+                variant: res.warnings.length > 0 || res.skipped > 0 ? 'warning' : 'success',
+                title: `Sites import: ${res.created} created, ${res.updated} updated`,
+                description:
+                  res.skipped > 0 ? `${res.skipped} row(s) skipped — download error report for details.` : undefined,
               });
               await loadAll();
-              return { summary: `${res.imported} imported` };
+              return res;
             }}
             onClose={() => setBulkUploadTab(null)}
           />
@@ -1045,7 +1206,7 @@ export const SitesZonesPage: React.FC = () => {
           <ExcelUploadModal
             isOpen={bulkUploadTab === 'zones'}
             title="Bulk Import Zones"
-            description="Upload zones per client with comma-separated pincodes and areas."
+            description="Upload zones per client with comma-separated pincodes and areas (max 3,000 each per zone)."
             templateHeaders={[
               'Client Code',
               'City',
@@ -1062,61 +1223,47 @@ export const SitesZonesPage: React.FC = () => {
             templateSampleRows={[
               {
                 'Client Code': clients[0]?.code || 'TECH01',
-                City: 'Bengaluru',
-                'Zone Name': 'Zone D - South',
+                City: defaultLocation.label,
+                'Zone Name': 'Zone D - Extended Belt',
                 'Zone Code': 'ZONE_D',
                 'Min Km': 10,
                 'Max Km': 20,
                 'Pricing Model': 'SITE_TO_ZONE',
                 'Guard Mandatory': 'false',
-                Pincodes: '560076, 560078',
-                Areas: 'JP Nagar, Bannerghatta Road',
-                Description: 'South Bengaluru residential belt',
+                Pincodes: defaultLocation.samplePincodes.slice(0, 2).join(', '),
+                Areas: defaultLocation.sampleLocalities.slice(0, 2).join(', '),
+                Description: `${defaultLocation.label} residential belt (SAMPLE ONLY)`,
               },
             ]}
             templateFilename="fleetops_zones_template"
-            onImport={async (rows) => {
-              const res = await bulkImportZones(userProfile.uid!, rows, clients);
+            mappingFields={ZONE_HEADER_FIELDS}
+            clients={clients}
+            showFallbackClient
+            extraNotice="Accepts multi-row pincode sheets and recognizes DEL (Delhi), GGN (Gurugram/Gurgaon), FBD (Faridabad), NOD (Noida), and GNOD (Greater Noida) automatically."
+            onImportWithOptions={async (rows, ctx) => {
+              const res = await bulkImportZones(userProfile.uid!, rows, clients, {
+                fallbackClientId: ctx.fallbackClientId || undefined,
+                columnMap: ctx.columnMap,
+                existingZones: zones,
+                onProgress: ctx.onProgress,
+              });
               showToast({
-                variant: 'success',
-                title: `Imported ${res.imported} zones`,
-                description: res.skipped ? `${res.skipped} rows skipped.` : undefined,
+                variant: res.limitWarnings.length > 0 || res.outsideNcrCount > 0 ? 'warning' : 'success',
+                title: `Zones import: ${res.created} created, ${res.updated} updated`,
+                description: res.skipped > 0 ? `${res.skipped} row(s) skipped.` : undefined,
               });
               await loadAll();
-              return { summary: `${res.imported} imported` };
+              return res;
             }}
             onClose={() => setBulkUploadTab(null)}
           />
 
-          <ExcelUploadModal
+          <PincodeZoneUploadModal
             isOpen={bulkUploadTab === 'zone-mapping'}
-            title="Upload Pincode → Zone Mapping"
-            description="Map pincodes and area names to existing zones for automated employee zone assignment."
-            templateHeaders={['Client Code', 'Zone Code', 'Pincode', 'Area']}
-            templateSampleRows={[
-              {
-                'Client Code': clients[0]?.code || 'TECH01',
-                'Zone Code': zones[0]?.code || 'ZONE_A',
-                Pincode: '560104',
-                Area: 'Sarjapur Road',
-              },
-            ]}
-            templateFilename="fleetops_pincode_zone_mapping_template"
-            onImport={async (rows) => {
-              const res = await bulkImportPincodeZoneMapping(
-                userProfile.uid!,
-                rows,
-                clients,
-                zones
-              );
-              showToast({
-                variant: 'success',
-                title: `Mapped ${res.mapped} entries across ${res.zonesUpdated} zone(s)`,
-                description: res.skipped ? `${res.skipped} unmatched rows skipped.` : undefined,
-              });
-              await loadAll();
-              return { summary: `${res.mapped} mapped` };
-            }}
+            actorUid={userProfile.uid!}
+            clients={clients}
+            existingZones={zones}
+            onImported={loadAll}
             onClose={() => setBulkUploadTab(null)}
           />
 
@@ -1147,15 +1294,23 @@ export const SitesZonesPage: React.FC = () => {
               },
             ]}
             templateFilename="fleetops_shifts_template"
-            onImport={async (rows) => {
-              const res = await bulkImportShifts(userProfile.uid!, rows, clients);
+            mappingFields={SHIFT_HEADER_FIELDS}
+            clients={clients}
+            showFallbackClient
+            onImportWithOptions={async (rows, ctx) => {
+              const res = await bulkImportShifts(userProfile.uid!, rows, clients, {
+                fallbackClientId: ctx.fallbackClientId || undefined,
+                columnMap: ctx.columnMap,
+                existingShifts: shifts,
+                onProgress: ctx.onProgress,
+              });
               showToast({
-                variant: 'success',
-                title: `Imported ${res.imported} shifts`,
-                description: res.skipped ? `${res.skipped} rows skipped.` : undefined,
+                variant: res.skipped > 0 ? 'warning' : 'success',
+                title: `Shifts import: ${res.created} created, ${res.updated} updated`,
+                description: res.skipped > 0 ? `${res.skipped} row(s) skipped.` : undefined,
               });
               await loadAll();
-              return { summary: `${res.imported} imported` };
+              return res;
             }}
             onClose={() => setBulkUploadTab(null)}
           />
@@ -1176,15 +1331,20 @@ export const SitesZonesPage: React.FC = () => {
               },
             ]}
             templateFilename="fleetops_vehicle_types_template"
-            onImport={async (rows) => {
-              const res = await bulkImportVehicleTypes(userProfile.uid!, rows);
+            mappingFields={VEHICLE_TYPE_HEADER_FIELDS}
+            onImportWithOptions={async (rows, ctx) => {
+              const res = await bulkImportVehicleTypes(userProfile.uid!, rows, {
+                columnMap: ctx.columnMap,
+                existingVehicleTypes: vehicleTypes,
+                onProgress: ctx.onProgress,
+              });
               showToast({
-                variant: 'success',
-                title: `Imported ${res.imported} vehicle types`,
-                description: res.skipped ? `${res.skipped} rows skipped.` : undefined,
+                variant: res.skipped > 0 ? 'warning' : 'success',
+                title: `Vehicle types: ${res.created} created, ${res.updated} updated`,
+                description: res.skipped > 0 ? `${res.skipped} row(s) skipped.` : undefined,
               });
               await loadAll();
-              return { summary: `${res.imported} imported` };
+              return res;
             }}
             onClose={() => setBulkUploadTab(null)}
           />

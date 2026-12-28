@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { downloadExcelTemplate, exportToExcel, parseExcelFile } from '../../lib/excel';
+import { checkOutsideDelhiNcr, getDefaultLocation } from '../../lib/locationDefaults';
 import {
   bulkImportDrivers,
   bulkImportVehicles,
@@ -85,7 +86,7 @@ export const FleetBulkImportModal: React.FC<FleetBulkImportModalProps> = ({
         ],
         sampleRows: [
           {
-            regNo: 'KA01AB4512',
+            regNo: `${getDefaultLocation().rtoPrefix}AB4512`,
             vehicleType: firstVtCode,
             make: 'Maruti Suzuki',
             model: 'Dzire',
@@ -104,6 +105,7 @@ export const FleetBulkImportModal: React.FC<FleetBulkImportModalProps> = ({
       };
     }
 
+    const loc = getDefaultLocation();
     return {
       title: 'Bulk Upload Drivers (.xlsx)',
       description:
@@ -136,8 +138,8 @@ export const FleetBulkImportModal: React.FC<FleetBulkImportModalProps> = ({
           email: 'ramesh.driver@gmail.com',
           dob: '1991-05-14',
           bloodGroup: 'B+',
-          address: 'BTM Layout, Bengaluru',
-          licenceNo: 'KA0120180012345',
+          address: `${loc.sampleLocalities[0]}, ${loc.label} ${loc.samplePincodes[0]} (SAMPLE ONLY)`,
+          licenceNo: `${loc.rtoPrefix}20180012345`,
           licenceType: 'LMV-TR',
           licenceExpiry: '2028-12-31',
           aadhaarLast4: '4821',
@@ -151,6 +153,21 @@ export const FleetBulkImportModal: React.FC<FleetBulkImportModalProps> = ({
       ],
     };
   }, [mode, firstVendorCode, firstVtCode, clients, zones]);
+
+  const outsideNcrCount = useMemo(() => {
+    if (mode !== 'driver' || rawRows.length === 0) return { count: 0, sample: '' };
+    let count = 0;
+    let sample = '';
+    for (const row of rawRows) {
+      const addr = String(row.address ?? row.Address ?? '').trim();
+      const warning = checkOutsideDelhiNcr({ address: addr });
+      if (warning) {
+        count += 1;
+        if (!sample) sample = warning;
+      }
+    }
+    return { count, sample };
+  }, [mode, rawRows]);
 
   if (!isOpen) return null;
 
@@ -386,6 +403,17 @@ export const FleetBulkImportModal: React.FC<FleetBulkImportModalProps> = ({
                   </button>
                 )}
               </div>
+            </div>
+          )}
+
+          {outsideNcrCount.count > 0 && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                <strong>Outside Delhi NCR notice (warning only):</strong>{' '}
+                {outsideNcrCount.count} row(s) mention a location or pincode outside Delhi NCR (e.g.{' '}
+                {outsideNcrCount.sample}). Import is not blocked.
+              </span>
             </div>
           )}
 

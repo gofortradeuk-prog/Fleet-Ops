@@ -3,8 +3,10 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { X } from 'lucide-react';
+import { useDefaultLocation } from '../../context/LocationContext';
 import { useToast } from '../../context/ToastContext';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
+import { NCR_STANDARD_ZONES_DISPLAY } from '../../lib/locationDefaults';
 import { createZone, updateZone } from '../../services/masters.service';
 import type { ClientRecord } from '../../types/auth';
 import type { ZoneRecord } from '../../types/masters';
@@ -51,12 +53,14 @@ export const ZoneFormModal: React.FC<ZoneFormModalProps> = ({
   onClose,
 }) => {
   const { showToast } = useToast();
+  const { location: defaultLocation } = useDefaultLocation();
   const [submitting, setSubmitting] = useState(false);
 
   const {
     register,
     handleSubmit,
     reset,
+    setValue,
     formState: { errors },
   } = useForm<ZoneFormValues>({
     resolver: zodResolver(zoneSchema) as never,
@@ -175,6 +179,30 @@ export const ZoneFormModal: React.FC<ZoneFormModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit(onSubmit)} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+          {mode === 'create' && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+              <div className="mb-1.5 text-[11px] font-semibold text-slate-600">
+                Quick-fill Standard NCR Zone
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {NCR_STANDARD_ZONES_DISPLAY.map((spec) => (
+                  <button
+                    key={spec.code}
+                    type="button"
+                    onClick={() => {
+                      setValue('city', spec.city, { shouldValidate: true });
+                      setValue('name', spec.name, { shouldValidate: true });
+                      setValue('code', spec.code, { shouldValidate: true });
+                      setValue('description', spec.description);
+                    }}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-teal-500 hover:bg-teal-50 hover:text-teal-800"
+                  >
+                    <span className="font-mono font-semibold">{spec.code}</span> · {spec.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-medium text-slate-700">Client *</label>
@@ -200,7 +228,7 @@ export const ZoneFormModal: React.FC<ZoneFormModalProps> = ({
               <input
                 type="text"
                 {...register('city')}
-                placeholder="e.g. Bengaluru"
+                placeholder={`e.g. ${defaultLocation.label}`}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
@@ -280,7 +308,7 @@ export const ZoneFormModal: React.FC<ZoneFormModalProps> = ({
               <textarea
                 rows={2}
                 {...register('pincodesText')}
-                placeholder="560103, 560102, 560034"
+                placeholder={defaultLocation.samplePincodes.slice(0, 3).join(', ')}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
               />
             </div>
@@ -292,7 +320,7 @@ export const ZoneFormModal: React.FC<ZoneFormModalProps> = ({
               <textarea
                 rows={2}
                 {...register('areasText')}
-                placeholder="Bellandur, HSR Layout, Koramangala"
+                placeholder={defaultLocation.sampleLocalities.slice(0, 3).join(', ')}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>

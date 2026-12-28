@@ -799,7 +799,7 @@ export const DeployTaxiModal: React.FC<DeployTaxiModalProps> = ({
                     required
                     value={taxiRegNo}
                     onChange={(e) => setTaxiRegNo(e.target.value.toUpperCase())}
-                    placeholder="KA01TX9988"
+                    placeholder="DL01TX9988"
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono uppercase"
                   />
                 </label>

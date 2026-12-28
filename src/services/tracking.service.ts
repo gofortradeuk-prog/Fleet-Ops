@@ -13,6 +13,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { buildCreateAuditFields, buildUpdateAuditFields, writeAuditLog } from '../lib/auditFields';
+import { getDefaultLocation } from '../lib/locationDefaults';
 import { haversineKm } from '../lib/rosterEngine';
 import type { UserRecord } from '../types/auth';
 import type { SiteRecord } from '../types/masters';
@@ -1368,14 +1369,15 @@ export async function runInstantSimulatedTripGps(params: {
   const { actorUid, trip, site, config, injectSpeedOrDeviationAlert } = params;
   const waypoints = buildPlannedWaypoints(trip, site);
 
-  // Build fallback coordinates around Bengaluru if trip stops lack coordinates
+  // Build fallback coordinates around the active default city if trip stops lack coordinates
+  const fallbackCenter = getDefaultLocation().center;
   const effectivePoints =
     waypoints.length >= 2
       ? waypoints
       : [
-          { lat: 12.9716, lng: 77.5946, label: 'Start Point', stopSequence: 1 },
-          { lat: 12.985, lng: 77.621, label: 'Midway Stop', stopSequence: 2 },
-          { lat: 12.998, lng: 77.661, label: site?.name || 'Office Site' },
+          { lat: fallbackCenter.lat, lng: fallbackCenter.lng, label: 'Start Point', stopSequence: 1 },
+          { lat: Number((fallbackCenter.lat + 0.015).toFixed(4)), lng: Number((fallbackCenter.lng + 0.02).toFixed(4)), label: 'Midway Stop', stopSequence: 2 },
+          { lat: Number((fallbackCenter.lat + 0.03).toFixed(4)), lng: Number((fallbackCenter.lng + 0.045).toFixed(4)), label: site?.name || 'Office Site' },
         ];
 
   const baseNow = Date.now() - 25 * 60_000;

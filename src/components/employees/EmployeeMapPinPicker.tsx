@@ -6,6 +6,7 @@ import {
   Pin,
 } from '@vis.gl/react-google-maps';
 import { Crosshair, Loader2, MapPin, Navigation } from 'lucide-react';
+import { useDefaultLocation } from '../../context/LocationContext';
 import { useAddressGeocode } from '../../hooks/useAddressGeocode';
 
 interface EmployeeMapPinPickerProps {
@@ -19,8 +20,6 @@ interface EmployeeMapPinPickerProps {
   onChange: (lat: number | null, lng: number | null) => void;
 }
 
-const DEFAULT_CITY_CENTER = { lat: 12.9716, lng: 77.5946 };
-
 export const EmployeeMapPinPicker: React.FC<EmployeeMapPinPickerProps> = ({
   lat,
   lng,
@@ -31,6 +30,7 @@ export const EmployeeMapPinPicker: React.FC<EmployeeMapPinPickerProps> = ({
   siteName,
   onChange,
 }) => {
+  const { location: defaultLocation } = useDefaultLocation();
   const { isConfigured, ready, loading, error, geocodeAddress } = useAddressGeocode();
   const [quotaReached, setQuotaReached] = useState(false);
   const [lookupStatus, setLookupStatus] = useState<string | null>(null);
@@ -57,20 +57,20 @@ export const EmployeeMapPinPicker: React.FC<EmployeeMapPinPickerProps> = ({
     siteLat !== 0 &&
     siteLng !== 0
       ? { lat: siteLat, lng: siteLng }
-      : DEFAULT_CITY_CENTER;
+      : defaultLocation.center;
 
   const mapCenter = hasValidCoords ? { lat: lat!, lng: lng! } : fallbackCenter;
 
   const handleFetchCoordinates = async () => {
     setLookupStatus(null);
-    const fullQuery = [addressText.trim(), pincodeText?.trim(), 'India']
+    const fullQuery = [addressText.trim(), pincodeText?.trim(), defaultLocation.label, 'India']
       .filter(Boolean)
       .join(', ');
-    if (!fullQuery || fullQuery === 'India') {
+    if (!fullQuery || fullQuery === `${defaultLocation.label}, India`) {
       setLookupStatus('Enter a home address or landmark first.');
       return;
     }
-    const result = await geocodeAddress(fullQuery);
+    const result = await geocodeAddress(fullQuery, defaultLocation.code);
     if (result) {
       onChange(result.lat, result.lng);
       setLookupStatus(
@@ -167,7 +167,7 @@ export const EmployeeMapPinPicker: React.FC<EmployeeMapPinPickerProps> = ({
               const raw = e.target.value;
               onChange(raw === '' ? null : Number(raw), lng);
             }}
-            placeholder="e.g. 12.935200"
+            placeholder={`e.g. ${defaultLocation.center.lat.toFixed(6)}`}
             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:border-slate-900 focus:outline-none"
           />
         </div>
@@ -183,7 +183,7 @@ export const EmployeeMapPinPicker: React.FC<EmployeeMapPinPickerProps> = ({
               const raw = e.target.value;
               onChange(lat, raw === '' ? null : Number(raw));
             }}
-            placeholder="e.g. 77.624500"
+            placeholder={`e.g. ${defaultLocation.center.lng.toFixed(6)}`}
             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:border-slate-900 focus:outline-none"
           />
         </div>

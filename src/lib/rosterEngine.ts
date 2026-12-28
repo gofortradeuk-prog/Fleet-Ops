@@ -50,7 +50,7 @@ export function buildDefaultRosterConfig(clientId: string): Omit<
     avgCitySpeedKmph: 24,
     femaleNotFirstPickupNight: true,
     femaleNotLastDropNight: true,
-    escortMandatoryNight: true,
+    escortMandatoryNight: false,
     allowSingleFemaleNight: false,
     clubbingMaxShiftGapMin: 30,
     timeBandWidthMin: 30,
@@ -214,11 +214,16 @@ export function isTimeInNightWindow(
 }
 
 export function mergeGuardRules(config?: Partial<RosterConfigRecord> | null): GuardRulesConfig {
+  const raw = config?.guardRules;
   return {
     ...DEFAULT_GUARD_RULES,
-    ...(config?.guardRules ?? {}),
-    mandateShiftIds: Array.isArray(config?.guardRules?.mandateShiftIds)
-      ? config!.guardRules!.mandateShiftIds
+    ...(raw ?? {}),
+    guardMode: raw?.guardMode === 'AUTO' ? 'AUTO' : 'MANUAL',
+    showGuardAdvisory: raw?.showGuardAdvisory !== false,
+    chargeOnlyIfBoarded: Boolean(raw?.chargeOnlyIfBoarded ?? DEFAULT_GUARD_RULES.chargeOnlyIfBoarded),
+    chargeableByDefault: raw?.chargeableByDefault !== false,
+    mandateShiftIds: Array.isArray(raw?.mandateShiftIds)
+      ? raw!.mandateShiftIds
       : [],
   };
 }
@@ -231,7 +236,7 @@ export function evaluateRouteGuardRequirement(params: {
   zonesById: Map<string, ZoneRecord>;
   config: RosterConfigRecord;
   uploadedRows?: UploadedRosterRow[];
-}): { required: boolean; autoReason: string | null } {
+}): { required: boolean; autoReason: string | null; advisoryReason: string | null } {
   const { employees, stops, shift, site, zonesById, config, uploadedRows } = params;
   const rules = mergeGuardRules(config);
   const nightShift = Boolean(shift.nightFlag);
@@ -254,35 +259,44 @@ export function evaluateRouteGuardRequirement(params: {
     (uploadedRows ?? []).filter((r) => r.guardRequired).map((r) => r.employeeDocId)
   );
 
+  // Compute the rule match reason (used for AUTO mode OR as an optional yellow advisory in MANUAL mode)
+  let matchedReason: string | null = null;
   if (employees.some((e) => e.escortRequired || uploadedGuardEmpIds.has(e.id))) {
-    return { required: true, autoReason: 'Employee / Daily Roster Guard flag' };
-  }
-  if (employees.some((e) => zonesById.get(e.zoneId)?.guardMandatory)) {
-    return { required: true, autoReason: 'Mandatory Guard Zone' };
-  }
-  if (rules.mandateShiftIds.includes(shift.id)) {
-    return { required: true, autoReason: `Mandated Shift (${shift.name})` };
-  }
-  if (rules.mandateAllRoutesOnNightShift && (nightShift || shiftInNightWindow)) {
-    return { required: true, autoReason: 'All night-shift routes require Guard' };
-  }
-  if (
+    matchedReason = 'Employee / Daily Roster Guard flag';
+  } else if (employees.some((e) => zonesById.get(e.zoneId)?.guardMandatory)) {
+    matchedReason = 'Mandatory Guard Zone';
+  } else if (rules.mandateShiftIds.includes(shift.id)) {
+    matchedReason = `Mandated Shift (${shift.name})`;
+  } else if (rules.mandateAllRoutesOnNightShift && (nightShift || shiftInNightWindow)) {
+    matchedReason = 'All night-shift routes require Guard';
+  } else if (
     hasFemale &&
     ((rules.femaleNightWindowEnabled &&
       (nightShift || shiftInNightWindow || anyStopInNightWindow)) ||
       (nightShift && (config.escortMandatoryNight || site.rules?.escortMandatoryNight)))
   ) {
+    matchedReason = `Night route with a female employee (${rules.nightStartTime}–${rules.nightEndTime}). Tick Guard if the client requires one.`;
+  }
+
+  // In MANUAL mode nothing sets a guard automatically; return only optional advisory text.
+  if (rules.guardMode !== 'AUTO') {
     return {
-      required: true,
-      autoReason: `Female employee in night window (${rules.nightStartTime}–${rules.nightEndTime})`,
+      required: false,
+      autoReason: null,
+      advisoryReason: rules.showGuardAdvisory !== false ? matchedReason : null,
     };
   }
-  return { required: false, autoReason: null };
+
+  if (matchedReason) {
+    return { required: true, autoReason: matchedReason, advisoryReason: null };
+  }
+  return { required: false, autoReason: null, advisoryReason: null };
 }
 
 export function buildDefaultRouteGuardInfo(params: {
   required: boolean;
   autoReason: string | null;
+  advisoryReason?: string | null;
   existingGuard?: RouteGuardInfo | null;
   stops: RosterStop[];
   site: SiteRecord;
@@ -290,10 +304,24 @@ export function buildDefaultRouteGuardInfo(params: {
   direction: RosterDirection;
   guardRules: GuardRulesConfig;
 }): RouteGuardInfo {
-  const { required, autoReason, existingGuard, stops, site, shift, direction, guardRules } =
-    params;
+  const {
+    required,
+    autoReason,
+    advisoryReason = null,
+    existingGuard,
+    stops,
+    site,
+    shift,
+    direction,
+    guardRules,
+  } = params;
 
-  const manualRequired = existingGuard?.autoRequiredReason === 'Manual';
+  const manualRequired = Boolean(
+    existingGuard?.required &&
+      (existingGuard.autoRequiredReason === 'Manual' ||
+        existingGuard.assignmentMode === 'TICKED' ||
+        existingGuard.source === 'MANUAL_TICK')
+  );
   const finalRequired = required || manualRequired;
   const defaultPickupPoint =
     direction === 'PICKUP'
@@ -307,7 +335,9 @@ export function buildDefaultRouteGuardInfo(params: {
   if (!finalRequired) {
     return {
       required: false,
+      source: null,
       autoRequiredReason: null,
+      advisoryReason: advisoryReason ?? existingGuard?.advisoryReason ?? null,
       assignmentMode: 'NONE',
       guardId: null,
       guardName: null,
@@ -321,6 +351,8 @@ export function buildDefaultRouteGuardInfo(params: {
       boardedAt: null,
       notBoardedReason: null,
       chargeable: false,
+      tickedBy: null,
+      tickedAt: null,
       remark: existingGuard?.remark ?? null,
     };
   }
@@ -328,6 +360,8 @@ export function buildDefaultRouteGuardInfo(params: {
   const assignmentMode =
     existingGuard && existingGuard.assignmentMode !== 'NONE'
       ? existingGuard.assignmentMode
+      : manualRequired
+      ? 'TICKED'
       : 'NONE';
 
   const status = existingGuard?.boarded
@@ -336,9 +370,14 @@ export function buildDefaultRouteGuardInfo(params: {
     ? 'Assigned'
     : 'Required';
 
+  const resolvedSource =
+    existingGuard?.source ?? (manualRequired || assignmentMode === 'TICKED' ? 'MANUAL_TICK' : 'AUTO');
+
   return {
     required: true,
+    source: resolvedSource,
     autoRequiredReason: autoReason || existingGuard?.autoRequiredReason || 'Manual',
+    advisoryReason: advisoryReason ?? existingGuard?.advisoryReason ?? null,
     assignmentMode,
     guardId: existingGuard?.guardId ?? null,
     guardName: existingGuard?.guardName ?? null,
@@ -355,6 +394,8 @@ export function buildDefaultRouteGuardInfo(params: {
       typeof existingGuard?.chargeable === 'boolean' && existingGuard.required
         ? existingGuard.chargeable
         : guardRules.chargeableByDefault,
+    tickedBy: existingGuard?.tickedBy ?? null,
+    tickedAt: existingGuard?.tickedAt ?? null,
     remark: existingGuard?.remark ?? null,
     ...(existingGuard?.supervisorOverride !== undefined
       ? { supervisorOverride: existingGuard.supervisorOverride }
@@ -726,6 +767,7 @@ export function sequenceAndMetricsForEmployees(params: {
     const guard = buildDefaultRouteGuardInfo({
       required: guardEval.required,
       autoReason: guardEval.autoReason,
+      advisoryReason: guardEval.advisoryReason,
       existingGuard,
       stops,
       site,
@@ -875,6 +917,7 @@ export function sequenceAndMetricsForEmployees(params: {
     const guard = buildDefaultRouteGuardInfo({
       required: guardEval.required,
       autoReason: guardEval.autoReason,
+      advisoryReason: guardEval.advisoryReason,
       existingGuard,
       stops,
       site,
@@ -1800,7 +1843,7 @@ export function evaluateClubMerge(params: {
 
   if (!targetVt) return null;
 
-  // Keep only ONE guard on the merged route (inherit assigned named guard > vendor-to-assign > required)
+  // Keep only ONE guard on the merged route (inherit assigned named guard > vendor-to-assign > ticked > required)
   const inheritedGuard =
     selectedRoutes.find(
       (r) => r.guard?.required && r.guard.assignmentMode === 'NAMED_GUARD' && r.guard.guardId
@@ -1808,12 +1851,16 @@ export function evaluateClubMerge(params: {
     selectedRoutes.find(
       (r) => r.guard?.required && r.guard.assignmentMode === 'VENDOR_TO_ASSIGN'
     )?.guard ??
+    selectedRoutes.find(
+      (r) => r.guard?.required && r.guard.assignmentMode === 'TICKED'
+    )?.guard ??
     selectedRoutes.find((r) => r.guard?.required)?.guard ??
     (anySourceGuardRequired
       ? ({
           required: true,
-          autoRequiredReason: 'Preserved from clubbed route',
-          assignmentMode: 'NONE',
+          source: 'MANUAL_TICK',
+          autoRequiredReason: 'Manual',
+          assignmentMode: 'TICKED',
           guardId: null,
           guardName: null,
           guardPhone: null,

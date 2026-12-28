@@ -46,8 +46,8 @@ function getZoneCityCluster(text: string): string | null {
   if (/(mumbai|thane|navi mumbai|pune|kalyan|mira road)/.test(s)) {
     return 'MAHARASHTRA';
   }
-  if (/(bengaluru|bangalore|electronic city|whitefield|mysore)/.test(s)) {
-    return 'KARNATAKA';
+  if (/(electronic city|mysore|deccan|marathahalli|indiranagar|btm\s*layout|jp\s*nagar)/.test(s)) {
+    return 'SOUTH_INDIA';
   }
   if (/(hyderabad|secunderabad|gachibowli|hitech)/.test(s)) {
     return 'TELANGANA';

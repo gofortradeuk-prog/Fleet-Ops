@@ -99,9 +99,13 @@ export function computeEscortRequired(
   gender: EmployeeGender,
   shift: ShiftRecord | undefined,
   site: SiteRecord | undefined,
-  manualFlag?: boolean
+  manualFlag?: boolean,
+  guardMode: 'MANUAL' | 'AUTO' = 'MANUAL'
 ): boolean {
-  const nightMandatory = site?.rules?.escortMandatoryNight ?? true;
+  if (guardMode !== 'AUTO') {
+    return Boolean(manualFlag);
+  }
+  const nightMandatory = site?.rules?.escortMandatoryNight ?? false;
   if (gender === 'Female' && Boolean(shift?.nightFlag) && nightMandatory) {
     return true;
   }

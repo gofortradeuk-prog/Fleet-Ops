@@ -108,13 +108,21 @@ export const CabStatementsPage: React.FC = () => {
       const partyCardId =
         partyLevel === 'subvendor' ? snap.subVendorRateCardId : snap.vendorRateCardId;
       const partyCard = partyCardId ? rateCardMap.get(partyCardId) : undefined;
+      const clientGuardRules = configsMap.get(trip.clientId)?.guardRules;
+      const isManualGuardMode = (clientGuardRules?.guardMode ?? 'MANUAL') !== 'AUTO';
+      const isManualTickTrip =
+        trip.guard?.source === 'MANUAL_TICK' ||
+        trip.guard?.assignmentMode === 'TICKED' ||
+        trip.guard?.autoRequiredReason === 'Manual';
       const effectiveChargeOnlyIfBoarded =
-        partyCard?.clubbingRule?.guardChargeOnlyIfBoarded ??
-        (partyLevel === 'subvendor'
-          ? snap.subVendorGuardChargeOnlyIfBoarded
-          : snap.vendorGuardChargeOnlyIfBoarded) ??
-        configsMap.get(trip.clientId)?.guardRules?.chargeOnlyIfBoarded ??
-        true;
+        isManualGuardMode && isManualTickTrip
+          ? Boolean(clientGuardRules?.chargeOnlyIfBoarded)
+          : partyCard?.clubbingRule?.guardChargeOnlyIfBoarded ??
+            (partyLevel === 'subvendor'
+              ? snap.subVendorGuardChargeOnlyIfBoarded
+              : snap.vendorGuardChargeOnlyIfBoarded) ??
+            clientGuardRules?.chargeOnlyIfBoarded ??
+            false;
       if (!isTripGuardEligibleForCharge(trip, effectiveChargeOnlyIfBoarded)) return 0;
       const amount =
         partyLevel === 'subvendor'
@@ -347,7 +355,7 @@ export const CabStatementsPage: React.FC = () => {
           type="text"
           value={cabFilter}
           onChange={(e) => setCabFilter(e.target.value)}
-          placeholder="Filter by Cab Reg No (e.g. KA01AB1234)..."
+          placeholder="Filter by Cab Reg No (e.g. DL01AB1234)..."
           className="px-3 py-1.5 border border-slate-200 rounded-lg text-xs min-w-[240px]"
         />
       </div>

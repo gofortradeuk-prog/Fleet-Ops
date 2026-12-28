@@ -1,4 +1,5 @@
 import type { Timestamp } from 'firebase/firestore';
+import type { DefaultCityCode } from '../lib/locationDefaults';
 
 export type UserRole =
   | 'SUPER_ADMIN'
@@ -89,6 +90,7 @@ export interface ClientRecord extends AuditFields {
   paymentTermsDays?: number;
   invoicePrefix?: string;
   logoUrl?: string;
+  city?: DefaultCityCode | null;
   status: 'active' | 'inactive';
 }
 

@@ -657,13 +657,20 @@ export function buildCabWiseBillingPortfolio(
       ? evalRes.snapshot.subVendorRateCardId
       : evalRes.snapshot.vendorRateCardId;
     const partyRateCard = partyCardId ? rateCards.find((rc) => rc.id === partyCardId) : undefined;
+    const isManualGuardMode = (cfg?.guardRules?.guardMode ?? 'MANUAL') !== 'AUTO';
+    const isManualTickTrip =
+      trip.guard?.source === 'MANUAL_TICK' ||
+      trip.guard?.assignmentMode === 'TICKED' ||
+      trip.guard?.autoRequiredReason === 'Manual';
     const effectiveChargeOnlyIfBoarded =
-      partyRateCard?.clubbingRule?.guardChargeOnlyIfBoarded ??
-      (isSubVendorParty
-        ? evalRes.snapshot.subVendorGuardChargeOnlyIfBoarded
-        : evalRes.snapshot.vendorGuardChargeOnlyIfBoarded) ??
-      cfg?.guardRules?.chargeOnlyIfBoarded ??
-      true;
+      isManualGuardMode && isManualTickTrip
+        ? Boolean(cfg?.guardRules?.chargeOnlyIfBoarded)
+        : partyRateCard?.clubbingRule?.guardChargeOnlyIfBoarded ??
+          (isSubVendorParty
+            ? evalRes.snapshot.subVendorGuardChargeOnlyIfBoarded
+            : evalRes.snapshot.vendorGuardChargeOnlyIfBoarded) ??
+          cfg?.guardRules?.chargeOnlyIfBoarded ??
+          false;
     const guardEligible = isTripGuardEligibleForCharge(trip, effectiveChargeOnlyIfBoarded);
     let rateApplied = round2(partyEval.baseRate);
     let guardRouteCharge = guardEligible ? round2(partyEval.guardAmount) : 0;
@@ -1154,17 +1161,17 @@ export function buildCabWiseBillingPortfolio(
  * and an approved Phase 9D Taxi replacement deduction feeding the exact Cab Formula.
  */
 export function buildWorkedCabBillingExample(): CabMonthlyStatementRecord {
-  const trip1Base = 950; // Zone A (Whitefield) Sedan Pickup Day
+  const trip1Base = 950; // Zone A (Dwarka) Sedan Pickup Day
   const trip1ExGuard = trip1Base;
 
-  const trip2Base = 1150; // Zone B (Electronic City) Night Drop + Guard + Waiting + Toll
+  const trip2Base = 1150; // Zone B (Rohini) Night Drop + Guard + Waiting + Toll
   const trip2Night = 200;
   const trip2Waiting = 100; // 30 min wait (15 free, 1x 15m block @ 100)
   const trip2Toll = 60;
   const trip2Guard = 300; // Guard required, chargeable & boarded
   const trip2ExGuard = round2(trip2Base + trip2Night + trip2Waiting + trip2Toll);
 
-  const trip3Base = 1350; // Zone C (Airport Corridor) Clubbed Pickup (Highest Zone Once) + Late Penalty
+  const trip3Base = 1350; // Zone C (IGI Airport Corridor) Clubbed Pickup (Highest Zone Once) + Late Penalty
   const trip3Penalty = 150;
   const trip3ExGuard = trip3Base;
 
@@ -1176,8 +1183,8 @@ export function buildWorkedCabBillingExample(): CabMonthlyStatementRecord {
       routeCode: 'RT-04-P1',
       shiftTime: '09:00',
       direction: 'PICKUP',
-      zoneId: 'zone_whitefield',
-      zoneName: 'Zone A (Whitefield)',
+      zoneId: 'zone_dwarka',
+      zoneName: 'Zone A (Dwarka)',
       employeesCarried: 4,
       employeeNames: ['Aarav S.', 'Meera N.', 'Kiran P.', 'Divya R.'],
       plannedKm: 18.4,
@@ -1205,8 +1212,8 @@ export function buildWorkedCabBillingExample(): CabMonthlyStatementRecord {
       routeCode: 'RT-09-D4',
       shiftTime: '22:30',
       direction: 'DROP',
-      zoneId: 'zone_ecity',
-      zoneName: 'Zone B (Electronic City)',
+      zoneId: 'zone_rohini',
+      zoneName: 'Zone B (Rohini)',
       employeesCarried: 3,
       employeeNames: ['Rohan M.', 'Priya K.', 'Sneha V.'],
       plannedKm: 26.0,
@@ -1225,7 +1232,7 @@ export function buildWorkedCabBillingExample(): CabMonthlyStatementRecord {
       tripAmountExGuard: trip2ExGuard,
       totalTripAmount: round2(trip2ExGuard + trip2Guard),
       clientRevenueAmount: 2150,
-      note: 'Guard boarded · Night + 30m Wait + NICE Toll',
+      note: 'Guard boarded · Night + 30m Wait + Expressway Toll',
     },
     {
       tripId: 'EX-TRIP-03',
@@ -1235,7 +1242,7 @@ export function buildWorkedCabBillingExample(): CabMonthlyStatementRecord {
       shiftTime: '08:00',
       direction: 'PICKUP',
       zoneId: 'zone_airport',
-      zoneName: 'Zone C (Airport / Yelahanka)',
+      zoneName: 'Zone C (IGI Airport / Aerocity)',
       employeesCarried: 4,
       employeeNames: ['Vikram J.', 'Neha T.', 'Suresh B.', 'Ananya G.'],
       plannedKm: 34.5,
@@ -1264,7 +1271,7 @@ export function buildWorkedCabBillingExample(): CabMonthlyStatementRecord {
       date: '2026-12-16',
       tripIds: ['EX-TRIP-04'],
       routeCodes: ['RT-16-P3'],
-      taxiRegNo: 'KA-01-TAXI-8891',
+      taxiRegNo: 'DL-01-TAXI-8891',
       reason: 'Driver Rejected / Delayed Pickup',
       remarks: 'Cab unavailable for 07:30 pickup; external taxi deployed at ₹850',
       status: 'Approved',
@@ -1284,9 +1291,9 @@ export function buildWorkedCabBillingExample(): CabMonthlyStatementRecord {
   const marginAmount = round2(clientRevenueTotal - netPayable); // 1990
 
   return {
-    cabKey: 'EX_KA05AB1234',
+    cabKey: 'EX_DL01AB1234',
     vehicleId: 'veh_ex_1',
-    vehicleRegNo: 'KA-05-AB-1234',
+    vehicleRegNo: 'DL-01-AB-1234',
     vehicleTypeId: 'vt_sedan',
     vehicleTypeName: 'Sedan (4-Seater)',
     seatingCapacity: 4,

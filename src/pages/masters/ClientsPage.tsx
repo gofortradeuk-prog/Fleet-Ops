@@ -14,6 +14,7 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { ClientFormModal } from '../../components/masters/ClientFormModal';
 import { ExcelUploadModal } from '../../components/ui/ExcelUploadModal';
 import { useAuth } from '../../context/AuthContext';
+import { useDefaultLocation } from '../../context/LocationContext';
 import { useToast } from '../../context/ToastContext';
 import { exportToExcel } from '../../lib/excel';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
@@ -28,6 +29,7 @@ type SortField = 'name' | 'code' | 'paymentTermsDays' | 'status';
 
 export const ClientsPage: React.FC = () => {
   const { userProfile } = useAuth();
+  const { location: defaultLocation } = useDefaultLocation();
   const { showToast } = useToast();
 
   const [clients, setClients] = useState<ClientRecord[]>([]);
@@ -443,15 +445,15 @@ export const ClientsPage: React.FC = () => {
               {
                 'Client Name': 'Global FinServ Ltd',
                 Code: 'GLOFIN',
-                GST: '29AABCG1234E1Z2',
+                GST: `${defaultLocation.gstStateCode}AABCG1234E1Z2`,
                 PAN: 'AABCG1234E',
-                'Billing Address': 'MG Road, Bengaluru 560001',
+                'Billing Address': `${defaultLocation.sampleLocalities[0]}, ${defaultLocation.label} ${defaultLocation.samplePincodes[0]} (SAMPLE ONLY)`,
                 'Billing Cycle': 'Monthly',
                 'Payment Terms Days': 30,
                 'Invoice Prefix': 'GFS',
                 'Contact Name': 'Priya Nair',
                 'Contact Email': 'admin@globalfin.example.com',
-                'Contact Phone': '+91 98450 99887',
+                'Contact Phone': '+91 98110 99887',
               },
             ]}
             templateFilename="fleetops_clients_template"

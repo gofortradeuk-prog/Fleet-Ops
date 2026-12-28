@@ -401,7 +401,7 @@ export const DriverFormModal: React.FC<DriverFormModalProps> = ({
                   required
                   value={licenceNo}
                   onChange={(e) => setLicenceNo(e.target.value.toUpperCase())}
-                  placeholder="KA0120180012345"
+                  placeholder="DL0120180012345"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono uppercase focus:border-slate-900 focus:outline-none"
                 />
               </div>

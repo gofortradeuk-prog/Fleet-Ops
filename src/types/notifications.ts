@@ -2,6 +2,7 @@ import type { AuditFields } from './auth';
 
 export type NotificationEventType =
   | 'ROSTER_PUBLISHED'
+  | 'ROSTER_DELETED'
   | 'TRIP_ALLOCATED'
   | 'TRIP_REASSIGNED'
   | 'DOC_EXPIRING'
@@ -26,6 +27,12 @@ export const NOTIFICATION_EVENT_META: Record<
     category: 'Roster & Trips',
     description: 'Sent when a shift roster is published to operations and vendors.',
     placeholders: ['recipientName', 'rosterCode', 'date', 'shiftName', 'siteName', 'tripCount', 'actionUrl'],
+  },
+  ROSTER_DELETED: {
+    label: 'Roster Deleted (Trip Cancelled)',
+    category: 'Roster & Trips',
+    description: 'Sent when a published roster is deleted and its unstarted trips are cancelled.',
+    placeholders: ['recipientName', 'rosterCode', 'date', 'siteName', 'reason', 'tripCount', 'actionUrl'],
   },
   TRIP_ALLOCATED: {
     label: 'Trip Allocated',

@@ -32,6 +32,7 @@ import {
 } from '../lib/billingMath';
 import { evaluateTripCabEligibility } from '../lib/cabBillingEngine';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
+import { buildPlaceholderBillingDefaults } from '../lib/locationDefaults';
 import {
   emitDomainNotification,
   listActivePortalUsersForOrgs,
@@ -108,8 +109,10 @@ export async function getCompanyBillingSettings(): Promise<CompanyBillingSetting
   } catch {
     // Non-blocking fallback to default settings if /settings/company is not yet created
   }
+  const locDefaults = buildPlaceholderBillingDefaults();
   return {
     ...DEFAULT_COMPANY_BILLING_SETTINGS,
+    ...locDefaults,
     isActive: true,
     isDeleted: false,
     createdBy: 'system',

@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { useMapsLibrary } from '@vis.gl/react-google-maps';
+import { buildGeocodingBias } from '../lib/locationDefaults';
 
 export interface GeocodeResult {
   lat: number;
@@ -12,7 +13,7 @@ export interface UseAddressGeocodeReturn {
   ready: boolean;
   loading: boolean;
   error: string | null;
-  geocodeAddress: (addressQuery: string) => Promise<GeocodeResult | null>;
+  geocodeAddress: (addressQuery: string, cityOverride?: string | null) => Promise<GeocodeResult | null>;
 }
 
 const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() ?? '';
@@ -53,7 +54,7 @@ export function useAddressGeocode(): UseAddressGeocodeReturn {
   const ready = Boolean(isConfigured && placesLib?.Place);
 
   const geocodeAddress = useCallback(
-    async (addressQuery: string): Promise<GeocodeResult | null> => {
+    async (addressQuery: string, cityOverride?: string | null): Promise<GeocodeResult | null> => {
       const cleaned = addressQuery.trim();
       if (!cleaned) {
         setError('Enter an address or landmark before fetching coordinates.');
@@ -73,12 +74,20 @@ export function useAddressGeocode(): UseAddressGeocodeReturn {
       setLoading(true);
       setError(null);
       try {
+        const bias = buildGeocodingBias(cityOverride);
+        const queryWithCity = /india|delhi|gurugram|gurgaon|noida|faridabad|ncr/i.test(cleaned)
+          ? cleaned
+          : `${cleaned}, ${bias.cityLabel}, India`;
         const response = await placesLib.Place.searchByText({
-          textQuery: cleaned,
+          textQuery: queryWithCity,
           fields: ['location', 'formattedAddress'],
           maxResultCount: 1,
-          language: 'en',
-          region: 'IN',
+          language: bias.language,
+          region: bias.region,
+          locationBias: {
+            center: bias.center,
+            radius: bias.radiusMeters,
+          },
           internalUsageAttributionIds: ['gmp_mcp_codeassist_v1_aistudio'],
         });
 

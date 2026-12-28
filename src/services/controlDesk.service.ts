@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { buildCreateAuditFields, buildUpdateAuditFields, writeAuditLog } from '../lib/auditFields';
+import { getDefaultLocation } from '../lib/locationDefaults';
 import { haversineKm, makeDistanceKey } from '../lib/rosterEngine';
 import {
   emitDomainNotification,
@@ -1481,8 +1482,9 @@ export async function simulateDutyCompleteEvent(params: {
 
   const vt = vehicleTypes.find((x) => x.id === targetVeh.vehicleTypeId) ?? null;
   const site = sites.find((s) => !s.isDeleted && Number.isFinite(s.lat) && Number.isFinite(s.lng));
-  const lat = targetVeh.lastPhoneLocation?.lat ?? site?.lat ?? 12.9716;
-  const lng = targetVeh.lastPhoneLocation?.lng ?? site?.lng ?? 77.5946;
+  const defaultCenter = getDefaultLocation().center;
+  const lat = targetVeh.lastPhoneLocation?.lat ?? site?.lat ?? defaultCenter.lat;
+  const lng = targetVeh.lastPhoneLocation?.lng ?? site?.lng ?? defaultCenter.lng;
 
   const res = await executeDriverDutyComplete({
     actorUid,

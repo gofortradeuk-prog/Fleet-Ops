@@ -20,6 +20,7 @@ import {
 import { CompanyBillingSettingsCard } from '../../components/billing/CompanyBillingSettingsCard';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { ComplianceDocTypesManager } from '../../components/compliance/ComplianceDocTypesManager';
+import { DefaultLocationSettingsCard } from '../../components/settings/DefaultLocationSettingsCard';
 import { DemoDataPanel } from '../../components/settings/DemoDataPanel';
 import { NotificationsSettingsTab } from '../../components/settings/NotificationsSettingsTab';
 import { useAuth } from '../../context/AuthContext';
@@ -39,7 +40,12 @@ import { purgeExpiredTrackPoints } from '../../services/tracking.service';
 import { listScopedVendors } from '../../services/vendors.service';
 import type { ClientRecord, VendorRecord } from '../../types/auth';
 import type { ComplianceDocTypeRecord } from '../../types/compliance';
-import { DEFAULT_GUARD_RULES, type GuardBillingMode, type GuardRulesConfig } from '../../types/guard';
+import {
+  DEFAULT_GUARD_RULES,
+  type GuardBillingMode,
+  type GuardMode,
+  type GuardRulesConfig,
+} from '../../types/guard';
 import type { ShiftRecord, SiteRecord, ZoneRecord } from '../../types/masters';
 import {
   DEFAULT_CAB_BILLING_RULES,
@@ -523,6 +529,7 @@ export const SettingsPage: React.FC = () => {
 
       {activeTab === 'company' && (
         <div className="space-y-4">
+          <DefaultLocationSettingsCard canEdit={isPlatformAdmin} />
           {userProfile?.orgType === 'platform' ? (
             <CompanyBillingSettingsCard
               currentUser={userProfile}
@@ -975,16 +982,41 @@ export const SettingsPage: React.FC = () => {
                     Guard Route Allocation &amp; Billing Rules
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Control when a security guard is auto-required, cab seat occupancy, trip start blocks, and billing basis.
+                    Choose manual tick or automatic guard rules, cab seat occupancy, trip start blocks, and billing basis.
                   </p>
                 </div>
               </div>
-              <span className="rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-medium text-amber-800">
-                Billing: {guardRules.guardBillingMode === 'PER_GUARD' ? 'Per Guard' : 'Per Guard Route'}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                    (guardRules.guardMode ?? 'MANUAL') === 'MANUAL'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-sky-50 border-sky-200 text-sky-800'
+                  }`}
+                >
+                  Mode: {(guardRules.guardMode ?? 'MANUAL') === 'MANUAL' ? 'Manual (Planner ticks)' : 'Automatic'}
+                </span>
+                <span className="rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-medium text-amber-800">
+                  Billing: {guardRules.guardBillingMode === 'PER_GUARD' ? 'Per Guard' : 'Per Guard Route'}
+                </span>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+              <label className="block text-xs font-medium text-slate-700">
+                Guard Allocation Mode
+                <select
+                  value={guardRules.guardMode ?? 'MANUAL'}
+                  onChange={(e) =>
+                    updateGuardRules({ guardMode: e.target.value as GuardMode })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="MANUAL">Manual (tick Guard during cab allocation)</option>
+                  <option value="AUTO">Automatic (use night/female/zone rules)</option>
+                </select>
+              </label>
+
               <label className="block text-xs font-medium text-slate-700">
                 Night Window Start
                 <input
@@ -1019,6 +1051,12 @@ export const SettingsPage: React.FC = () => {
                 </select>
               </label>
             </div>
+
+            {(guardRules.guardMode ?? 'MANUAL') === 'MANUAL' && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                In <strong>Manual</strong> mode, nothing sets a guard automatically. The rules below are kept for reference and only display an optional advisory hint on routes without ticking the Guard checkbox.
+              </div>
+            )}
 
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 text-sm">
               <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
@@ -1124,16 +1162,33 @@ export const SettingsPage: React.FC = () => {
               <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
                 <input
                   type="checkbox"
-                  checked={guardRules.chargeOnlyIfBoarded}
+                  checked={guardRules.showGuardAdvisory !== false}
+                  onChange={(e) => updateGuardRules({ showGuardAdvisory: e.target.checked })}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                />
+                <span>
+                  <strong className="block text-slate-800">
+                    Show guard advisory on routes (Manual mode)
+                  </strong>
+                  <span className="text-xs text-slate-500">
+                    Displays a yellow reminder when a route matches night, female, or zone rules. Never ticks Guard automatically.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3 cursor-pointer rounded-lg border border-slate-200 p-3">
+                <input
+                  type="checkbox"
+                  checked={Boolean(guardRules.chargeOnlyIfBoarded)}
                   onChange={(e) => updateGuardRules({ chargeOnlyIfBoarded: e.target.checked })}
                   className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
                 />
                 <span>
                   <strong className="block text-slate-800">
-                    Charge only if Guard actually boarded
+                    Require driver confirmation for guard billing
                   </strong>
                   <span className="text-xs text-slate-500">
-                    Prevents billing Client or paying Vendor if Guard did not board the trip.
+                    Off by default: every ticked chargeable route is billed even without driver confirmation. Turn on to bill only when the driver confirms the guard boarded.
                   </span>
                 </span>
               </label>

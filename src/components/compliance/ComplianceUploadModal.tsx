@@ -329,7 +329,7 @@ export const ComplianceUploadModal: React.FC<ComplianceUploadModalProps> = ({
                 type="text"
                 value={docNumber}
                 onChange={(e) => setDocNumber(e.target.value)}
-                placeholder="e.g. KA01-INS-99201"
+                placeholder="e.g. DL01-INS-99201"
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>

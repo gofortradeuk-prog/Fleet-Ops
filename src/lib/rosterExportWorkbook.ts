@@ -252,7 +252,10 @@ function resolveGuardDisplay(route: RosterRoute): { flag: 'Yes' | 'No'; name: st
   if (route.guard?.assignmentMode === 'VENDOR_TO_ASSIGN' && !route.guard?.guardName) {
     return { flag: 'Yes', name: 'Vendor to assign' };
   }
-  return { flag: 'Yes', name: route.guard?.guardName || 'Guard required' };
+  if (route.guard?.assignmentMode === 'TICKED' && !route.guard?.guardName) {
+    return { flag: 'Yes', name: 'Guard on board' };
+  }
+  return { flag: 'Yes', name: route.guard?.guardName || 'Guard on board' };
 }
 
 function sortEntriesByShiftThenRoute<

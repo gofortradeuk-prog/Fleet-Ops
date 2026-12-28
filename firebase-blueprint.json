@@ -92,6 +92,7 @@
         "paymentTermsDays": { "type": "number" },
         "invoicePrefix": { "type": "string", "maxLength": 16 },
         "logoUrl": { "type": "string", "maxLength": 512 },
+        "city": { "type": "string", "enum": ["DELHI", "GURUGRAM", "NOIDA", "FARIDABAD"] },
         "status": { "type": "string", "enum": ["active", "inactive"] },
         "isActive": { "type": "boolean" },
         "isDeleted": { "type": "boolean" },
@@ -164,8 +165,8 @@
         "name": { "type": "string", "minLength": 2, "maxLength": 100 },
         "code": { "type": "string", "minLength": 2, "maxLength": 24 },
         "description": { "type": "string", "maxLength": 250 },
-        "pincodes": { "type": "array" },
-        "areas": { "type": "array" },
+        "pincodes": { "type": "array", "description": "Up to 3,000 unique 6-digit Indian pincodes mapped to this zone." },
+        "areas": { "type": "array", "description": "Up to 3,000 unique area/locality names mapped to this zone." },
         "distanceBand": { "type": "object" },
         "pricingModel": { "type": "string", "enum": ["SITE_TO_ZONE", "ZONE_TO_ZONE"] },
         "guardMandatory": { "type": "boolean" },
@@ -1771,6 +1772,22 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "retentionAutoPurgeEnabled", "isActive", "isDeleted", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "LocationSettings": {
+      "title": "Location Settings",
+      "description": "Global default city setting for Delhi NCR stored at settings/location.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["location"] },
+        "defaultCity": { "type": "string", "enum": ["DELHI", "GURUGRAM", "NOIDA", "FARIDABAD"] },
+        "isActive": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "defaultCity", "isActive", "isDeleted", "createdBy", "updatedBy", "createdAt", "updatedAt"]
     },
     "NotificationTemplatesConfig": {
       "title": "Notification Templates Config",

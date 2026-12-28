@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { checkOutsideDelhiNcr } from '../../lib/locationDefaults';
 import {
   autoDetectMasterColumnMapping,
   buildMasterImportPreview,
@@ -211,6 +212,23 @@ export const MasterSheetImportWizard: React.FC<MasterSheetImportWizardProps> = (
       (mapping.date || fallbackDate.trim()) &&
       preview.validRows.length > 0
   );
+
+  const outsideNcrSummary = useMemo(() => {
+    if (!preview || preview.validRows.length === 0) return { count: 0, sample: '' };
+    let count = 0;
+    let sample = '';
+    for (const row of preview.validRows) {
+      const warning = checkOutsideDelhiNcr({
+        address: row.address,
+        zone: row.zoneName,
+      });
+      if (warning) {
+        count += 1;
+        if (!sample) sample = warning;
+      }
+    }
+    return { count, sample };
+  }, [preview]);
 
   const handleMappingChange = (field: MasterCanonicalField, value: string) => {
     setMapping((prev) => ({ ...prev, [field]: value }));
@@ -822,6 +840,21 @@ export const MasterSheetImportWizard: React.FC<MasterSheetImportWizardProps> = (
               </div>
             )}
           </div>
+
+          {/* Non-blocking Delhi NCR location warning */}
+          {outsideNcrSummary.count > 0 && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-2.5 text-xs text-amber-950">
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">
+                  {outsideNcrSummary.count.toLocaleString()} row(s) appear outside Delhi NCR (warning only — import is not blocked)
+                </p>
+                <p className="mt-0.5 text-amber-900">
+                  Sample: {outsideNcrSummary.sample} Review zones or addresses in Master Data after import if needed.
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Possible duplicate zones (90%+ token similarity — NOT auto-merged) */}
           {preview.nearDuplicateZones.length > 0 && (

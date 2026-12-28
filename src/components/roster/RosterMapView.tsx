@@ -7,6 +7,7 @@ import {
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
 import { AlertTriangle, Building2, Lock, MapPin, ShieldCheck } from 'lucide-react';
+import { useDefaultLocation } from '../../context/LocationContext';
 import type { SiteRecord } from '../../types/masters';
 import type { RosterDirection, RosterRoute } from '../../types/roster';
 
@@ -116,6 +117,7 @@ export const RosterMapView: React.FC<RosterMapViewProps> = ({
   site,
   direction,
 }) => {
+  const { location: defaultLocation } = useDefaultLocation();
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
 
   const activeRoute = useMemo(
@@ -125,10 +127,10 @@ export const RosterMapView: React.FC<RosterMapViewProps> = ({
 
   const center = useMemo(
     () => ({
-      lat: Number.isFinite(site.lat) ? site.lat : 12.9716,
-      lng: Number.isFinite(site.lng) ? site.lng : 77.5946,
+      lat: Number.isFinite(site.lat) ? site.lat : defaultLocation.center.lat,
+      lng: Number.isFinite(site.lng) ? site.lng : defaultLocation.center.lng,
     }),
-    [site.lat, site.lng]
+    [site.lat, site.lng, defaultLocation.center.lat, defaultLocation.center.lng]
   );
 
   return (

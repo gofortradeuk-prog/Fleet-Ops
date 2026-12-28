@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, Download, FileSpreadsheet, Upload, X } from 'lucide-react';
 import {
   downloadDailyRosterTemplate,
   parseDailyRosterExcel,
   type ParsedDailyRosterResult,
 } from '../../services/roster.service';
+import type { RosterRecreatePrefill } from '../../lib/rosterDelete';
 import type { ClientRecord } from '../../types/auth';
 import type { EmployeeRecord } from '../../types/employee';
 import type { ShiftRecord, SiteRecord } from '../../types/masters';
@@ -25,6 +26,7 @@ interface RosterCreateModalProps {
   shifts: ShiftRecord[];
   employees: EmployeeRecord[];
   defaultClientId: string;
+  prefill?: RosterRecreatePrefill | null;
   onCreate: (payload: {
     clientId: string;
     siteId: string;
@@ -47,6 +49,7 @@ export const RosterCreateModal: React.FC<RosterCreateModalProps> = ({
   shifts,
   employees,
   defaultClientId,
+  prefill = null,
   onCreate,
 }) => {
   const today = new Date().toISOString().slice(0, 10);
@@ -66,6 +69,18 @@ export const RosterCreateModal: React.FC<RosterCreateModalProps> = ({
   const [uploadingExcel, setUploadingExcel] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (!open || !prefill) return;
+    setClientId(prefill.clientId);
+    setSiteId(prefill.siteId);
+    if (prefill.shiftId) setShiftId(prefill.shiftId);
+    setStartDate(prefill.date);
+    setEndDate(prefill.date);
+    setDirection(prefill.direction);
+    setTitle(prefill.title);
+    setErrorMsg('');
+  }, [open, prefill]);
 
   const clientSites = useMemo(
     () => sites.filter((s) => s.clientId === clientId && s.status === 'active'),

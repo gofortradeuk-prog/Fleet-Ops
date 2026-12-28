@@ -24,7 +24,7 @@ import { ConfirmDialog } from '../common/ConfirmDialog';
 
 const DATASET_ITEMS = [
   '1 Client (NexaTech Solutions)',
-  '2 Sites (Bellandur, Whitefield)',
+  '2 Sites (Delhi NCR Campuses)',
   '5 Zones & 3 Shifts (incl. Night)',
   '3 Vehicle Types (Hatch, Sedan, SUV)',
   '2 Vendors & 2 Sub-vendors',

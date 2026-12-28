@@ -448,10 +448,11 @@ export function resolveMasterRosterLines(params: {
     const empDefaultShift = emp.defaultShiftId
       ? shifts.find((s) => s.id === emp.defaultShiftId)
       : undefined;
+    // Informational only — route generation ignores this in MANUAL guard mode.
     const guardRequired =
       Boolean(matchedDuty?.guardRequired) ||
-      computeEscortRequired(emp.gender, empDefaultShift, undefined, emp.escortRequired) ||
-      (emp.gender === 'Female' && isNight);
+      computeEscortRequired(emp.gender, empDefaultShift, undefined, emp.escortRequired, 'MANUAL');
+    void isNight;
 
     const shiftId =
       matchedDuty?.shiftId || (direction && shiftTime ? findMatchingShiftId(direction, shiftTime, shifts) : '');

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAddressGeocode } from '../../hooks/useAddressGeocode';
 import { downloadExcelTemplate, exportToExcel, parseExcelFile } from '../../lib/excel';
+import { checkOutsideDelhiNcr, getDefaultLocation } from '../../lib/locationDefaults';
 import {
   autoMapZoneForEmployee,
   bulkUpsertEmployees,
@@ -171,6 +172,7 @@ export const EmployeeBulkImportModal: React.FC<EmployeeBulkImportModalProps> = (
     const sampleZone = zones.find((z) => z.clientId === sampleClient?.id);
     const sampleShift = shifts.find((sh) => sh.clientId === sampleClient?.id);
 
+    const loc = getDefaultLocation(sampleClient?.city);
     downloadExcelTemplate(
       TEMPLATE_HEADERS,
       [
@@ -178,19 +180,19 @@ export const EmployeeBulkImportModal: React.FC<EmployeeBulkImportModalProps> = (
           'Employee ID': 'EMP1001',
           Name: 'Ananya Deshmukh',
           Gender: 'Female',
-          Phone: '9845011223',
+          Phone: '9811011223',
           Email: 'ananya.d@example.com',
           'Client Code': sampleClient?.code ?? 'TECH01',
           Department: 'Engineering',
-          'Site Name': sampleSite?.name ?? 'Bellandur TechCampus',
-          'Home Address': '24th Main, HSR Layout Sector 2, Bengaluru 560102',
-          Pincode: sampleZone?.pincodes?.[0] ?? '560102',
-          Latitude: '12.9121',
-          Longitude: '77.6446',
+          'Site Name': sampleSite?.name ?? `${loc.label} Tech Campus`,
+          'Home Address': `${loc.sampleLocalities[0]}, ${loc.label}, ${loc.state} ${loc.samplePincodes[0]} (SAMPLE ONLY)`,
+          Pincode: sampleZone?.pincodes?.[0] ?? loc.samplePincodes[0],
+          Latitude: String(loc.center.lat),
+          Longitude: String(loc.center.lng),
           'Zone Code': sampleZone?.code ?? '',
           'Default Shift': sampleShift?.name ?? 'Morning General (09:00–18:00)',
-          'Pickup Point': 'HSR BDA Complex Gate',
-          'Preferred Drop Point': 'HSR BDA Complex Gate',
+          'Pickup Point': `${loc.sampleLocalities[0]} Main Gate (SAMPLE ONLY)`,
+          'Preferred Drop Point': `${loc.sampleLocalities[0]} Main Gate (SAMPLE ONLY)`,
           'Special Needs': 'No',
           'Guard Required': 'No',
           Status: 'Active',
@@ -379,6 +381,15 @@ export const EmployeeBulkImportModal: React.FC<EmployeeBulkImportModalProps> = (
       const lngNum = lngRaw !== '' && !Number.isNaN(Number(lngRaw)) ? Number(lngRaw) : null;
       if (latNum === null || lngNum === null) {
         warnings.push('Missing coordinates');
+      }
+
+      const ncrWarning = checkOutsideDelhiNcr({
+        address: homeAddress,
+        pincode: pincode || pincodeRaw,
+        zone: zoneRaw || matchedZone?.name,
+      });
+      if (ncrWarning) {
+        warnings.push(ncrWarning);
       }
 
       const escortRequired = computeEscortRequired(

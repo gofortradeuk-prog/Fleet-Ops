@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ShieldAlert, Sparkles, X } from 'lucide-react';
+import { getDefaultLocation } from '../../lib/locationDefaults';
 import {
   autoMapZoneForEmployee,
   computeEscortRequired,
@@ -513,7 +514,7 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
                     handleAutoDetectZone(homeAddress, val, pickupPoint);
                   }
                 }}
-                placeholder="e.g. 560102"
+                placeholder={`e.g. ${getDefaultLocation().samplePincodes[0]}`}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900"
               />
             </div>
@@ -528,7 +529,7 @@ export const EmployeeFormModal: React.FC<EmployeeFormModalProps> = ({
                 type="text"
                 value={pickupPoint}
                 onChange={(e) => setPickupPoint(e.target.value)}
-                placeholder="e.g. HSR Sector 2 BDA Complex Gate"
+                placeholder={`e.g. ${getDefaultLocation().sampleLocalities[0]} Metro Gate`}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
               />
             </div>

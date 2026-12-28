@@ -26,6 +26,7 @@ import {
   maskPassengerPhone,
   type DriverAlertIssueCategory,
 } from '../../services/driverApp.service';
+import type { GuardMode } from '../../types/guard';
 import type {
   DriverChecklistState,
   RosterStop,
@@ -80,6 +81,8 @@ interface DriverTripExecutionViewProps {
   onDismissGeofence?: (suggestion: TripGeofenceSuggestion) => void;
   onSimulateGps?: (trip: TripRecord) => Promise<void>;
   simulatingGps?: boolean;
+  guardMode?: GuardMode;
+  requireGuardBoardedConfirm?: boolean;
 }
 
 export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = ({
@@ -104,6 +107,8 @@ export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = (
   onDismissGeofence,
   onSimulateGps,
   simulatingGps,
+  guardMode = 'MANUAL',
+  requireGuardBoardedConfirm = false,
 }) => {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -152,6 +157,7 @@ export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = (
   const isStarted = trip.status === 'In Progress' || trip.status === 'Completed';
   const isCompleted = trip.status === 'Completed' || trip.status === 'Cancelled' || trip.status === 'No-show';
   const guardRequired = Boolean(trip.guard?.required || trip.escortNeeded);
+  const guardConfirmOptional = guardMode !== 'AUTO' && !requireGuardBoardedConfirm;
 
   const todayIso = getTodayIso();
   const canShowPhoneCall =
@@ -366,12 +372,16 @@ export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = (
                 <ShieldAlert className="w-4 h-4 text-amber-700" />
               )}
               <span>
-                Security Guard{' '}
-                {trip.guard?.guardName ? `— ${trip.guard.guardName}` : '(Mandatory Route)'}
+                Guard on board
+                {trip.guard?.guardName ? ` — ${trip.guard.guardName}` : ''}
               </span>
             </div>
             <span className="text-xs font-bold">
-              {trip.guard?.boarded || trip.escortVerified ? 'Boarded' : trip.guard?.status || 'Required'}
+              {trip.guard?.boarded || trip.escortVerified
+                ? 'Confirmed'
+                : trip.guard?.assignmentMode === 'TICKED'
+                ? 'Guard on board'
+                : trip.guard?.status || 'Guard on board'}
             </span>
           </div>
           {trip.guard?.pickupPoint && (
@@ -672,7 +682,9 @@ export const DriverTripExecutionView: React.FC<DriverTripExecutionViewProps> = (
             {guardRequired && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 space-y-2">
                 <div className="text-xs font-bold text-amber-900">
-                  Guard Boarding Confirmation Required
+                  {guardConfirmOptional
+                    ? 'Guard on board (Optional confirmation)'
+                    : 'Guard Boarding Confirmation Required'}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <button

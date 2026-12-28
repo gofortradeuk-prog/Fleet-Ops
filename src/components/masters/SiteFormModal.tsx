@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { X } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
+import { getDefaultLocation, getEffectiveCityForClient } from '../../lib/locationDefaults';
 import { createSite, updateSite } from '../../services/masters.service';
 import type { ClientRecord } from '../../types/auth';
 import type { ShiftRecord, SiteRecord, ZoneRecord } from '../../types/masters';
@@ -66,8 +67,8 @@ export const SiteFormModal: React.FC<SiteFormModalProps> = ({
       clientId: clients[0]?.id || '',
       name: '',
       address: '',
-      lat: 12.9716,
-      lng: 77.5946,
+      lat: getDefaultLocation().center.lat,
+      lng: getDefaultLocation().center.lng,
       zoneId: '',
       shiftIds: [],
       escortMandatoryNight: true,
@@ -110,12 +111,14 @@ export const SiteFormModal: React.FC<SiteFormModalProps> = ({
         status: editingSite.status,
       });
     } else {
+      const firstClient = clients[0];
+      const cityLoc = getEffectiveCityForClient(firstClient);
       reset({
-        clientId: clients[0]?.id || '',
+        clientId: firstClient?.id || '',
         name: '',
         address: '',
-        lat: 12.9716,
-        lng: 77.5946,
+        lat: cityLoc.center.lat,
+        lng: cityLoc.center.lng,
         zoneId: '',
         shiftIds: [],
         escortMandatoryNight: true,
@@ -222,7 +225,7 @@ export const SiteFormModal: React.FC<SiteFormModalProps> = ({
               <input
                 type="text"
                 {...register('name')}
-                placeholder="e.g. Ecospace Campus B"
+                placeholder={`e.g. ${getDefaultLocation().label} Campus B`}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
               {errors.name && <p className="mt-1 text-xs text-red-600">{errors.name.message}</p>}

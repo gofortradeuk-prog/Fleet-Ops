@@ -374,7 +374,7 @@ export const TripDispatchModal: React.FC<TripDispatchModalProps> = ({
                   type="text"
                   value={reallocReasonCustom}
                   onChange={(e) => setReallocReasonCustom(e.target.value)}
-                  placeholder="Optional details (e.g. KA01AB1234 punctured)..."
+                  placeholder="Optional details (e.g. DL01AB1234 punctured)..."
                   className="rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs"
                 />
               </div>

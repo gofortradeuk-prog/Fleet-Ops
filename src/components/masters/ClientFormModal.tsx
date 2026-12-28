@@ -3,8 +3,14 @@ import { useFieldArray, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Plus, Trash2, Upload, X } from 'lucide-react';
+import { useDefaultLocation } from '../../context/LocationContext';
 import { useToast } from '../../context/ToastContext';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
+import {
+  DEFAULT_CITY_OPTIONS,
+  LOCATION_DEFAULTS,
+  type DefaultCityCode,
+} from '../../lib/locationDefaults';
 import { createClient, updateClient, uploadClientLogo } from '../../services/masters.service';
 import type { ClientRecord } from '../../types/auth';
 
@@ -30,6 +36,7 @@ const clientSchema = z.object({
   paymentTermsDays: z.coerce.number().min(0).max(365).default(30),
   invoicePrefix: z.string().trim().max(16).optional().default(''),
   logoUrl: z.string().trim().max(512).optional().default(''),
+  city: z.enum(['', 'DELHI', 'GURUGRAM', 'NOIDA', 'FARIDABAD']).optional().default(''),
   status: z.enum(['active', 'inactive']),
   contactPersons: z.array(contactSchema).max(10).default([]),
 });
@@ -54,6 +61,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
   onClose,
 }) => {
   const { showToast } = useToast();
+  const { location: defaultLocation } = useDefaultLocation();
   const [submitting, setSubmitting] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
 
@@ -77,6 +85,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
       paymentTermsDays: 30,
       invoicePrefix: '',
       logoUrl: '',
+      city: '',
       status: 'active',
       contactPersons: [],
     },
@@ -102,6 +111,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         paymentTermsDays: editingClient.paymentTermsDays ?? 30,
         invoicePrefix: editingClient.invoicePrefix || '',
         logoUrl: editingClient.logoUrl || '',
+        city: editingClient.city || '',
         status: editingClient.status,
         contactPersons: editingClient.contactPersons || [],
       });
@@ -116,6 +126,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
         paymentTermsDays: 30,
         invoicePrefix: '',
         logoUrl: '',
+        city: '',
         status: 'active',
         contactPersons: [{ name: '', email: '', phone: '', designation: 'Transport SPOC' }],
       });
@@ -147,6 +158,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
     try {
       const payload = {
         ...values,
+        city: (values.city || null) as DefaultCityCode | null,
         paymentTerms: `${values.paymentTermsDays} Days`,
       };
       if (mode === 'create') {
@@ -221,7 +233,7 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               <input
                 type="text"
                 {...register('gst')}
-                placeholder="29AABCA1234D1Z5"
+                placeholder={`${defaultLocation.gstStateCode}AABCA1234D1Z5`}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm uppercase font-mono"
               />
             </div>
@@ -275,6 +287,23 @@ export const ClientFormModal: React.FC<ClientFormModalProps> = ({
               >
                 <option value="active">Active</option>
                 <option value="inactive">Inactive</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700">
+                City Override (Optional)
+              </label>
+              <select
+                {...register('city')}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="">Use global default ({defaultLocation.label})</option>
+                {DEFAULT_CITY_OPTIONS.map((code) => (
+                  <option key={code} value={code}>
+                    {LOCATION_DEFAULTS[code].label} ({LOCATION_DEFAULTS[code].state})
+                  </option>
+                ))}
               </select>
             </div>
 

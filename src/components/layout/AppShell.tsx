@@ -41,6 +41,7 @@ import {
 import { NAV_ITEMS, type NavItem } from '../../config/navigation';
 import { ROLE_META } from '../../config/permissions';
 import { useAuth } from '../../context/AuthContext';
+import { useDefaultLocation } from '../../context/LocationContext';
 import { useToast } from '../../context/ToastContext';
 import {
   hasDailyCheckRunToday,
@@ -106,6 +107,7 @@ function loadSavedOpenGroups(): Record<string, boolean> {
 
 export const AppShell: React.FC = () => {
   const { userProfile, signOutUser } = useAuth();
+  const { location: defaultLocation } = useDefaultLocation();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -629,6 +631,16 @@ export const AppShell: React.FC = () => {
                 <span aria-hidden="true">·</span>
                 <span className="hidden sm:inline truncate">
                   {userProfile?.orgName || 'FleetOps Platform'}
+                </span>
+                <span aria-hidden="true" className="hidden md:inline text-slate-300">
+                  ·
+                </span>
+                <span
+                  className="hidden md:inline-flex items-center gap-1 rounded bg-teal-50 px-1.5 py-0.5 text-[11px] font-medium text-teal-800 whitespace-nowrap"
+                  title={`Default location: ${defaultLocation.label}, ${defaultLocation.state}`}
+                >
+                  <MapPin className="h-3 w-3 text-teal-600" />
+                  {defaultLocation.label}
                 </span>
               </div>
             </div>

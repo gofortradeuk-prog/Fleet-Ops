@@ -22,12 +22,12 @@ import type { RosterConfigRecord, UploadedRosterRow } from '../src/types/roster'
 const ROOT = path.resolve(import.meta.dirname, '..');
 
 const TEST_SITE: SiteRecord = {
-  id: 'site_blr_1',
+  id: 'site_del_1',
   clientId: 'cli_acme',
   name: 'Cyber Park Campus',
-  address: 'Electronic City Phase 1, Bengaluru',
-  lat: 12.8456,
-  lng: 77.6603,
+  address: 'Connaught Place, New Delhi',
+  lat: 28.6139,
+  lng: 77.209,
   zoneId: 'z_south',
   shiftIds: ['sh_0900'],
   rules: {
@@ -46,19 +46,19 @@ const TEST_SITE: SiteRecord = {
 };
 
 const ZONE_CENTERS: Record<string, { lat: number; lng: number }> = {
-  z_north: { lat: 13.0358, lng: 77.597 },
-  z_east: { lat: 12.9698, lng: 77.7499 },
-  z_south: { lat: 12.9166, lng: 77.6101 },
+  z_north: { lat: 28.7041, lng: 77.1025 },
+  z_east: { lat: 28.6315, lng: 77.2773 },
+  z_south: { lat: 28.5245, lng: 77.2066 },
 };
 
 const TEST_ZONES: ZoneRecord[] = [
   {
     id: 'z_north',
     clientId: 'cli_acme',
-    name: 'Hebbal North',
-    code: 'HN',
-    pincodes: ['560024'],
-    areas: ['Hebbal'],
+    name: 'Rohini North',
+    code: 'RN',
+    pincodes: ['110085'],
+    areas: ['Rohini'],
     distanceBand: { minKm: 15, maxKm: 28 },
     pricingModel: 'SITE_TO_ZONE',
     status: 'active',
@@ -72,10 +72,10 @@ const TEST_ZONES: ZoneRecord[] = [
   {
     id: 'z_east',
     clientId: 'cli_acme',
-    name: 'Whitefield East',
-    code: 'WE',
-    pincodes: ['560066'],
-    areas: ['Whitefield'],
+    name: 'Laxmi Nagar East',
+    code: 'LN',
+    pincodes: ['110092'],
+    areas: ['Laxmi Nagar'],
     distanceBand: { minKm: 12, maxKm: 25 },
     pricingModel: 'SITE_TO_ZONE',
     status: 'active',
@@ -89,10 +89,10 @@ const TEST_ZONES: ZoneRecord[] = [
   {
     id: 'z_south',
     clientId: 'cli_acme',
-    name: 'BTM South',
-    code: 'BS',
-    pincodes: ['560076'],
-    areas: ['BTM Layout'],
+    name: 'Saket South',
+    code: 'SS',
+    pincodes: ['110017'],
+    areas: ['Saket'],
     distanceBand: { minKm: 5, maxKm: 15 },
     pricingModel: 'SITE_TO_ZONE',
     status: 'active',

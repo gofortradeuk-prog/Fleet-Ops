@@ -478,7 +478,7 @@ service cloud.firestore {
         && (
           settingId == 'driverApp'
           || (isSignedIn() && settingId == 'integrations')
-          || (isCallerActive() && settingId in ['notificationTemplates', 'company'])
+          || (isCallerActive() && settingId in ['notificationTemplates', 'company', 'location'])
           || (isVerifiedUser() && (settingId == 'bootstrap' || hasModulePermission('settings', 'view') || (settingId == 'company' && hasModulePermission('billing', 'view'))))
         );
 
@@ -532,14 +532,69 @@ service cloud.firestore {
             ])
             && incoming().enableDriverPhoneOtp is bool
           )
-          || (settingId != 'bootstrap' && settingId != 'driverApp' && (hasModulePermission('settings', 'edit') || (settingId == 'company' && (hasModulePermission('billing', 'edit') || hasModulePermission('billing', 'approve')))))
+          || (
+            settingId == 'location'
+            && isCallerActive()
+            && isPlatformAdmin()
+            && incoming().keys().hasAll([
+              'id',
+              'defaultCity',
+              'isActive',
+              'isDeleted',
+              'createdBy',
+              'updatedBy',
+              'createdAt',
+              'updatedAt'
+            ])
+            && incoming().keys().hasOnly([
+              'id',
+              'defaultCity',
+              'isActive',
+              'isDeleted',
+              'createdBy',
+              'updatedBy',
+              'createdAt',
+              'updatedAt'
+            ])
+            && incoming().id == 'location'
+            && incoming().defaultCity in ['DELHI', 'GURUGRAM', 'NOIDA', 'FARIDABAD']
+            && incoming().isActive is bool
+            && incoming().isDeleted is bool
+          )
+          || (settingId != 'bootstrap' && settingId != 'driverApp' && settingId != 'location' && (hasModulePermission('settings', 'edit') || (settingId == 'company' && (hasModulePermission('billing', 'edit') || hasModulePermission('billing', 'approve')))))
         );
 
       allow update: if isCallerActive()
         && isValidId(settingId)
         && settingId != 'bootstrap'
         && (
-          hasModulePermission('settings', 'edit')
+          (settingId == 'location'
+              && isPlatformAdmin()
+              && incoming().keys().hasAll([
+                'id',
+                'defaultCity',
+                'isActive',
+                'isDeleted',
+                'createdBy',
+                'updatedBy',
+                'createdAt',
+                'updatedAt'
+              ])
+              && incoming().keys().hasOnly([
+                'id',
+                'defaultCity',
+                'isActive',
+                'isDeleted',
+                'createdBy',
+                'updatedBy',
+                'createdAt',
+                'updatedAt'
+              ])
+              && incoming().id == 'location'
+              && incoming().defaultCity in ['DELHI', 'GURUGRAM', 'NOIDA', 'FARIDABAD']
+              && incoming().isActive is bool
+              && incoming().isDeleted is bool)
+          || (settingId != 'location' && hasModulePermission('settings', 'edit'))
           || (settingId == 'company' && (hasModulePermission('billing', 'edit') || hasModulePermission('billing', 'approve')))
           || (settingId == 'driverApp'
               && hasModulePermission('roster', 'edit')
@@ -588,6 +643,7 @@ service cloud.firestore {
           'paymentTermsDays',
           'invoicePrefix',
           'logoUrl',
+          'city',
           'status',
           'isActive',
           'isDeleted',
@@ -608,6 +664,7 @@ service cloud.firestore {
         && (!('paymentTermsDays' in data) || (data.paymentTermsDays is number && data.paymentTermsDays >= 0 && data.paymentTermsDays <= 365))
         && (!('invoicePrefix' in data) || (data.invoicePrefix is string && data.invoicePrefix.size() <= 16))
         && (!('logoUrl' in data) || data.logoUrl == null || (data.logoUrl is string && data.logoUrl.size() <= 512))
+        && (!('city' in data) || data.city == null || data.city in ['DELHI', 'GURUGRAM', 'NOIDA', 'FARIDABAD'])
         && data.status in ['active', 'inactive']
         && data.isActive is bool
         && data.isDeleted is bool;
@@ -774,8 +831,8 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && data.code is string && data.code.size() >= 2 && data.code.size() <= 24
         && (!('description' in data) || (data.description is string && data.description.size() <= 250))
-        && data.pincodes is list && data.pincodes.size() <= 500
-        && data.areas is list && data.areas.size() <= 300
+        && data.pincodes is list && data.pincodes.size() <= 3000
+        && data.areas is list && data.areas.size() <= 3000
         && data.distanceBand is map && data.distanceBand.size() <= 5
         && (!('pricingModel' in data) || data.pricingModel in ['SITE_TO_ZONE', 'ZONE_TO_ZONE'])
         && (!('guardMandatory' in data) || data.guardMandatory is bool)
@@ -2391,7 +2448,7 @@ service cloud.firestore {
         && (!('emergencyContactPhones' in data) || (data.emergencyContactPhones is list && data.emergencyContactPhones.size() <= 10))
         && (!('defaultTripPayableByReason' in data) || (data.defaultTripPayableByReason is map && data.defaultTripPayableByReason.size() <= 15))
         && (!('hindiScript' in data) || data.hindiScript in ['roman', 'devanagari'])
-        && (!('guardRules' in data) || (data.guardRules is map && data.guardRules.size() <= 15))
+        && (!('guardRules' in data) || (data.guardRules is map && data.guardRules.size() <= 20))
         && (!('cabBillingRules' in data) || (data.cabBillingRules is map && data.cabBillingRules.size() <= 10))
         && data.vendorAllocations is list && data.vendorAllocations.size() <= 100
         && data.isActive is bool
@@ -2557,9 +2614,12 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isPlatformAdmin()
+      allow delete: if isCallerActive()
         && isValidId(rosterId)
-        && existing().status == 'Draft';
+        && hasPerm('roster', 'delete')
+        && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && existing().clientId == callerDoc().orgId))
+        && existing().status != 'Completed'
+        && existing().status in ['Draft', 'Routes Generated', 'Cabs Allocated', 'Published'];
     }
 
     // -------------------------------------------------------------------------
@@ -2710,7 +2770,7 @@ service cloud.firestore {
         && (!('vehicleId' in data) || data.vehicleId == null || isValidId(data.vehicleId))
         && (!('driverId' in data) || data.driverId == null || isValidId(data.driverId))
         && (!('guardId' in data) || data.guardId == null || isValidId(data.guardId))
-        && (!('guard' in data) || data.guard == null || (data.guard is map && data.guard.size() <= 24))
+        && (!('guard' in data) || data.guard == null || (data.guard is map && data.guard.size() <= 32))
         && (!('taxiDetails' in data) || data.taxiDetails == null || (data.taxiDetails is map && data.taxiDetails.size() <= 30))
         && data.stops is list && data.stops.size() <= 80
         && data.employeeIds is list && data.employeeIds.size() <= 80
@@ -2895,7 +2955,24 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if false;
+      allow delete: if isCallerActive()
+        && isValidId(tripId)
+        && hasPerm('roster', 'delete')
+        && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && existing().clientId == callerDoc().orgId))
+        && existing().rosterId is string
+        && isValidId(existing().rosterId)
+        && exists(/databases/$(database)/documents/rosters/$(existing().rosterId))
+        && get(/databases/$(database)/documents/rosters/$(existing().rosterId)).data.status != 'Completed'
+        && get(/databases/$(database)/documents/rosters/$(existing().rosterId)).data.clientId == existing().clientId
+        && existing().status in ['Planned', 'Vendor Assigned', 'Sub-vendor Assigned', 'Vehicle & Driver Assigned', 'Dispatched']
+        && existing().get('billingStatus', '') != 'Billed'
+        && existing().get('billedClientInvoiceId', null) == null
+        && existing().get('billedVendorInvoiceId', null) == null
+        && existing().get('billedSubVendorInvoiceId', null) == null
+        && existing().get('taxiDetails', null) == null
+        && existing().get('escortVerified', false) != true
+        && (existing().get('guard', null) == null || existing().guard.get('boarded', false) != true)
+        && (existing().get('closure', null) == null || !(existing().closure.get('closureStatus', '') in ['Approved', 'Pending Approval']));
 
       match /events/{eventId} {
         allow get, list: if isValidId(tripId) && isValidId(eventId) && (
@@ -3037,6 +3114,7 @@ service cloud.firestore {
             || hasPerm('guards', 'edit')
             || hasPerm('roster', 'create')
             || hasPerm('roster', 'edit')
+            || hasPerm('roster', 'delete')
             || hasPerm('roster', 'approve')
             || hasPerm('trips', 'create')
             || hasPerm('trips', 'edit')
@@ -3096,7 +3174,15 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid;
 
-      allow delete: if false;
+      allow delete: if isCallerActive()
+        && isValidId(notificationId)
+        && hasPerm('roster', 'delete')
+        && callerDoc().orgType in ['platform', 'client']
+        && existing().read == false
+        && 'metadata' in existing()
+        && existing().metadata is map
+        && 'rosterId' in existing().metadata
+        && existing().metadata.rosterId is string;
     }
 
     // -------------------------------------------------------------------------

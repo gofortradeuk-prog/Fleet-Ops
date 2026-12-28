@@ -1,10 +1,12 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
   limit,
   query,
+  runTransaction,
   setDoc,
   updateDoc,
   where,
@@ -17,6 +19,13 @@ import {
   writeAuditLog,
 } from '../lib/auditFields';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
+import {
+  ROSTER_DELETE_COLLECTIONS_TOUCHED,
+  evaluateRosterDeleteEligibility,
+  formatDeleteBlockersSummary,
+  type RosterDeleteCounts,
+  type RosterDeleteEligibility,
+} from '../lib/rosterDelete';
 import { buildDefaultRosterConfig } from '../lib/rosterEngine';
 import { prepareMessagesForTrips } from './messaging.service';
 import {
@@ -138,6 +147,11 @@ export async function getRosterConfig(clientId: string): Promise<RosterConfigRec
         guardRules: {
           ...DEFAULT_GUARD_RULES,
           ...(data.guardRules ?? {}),
+          guardMode: data.guardRules?.guardMode === 'AUTO' ? 'AUTO' : 'MANUAL',
+          showGuardAdvisory: data.guardRules?.showGuardAdvisory !== false,
+          chargeOnlyIfBoarded: Boolean(
+            data.guardRules?.chargeOnlyIfBoarded ?? DEFAULT_GUARD_RULES.chargeOnlyIfBoarded
+          ),
           mandateShiftIds: Array.isArray(data.guardRules?.mandateShiftIds)
             ? data.guardRules!.mandateShiftIds
             : [],
@@ -200,6 +214,8 @@ export async function saveRosterConfig(
 
     const rawGuard = input.guardRules ?? DEFAULT_GUARD_RULES;
     const cleanGuardRules: GuardRulesConfig = {
+      guardMode: rawGuard.guardMode === 'AUTO' ? 'AUTO' : 'MANUAL',
+      showGuardAdvisory: rawGuard.showGuardAdvisory !== false,
       nightStartTime: rawGuard.nightStartTime || '20:00',
       nightEndTime: rawGuard.nightEndTime || '06:00',
       femaleNightWindowEnabled: Boolean(rawGuard.femaleNightWindowEnabled),
@@ -209,7 +225,7 @@ export async function saveRosterConfig(
         : [],
       guardOccupiesSeat: rawGuard.guardOccupiesSeat !== false,
       chargeableByDefault: rawGuard.chargeableByDefault !== false,
-      chargeOnlyIfBoarded: rawGuard.chargeOnlyIfBoarded !== false,
+      chargeOnlyIfBoarded: Boolean(rawGuard.chargeOnlyIfBoarded),
       blockTripStartWithoutGuard: Boolean(rawGuard.blockTripStartWithoutGuard),
       guardBillingMode: rawGuard.guardBillingMode === 'PER_GUARD' ? 'PER_GUARD' : 'PER_ROUTE',
     };
@@ -829,10 +845,23 @@ function buildTripPayloadFromRoute(params: {
     driverId: route.driverId ?? null,
     driverName: route.driverName ?? null,
     driverPhone: route.driverPhone ?? null,
-    escortNeeded: Boolean(route.guard?.required || route.escortNeeded),
+    escortNeeded: Boolean(route.guard?.required),
     escortVerified: Boolean(route.guard?.boarded),
     guardId: route.guard?.guardId ?? null,
-    guard: route.guard ?? null,
+    guard: route.guard
+      ? {
+          ...route.guard,
+          required: Boolean(route.guard.required),
+          chargeable: route.guard.required ? route.guard.chargeable !== false : false,
+          source: route.guard.required
+            ? route.guard.source ??
+              (route.guard.assignmentMode === 'TICKED' ||
+              route.guard.autoRequiredReason === 'Manual'
+                ? 'MANUAL_TICK'
+                : 'AUTO')
+            : null,
+        }
+      : null,
     taxiDetails: null,
     isClubbed: Boolean(route.isClubbed),
     clubGroupId: route.clubGroupId ?? null,
@@ -1101,6 +1130,23 @@ export async function controlledEditPublishedRoster(params: {
       });
 
       if (existingTripSnap.exists()) {
+        const existingTripData = existingTripSnap.data() as {
+          billingStatus?: string;
+          guard?: { required?: boolean; chargeable?: boolean } | null;
+          escortNeeded?: boolean;
+        };
+        const prevGuardReq = Boolean(existingTripData.guard?.required || existingTripData.escortNeeded);
+        const nextGuardReq = Boolean(payload.guard?.required);
+        const prevChargeable = Boolean(existingTripData.guard?.chargeable);
+        const nextChargeable = Boolean(payload.guard?.chargeable);
+        if (
+          existingTripData.billingStatus === 'Billed' &&
+          (prevGuardReq !== nextGuardReq || prevChargeable !== nextChargeable)
+        ) {
+          throw new Error(
+            `Cannot change Guard tick on route ${route.code}: its trip is already billed.`
+          );
+        }
         batch.update(doc(db, 'trips', tripId), {
           vehicleTypeId: payload.vehicleTypeId,
           vehicleTypeName: payload.vehicleTypeName,
@@ -1168,6 +1214,23 @@ export async function updateRouteAllocationAndSyncTrip(params: {
       const tripId = makeTripId(roster.id, targetRoute.id);
       const tripSnap = await getDoc(doc(db, 'trips', tripId));
       if (tripSnap.exists()) {
+        const existingTripData = tripSnap.data() as {
+          billingStatus?: string;
+          guard?: { required?: boolean; chargeable?: boolean } | null;
+          escortNeeded?: boolean;
+        };
+        const prevGuardReq = Boolean(existingTripData.guard?.required || existingTripData.escortNeeded);
+        const nextGuardReq = Boolean(targetRoute.guard?.required);
+        const prevChargeable = Boolean(existingTripData.guard?.chargeable);
+        const nextChargeable = Boolean(targetRoute.guard?.chargeable);
+        if (
+          existingTripData.billingStatus === 'Billed' &&
+          (prevGuardReq !== nextGuardReq || prevChargeable !== nextChargeable)
+        ) {
+          throw new Error(
+            `Cannot change Guard tick on route ${targetRoute.code}: its trip is already billed.`
+          );
+        }
         const status: TripStatus =
           targetRoute.vehicleId && targetRoute.driverId
             ? 'Vehicle & Driver Assigned'
@@ -1183,6 +1246,23 @@ export async function updateRouteAllocationAndSyncTrip(params: {
             ? 'PENDING_ALLOCATION'
             : 'PENDING_VENDOR';
 
+        const syncedGuard = targetRoute.guard
+          ? {
+              ...targetRoute.guard,
+              required: Boolean(targetRoute.guard.required),
+              chargeable: targetRoute.guard.required
+                ? targetRoute.guard.chargeable !== false
+                : false,
+              source: targetRoute.guard.required
+                ? targetRoute.guard.source ??
+                  (targetRoute.guard.assignmentMode === 'TICKED' ||
+                  targetRoute.guard.autoRequiredReason === 'Manual'
+                    ? 'MANUAL_TICK'
+                    : 'AUTO')
+                : null,
+            }
+          : null;
+
         await updateDoc(doc(db, 'trips', tripId), {
           vendorId: targetRoute.vendorId ?? null,
           subVendorId: targetRoute.subVendorId ?? null,
@@ -1191,10 +1271,10 @@ export async function updateRouteAllocationAndSyncTrip(params: {
           driverId: targetRoute.driverId ?? null,
           driverName: targetRoute.driverName ?? null,
           driverPhone: targetRoute.driverPhone ?? null,
-          escortNeeded: Boolean(targetRoute.guard?.required || targetRoute.escortNeeded),
+          escortNeeded: Boolean(targetRoute.guard?.required),
           escortVerified: Boolean(targetRoute.guard?.boarded),
           guardId: targetRoute.guard?.guardId ?? null,
-          guard: targetRoute.guard ?? null,
+          guard: syncedGuard,
           status,
           dispatchStatus,
           ...buildUpdateAuditFields(actorUid),
@@ -1219,3 +1299,308 @@ export async function updateRouteAllocationAndSyncTrip(params: {
     handleFirestoreError(err, OperationType.UPDATE, `rosters/${roster.id}`);
   }
 }
+
+export interface RosterDeleteResult {
+  rosterId: string;
+  title: string;
+  date: string;
+  direction: RosterDirection;
+  wasPublished: boolean;
+  deletedTripIds: string[];
+  deletedNotificationCount: number;
+  counts: RosterDeleteCounts;
+  collectionsTouched: readonly string[];
+}
+
+export async function listTripsForRoster(rosterId: string): Promise<TripRecord[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'trips'), where('rosterId', '==', rosterId), limit(1000))
+    );
+    return snap.docs.map((d) => ({ ...d.data(), id: d.id } as TripRecord));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'trips');
+  }
+}
+
+export async function checkRosterDeleteEligibility(
+  roster: RosterRecord
+): Promise<RosterDeleteEligibility> {
+  const trips = await listTripsForRoster(roster.id);
+  return evaluateRosterDeleteEligibility(roster, trips);
+}
+
+async function notifyRosterDeletedRecipients(params: {
+  actorUid: string;
+  roster: RosterRecord;
+  counts: RosterDeleteCounts;
+  reason: string;
+  siteName: string;
+}): Promise<void> {
+  const { actorUid, roster, counts, reason, siteName } = params;
+  const recipientMap = new Map<string, string | undefined>();
+
+  if (counts.vendorIds.length > 0) {
+    try {
+      const vendorUsers = await listActivePortalUsersForOrgs({ vendorIds: counts.vendorIds });
+      for (const u of vendorUsers) {
+        if (u.uid) recipientMap.set(u.uid, u.name || undefined);
+      }
+    } catch {
+      // Non-blocking: vendor lookup failure must not undo completed roster deletion
+    }
+  }
+
+  if (counts.driverIds.length > 0) {
+    try {
+      const drvIdSet = new Set(counts.driverIds);
+      // Look up active driver portal users referencing deleted trips' driverIds
+      for (let i = 0; i < counts.driverIds.length; i += 20) {
+        const chunk = counts.driverIds.slice(i, i + 20);
+        const snap = await getDocs(
+          query(collection(db, 'users'), where('driverId', 'in', chunk), limit(60))
+        );
+        for (const d of snap.docs) {
+          const data = d.data() as Partial<UserRecord> & { driverId?: string };
+          if (data.status === 'active' && data.driverId && drvIdSet.has(data.driverId)) {
+            recipientMap.set(d.id, data.name || undefined);
+          }
+        }
+      }
+    } catch {
+      // Non-blocking: driver account lookup failure must not undo completed roster deletion
+    }
+  }
+
+  recipientMap.delete(actorUid);
+  if (recipientMap.size === 0) return;
+
+  const rosterLabel =
+    roster.title || `${roster.date} ${roster.direction === 'PICKUP' ? 'LOGIN' : 'LOGOUT'}`;
+
+  await emitDomainNotification({
+    actorUid,
+    recipients: Array.from(recipientMap.entries()).map(([uid, name]) => ({ uid, name })),
+    eventType: 'ROSTER_DELETED',
+    fallbackTitle: `Trip cancelled — roster deleted (${roster.date})`,
+    fallbackMessage: `Trip cancelled, roster was deleted: ${rosterLabel} at ${siteName} (${counts.tripCount} trip(s)). Reason: ${reason}`,
+    link: '/roster',
+    vars: {
+      rosterCode: rosterLabel,
+      date: roster.date,
+      siteName,
+      reason,
+      tripCount: String(counts.tripCount),
+      actionUrl: '/roster',
+    },
+    metadata: {
+      deletedRosterId: roster.id,
+      date: roster.date,
+      direction: roster.direction,
+    },
+  });
+}
+
+const DELETE_CHUNK_SIZE = 400;
+
+export async function deleteRoster(
+  roster: RosterRecord,
+  reason = '',
+  options?: {
+    actorUid: string;
+    siteName?: string;
+  }
+): Promise<RosterDeleteResult> {
+  const actorUid = options?.actorUid || '';
+  if (!actorUid) {
+    throw new Error('Missing actor user ID for roster deletion.');
+  }
+
+  const trimmedReason = reason.trim();
+  const initialTrips = await listTripsForRoster(roster.id);
+
+  // Transactional safety check: verify fresh roster status and every linked trip before deleting
+  const { freshRoster, verifiedTrips, eligibility } = await runTransaction(db, async (tx) => {
+    const rosterRef = doc(db, 'rosters', roster.id);
+    const rosterSnap = await tx.get(rosterRef);
+    if (!rosterSnap.exists()) {
+      throw new Error('This roster no longer exists.');
+    }
+    const txRoster = { ...rosterSnap.data(), id: rosterSnap.id } as RosterRecord;
+
+    const txTrips: TripRecord[] = [];
+    // Firestore transaction supports up to 500 reads; guard against extreme trip counts
+    const tripsToVerify = initialTrips.slice(0, 450);
+    for (const t of tripsToVerify) {
+      const tSnap = await tx.get(doc(db, 'trips', t.id));
+      if (tSnap.exists()) {
+        txTrips.push({ ...tSnap.data(), id: tSnap.id } as TripRecord);
+      }
+    }
+    if (initialTrips.length > 450) {
+      for (const t of initialTrips.slice(450)) {
+        txTrips.push(t);
+      }
+    }
+
+    const txEligibility = evaluateRosterDeleteEligibility(txRoster, txTrips);
+    if (!txEligibility.deletable) {
+      const detail = formatDeleteBlockersSummary(txEligibility.blockers);
+      throw new Error(
+        `Cannot delete roster: ${detail}. Use "Edit with reason" instead.`
+      );
+    }
+
+    if (txRoster.status === 'Published' && trimmedReason.length < 5) {
+      throw new Error(
+        'A deletion reason (at least 5 characters) is required to delete a Published roster.'
+      );
+    }
+
+    return {
+      freshRoster: txRoster,
+      verifiedTrips: txTrips,
+      eligibility: txEligibility,
+    };
+  });
+
+  // 1) Delete unread pending notifications linked to this roster (messages already sent remain in message log)
+  let deletedNotificationCount = 0;
+  try {
+    const notifSnap = await getDocs(
+      query(
+        collection(db, 'notifications'),
+        where('userId', '==', actorUid),
+        where('metadata.rosterId', '==', roster.id),
+        limit(300)
+      )
+    );
+    const unreadNotifRefs = notifSnap.docs
+      .filter((d) => !d.data().read)
+      .map((d) => d.ref);
+    for (let i = 0; i < unreadNotifRefs.length; i += DELETE_CHUNK_SIZE) {
+      const chunk = unreadNotifRefs.slice(i, i + DELETE_CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const ref of chunk) batch.delete(ref);
+      await batch.commit();
+      deletedNotificationCount += chunk.length;
+    }
+  } catch {
+    // Non-blocking if notifications query has no matching docs or caller lacks permission on a notification
+  }
+
+  // 2) Delete all linked unstarted trips in chunks of 400 BEFORE deleting the roster doc
+  //    (firestore.rules validates exists(/rosters/{rosterId}) on each trip delete)
+  const deletedTripIds: string[] = [];
+  for (let i = 0; i < verifiedTrips.length; i += DELETE_CHUNK_SIZE) {
+    const chunk = verifiedTrips.slice(i, i + DELETE_CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const trip of chunk) {
+      batch.delete(doc(db, 'trips', trip.id));
+      deletedTripIds.push(trip.id);
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `trips (roster ${roster.id})`);
+    }
+  }
+
+  // 3) Delete the roster document itself (removes uploadedRosterRows, clubHistory, routes & allocations inline)
+  try {
+    await deleteDoc(doc(db, 'rosters', roster.id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `rosters/${roster.id}`);
+  }
+
+  // 4) Notify assigned vendors, sub-vendors & drivers if this was a Published roster
+  if (freshRoster.status === 'Published') {
+    try {
+      await notifyRosterDeletedRecipients({
+        actorUid,
+        roster: freshRoster,
+        counts: eligibility.counts,
+        reason: trimmedReason,
+        siteName: options?.siteName || freshRoster.siteId,
+      });
+    } catch {
+      // Non-blocking
+    }
+  }
+
+  // 5) Write audit log entry with who, why, counts, and touched collections
+  await writeAuditLog({
+    userId: actorUid,
+    action: 'ROSTER_DELETED',
+    entity: 'rosters',
+    entityId: freshRoster.id,
+    before: {
+      title: freshRoster.title ?? null,
+      status: freshRoster.status,
+      date: freshRoster.date,
+      direction: freshRoster.direction,
+      clientId: freshRoster.clientId,
+      siteId: freshRoster.siteId,
+      shiftId: freshRoster.shiftId,
+      employeeCount: eligibility.counts.employeeCount,
+      routeCount: eligibility.counts.routeCount,
+      allocatedCabCount: eligibility.counts.allocatedCabCount,
+      tripCount: deletedTripIds.length,
+      deletedNotificationCount,
+      collectionsTouched: [...ROSTER_DELETE_COLLECTIONS_TOUCHED],
+    },
+    after: {
+      deleted: true,
+      reason: trimmedReason || null,
+    },
+  });
+
+  return {
+    rosterId: freshRoster.id,
+    title:
+      freshRoster.title ||
+      `${freshRoster.date} ${freshRoster.direction === 'PICKUP' ? 'LOGIN' : 'LOGOUT'}`,
+    date: freshRoster.date,
+    direction: freshRoster.direction,
+    wasPublished: freshRoster.status === 'Published',
+    deletedTripIds,
+    deletedNotificationCount,
+    counts: eligibility.counts,
+    collectionsTouched: ROSTER_DELETE_COLLECTIONS_TOUCHED,
+  };
+}
+
+export async function deleteRostersBatch(params: {
+  actorUid: string;
+  rosters: RosterRecord[];
+  reason?: string;
+  siteNamesById?: Record<string, string>;
+}): Promise<{
+  deleted: RosterDeleteResult[];
+  blocked: Array<{ rosterId: string; label: string; reason: string }>;
+}> {
+  const { actorUid, rosters, reason = '', siteNamesById = {} } = params;
+  const deleted: RosterDeleteResult[] = [];
+  const blocked: Array<{ rosterId: string; label: string; reason: string }> = [];
+
+  for (const r of rosters) {
+    const label =
+      r.title || `${r.date} ${r.direction === 'PICKUP' ? 'LOGIN' : 'LOGOUT'} (${r.status})`;
+    try {
+      const res = await deleteRoster(r, reason, {
+        actorUid,
+        siteName: siteNamesById[r.siteId] || r.siteId,
+      });
+      deleted.push(res);
+    } catch (err) {
+      blocked.push({
+        rosterId: r.id,
+        label,
+        reason: err instanceof Error ? err.message : 'Unable to delete roster.',
+      });
+    }
+  }
+
+  return { deleted, blocked };
+}
+

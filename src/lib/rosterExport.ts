@@ -41,9 +41,11 @@ export async function exportRosterToExcel(params: {
     'Guard Assignment Mode': r.guard?.required
       ? r.guard.assignmentMode === 'VENDOR_TO_ASSIGN'
         ? 'Vendor to assign on board'
+        : r.guard.assignmentMode === 'TICKED'
+        ? 'Client requested'
         : r.guard.guardName
         ? 'Named Guard'
-        : 'Unassigned'
+        : 'Client requested'
       : '—',
     'Guard Name': r.guard?.guardName ?? '—',
     'Guard Phone': r.guard?.guardPhone ?? '—',
@@ -95,7 +97,10 @@ export async function exportRosterToExcel(params: {
         'Employee Name':
           r.guard?.assignmentMode === 'VENDOR_TO_ASSIGN'
             ? 'Guard on board (Vendor to assign)'
-            : r.guard?.guardName ?? 'Guard Required (Unassigned)',
+            : r.guard?.guardName ??
+              (r.guard?.assignmentMode === 'TICKED'
+                ? 'Guard on board (Client requested)'
+                : 'Guard Required (Unassigned)'),
         'Gender': 'Guard',
         'Phone': r.guard?.guardPhone ?? '—',
         'Zone': 'Guard Stop',
@@ -175,6 +180,8 @@ export function exportRosterToPdf(params: {
       ? 'GUARD (Vendor)'
       : r.guard?.guardName
       ? `GUARD: ${r.guard.guardName}`
+      : r.guard?.assignmentMode === 'TICKED'
+      ? 'Guard on board'
       : 'GUARD REQ';
 
     if (r.stops.length === 0) {
@@ -204,7 +211,8 @@ export function exportRosterToPdf(params: {
         r.guard?.pickupTime || '—',
         r.guard?.assignmentMode === 'VENDOR_TO_ASSIGN'
           ? 'Guard (Vendor on-board)'
-          : r.guard?.guardName || 'Guard Required',
+          : r.guard?.guardName ||
+            (r.guard?.assignmentMode === 'TICKED' ? 'Guard on board' : 'Guard Required'),
         'Guard',
         `GUARD STOP: ${r.guard?.pickupPoint || '—'}`,
       ]);

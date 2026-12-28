@@ -37,7 +37,7 @@ export interface CompanyBillingSettings extends AuditFields {
   tradeName?: string;
   address: string;
   stateName: string;
-  stateCode: string; // e.g. '29' for Karnataka, '27' for Maharashtra
+  stateCode: string; // e.g. '07' for Delhi, '06' for Haryana, '09' for Uttar Pradesh
   gstin: string;
   pan: string;
   email: string;

@@ -24,6 +24,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Table2,
+  Trash2,
   Unlock,
   UserMinus,
   UserPlus,
@@ -32,6 +33,10 @@ import {
 import { SendQueueModal } from '../../components/messaging/SendQueueModal';
 import { CreateFromMasterModal } from '../../components/roster/CreateFromMasterModal';
 import { DailyRosterExportModal } from '../../components/roster/DailyRosterExportModal';
+import {
+  DeleteRosterModal,
+  type DeleteRosterModalMode,
+} from '../../components/roster/DeleteRosterModal';
 import { RosterAllocationPanel } from '../../components/roster/RosterAllocationPanel';
 import { RosterClubbingModal } from '../../components/roster/RosterClubbingModal';
 import { RosterCreateModal } from '../../components/roster/RosterCreateModal';
@@ -49,7 +54,12 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { usePermission } from '../../hooks/usePermission';
 import { writeAuditLog } from '../../lib/auditFields';
+import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
 import { computeGoogleRouteMatrixLookup } from '../../lib/googleDistanceMatrix';
+import {
+  buildRosterRecreatePrefill,
+  type RosterRecreatePrefill,
+} from '../../lib/rosterDelete';
 import { computeTripGuardAmounts } from '../../lib/rateResolver';
 import {
   allocateCabsToRoutes,
@@ -154,6 +164,7 @@ export const RosterPage: React.FC = () => {
 
   const canCreate = usePermission('roster', 'create');
   const canEdit = usePermission('roster', 'edit');
+  const canDelete = usePermission('roster', 'delete');
   const canApprove = usePermission('roster', 'approve');
   const canExport = usePermission('roster', 'export');
 
@@ -204,6 +215,13 @@ export const RosterPage: React.FC = () => {
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createFromMasterOpen, setCreateFromMasterOpen] = useState(false);
   const [dailyExportOpen, setDailyExportOpen] = useState(false);
+  const [showDeleteList, setShowDeleteList] = useState(false);
+  const [selectedDeleteRosterIds, setSelectedDeleteRosterIds] = useState<string[]>([]);
+  const [deleteModalState, setDeleteModalState] = useState<{
+    mode: DeleteRosterModalMode;
+    initialRosters: RosterRecord[];
+  } | null>(null);
+  const [recreatePrefill, setRecreatePrefill] = useState<RosterRecreatePrefill | null>(null);
   const [exportOnlyAssigned, setExportOnlyAssigned] = useState(false);
   const [clubbingModalOpen, setClubbingModalOpen] = useState(false);
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
@@ -1167,47 +1185,129 @@ export const RosterPage: React.FC = () => {
     };
   };
 
+  const buildManualGuardState = (
+    route: RosterRoute,
+    required: boolean
+  ): RouteGuardInfo => {
+    const base = buildDefaultRouteGuardInfo({
+      required,
+      autoReason: required ? 'Manual' : null,
+      advisoryReason: route.guard?.advisoryReason ?? null,
+      existingGuard: required
+        ? {
+            ...(route.guard ?? ({} as RouteGuardInfo)),
+            autoRequiredReason: 'Manual',
+            source: 'MANUAL_TICK',
+            chargeable: true,
+          }
+        : null,
+      stops: route.stops,
+      site: activeSite!,
+      shift: activeShift!,
+      direction: activeRoster!.direction,
+      guardRules,
+    });
+    if (required) {
+      const hasNamed =
+        route.guard?.required &&
+        route.guard?.assignmentMode === 'NAMED_GUARD' &&
+        Boolean(route.guard?.guardId);
+      const hasVendorAssign =
+        route.guard?.required && route.guard?.assignmentMode === 'VENDOR_TO_ASSIGN';
+      return {
+        ...base,
+        required: true,
+        chargeable: true,
+        autoRequiredReason: 'Manual',
+        source: 'MANUAL_TICK',
+        assignmentMode: hasNamed
+          ? 'NAMED_GUARD'
+          : hasVendorAssign
+          ? 'VENDOR_TO_ASSIGN'
+          : 'TICKED',
+        tickedBy: userProfile?.uid ?? route.guard?.tickedBy ?? null,
+        tickedAt: new Date().toISOString(),
+        advisoryReason: route.guard?.advisoryReason ?? null,
+      };
+    }
+    return {
+      ...base,
+      required: false,
+      chargeable: false,
+      autoRequiredReason: null,
+      source: null,
+      assignmentMode: 'NONE',
+      tickedBy: null,
+      tickedAt: null,
+      guardId: null,
+      guardName: null,
+      guardPhone: null,
+      suppliedBy: null,
+      supplierId: null,
+      status: 'Not Required',
+      boarded: false,
+      boardedAt: null,
+      notBoardedReason: null,
+      advisoryReason: route.guard?.advisoryReason ?? null,
+    };
+  };
+
   const persistRouteGuardUpdate = async (
     nextRoutes: RosterRoute[],
     targetRoute?: RosterRoute,
-    toastTitle?: string
+    toastTitle?: string,
+    warningDetail?: string
   ) => {
     if (!activeRoster || !userProfile?.uid) return;
-    if (isVendorPortal) {
-      if (!targetRoute) return;
-      await updateRouteAllocationAndSyncTrip({
-        actorUid: userProfile.uid,
-        roster: activeRoster,
-        updatedRoutes: nextRoutes,
-        targetRoute,
+    try {
+      if (isVendorPortal) {
+        if (!targetRoute) return;
+        await updateRouteAllocationAndSyncTrip({
+          actorUid: userProfile.uid,
+          roster: activeRoster,
+          updatedRoutes: nextRoutes,
+          targetRoute,
+        });
+        patchLocalRoster(activeRoster.id, { routes: nextRoutes });
+      } else {
+        await commitRoutesChange(nextRoutes);
+      }
+      if (warningDetail) {
+        showToast({
+          title: toastTitle || 'Guard updated',
+          description: warningDetail,
+          variant: 'warning',
+        });
+      } else if (toastTitle) {
+        showToast({ title: toastTitle, variant: 'success' });
+      }
+    } catch (err) {
+      showToast({
+        title: 'Could not update guard',
+        description: extractFriendlyErrorMessage(err),
+        variant: 'error',
       });
-      patchLocalRoster(activeRoster.id, { routes: nextRoutes });
-    } else {
-      await commitRoutesChange(nextRoutes);
-    }
-    if (toastTitle) {
-      showToast({ title: toastTitle, variant: 'success' });
     }
   };
 
   const handleToggleRouteGuardRequired = async (route: RosterRoute, required: boolean) => {
-    if (!activeSite || !activeShift) return;
-    const nextGuard = buildDefaultRouteGuardInfo({
-      required,
-      autoReason: required ? 'Manual' : null,
-      existingGuard: required ? { ...(route.guard ?? ({} as RouteGuardInfo)), autoRequiredReason: 'Manual' } : null,
-      stops: route.stops,
-      site: activeSite,
-      shift: activeShift,
-      direction: activeRoster!.direction,
-      guardRules,
-    });
+    if (!activeSite || !activeShift || !activeRoster) return;
+    if (!isVendorPortal && isPublishedLocked && !activeControlledReason) {
+      setControlledEditModalOpen(true);
+      return;
+    }
+    const nextGuard = buildManualGuardState(route, required);
     const updatedRoute = recomputeRouteWithGuard(route, nextGuard);
-    const nextRoutes = activeRoster!.routes.map((r) => (r.id === route.id ? updatedRoute : r));
+    const nextRoutes = activeRoster.routes.map((r) => (r.id === route.id ? updatedRoute : r));
+    const overCapWarning =
+      required && updatedRoute.seatsUsed > updatedRoute.usableSeats
+        ? `Over capacity (${updatedRoute.seatsUsed}/${updatedRoute.usableSeats} seats). Move an employee or upsize the cab.`
+        : undefined;
     await persistRouteGuardUpdate(
       nextRoutes,
       updatedRoute,
-      required ? `Guard enabled for ${route.code}` : `Guard removed from ${route.code}`
+      required ? `Guard enabled for ${route.code}` : `Guard removed from ${route.code}`,
+      overCapWarning
     );
   };
 
@@ -1325,33 +1425,53 @@ export const RosterPage: React.FC = () => {
     );
   };
 
-  const handleBulkMarkGuardOnSelected = async (markRequired: boolean) => {
-    if (!activeRoster || !activeSite || !activeShift || selectedRouteIds.length === 0) return;
-    const selectedSet = new Set(selectedRouteIds);
+  const handleBulkTickGuardRoutes = async (
+    targetRoutes: RosterRoute[],
+    markRequired: boolean,
+    scopeLabel: string
+  ) => {
+    if (!activeRoster || !activeSite || !activeShift || targetRoutes.length === 0) return;
+    if (!isVendorPortal && isPublishedLocked && !activeControlledReason) {
+      setControlledEditModalOpen(true);
+      return;
+    }
+    const targetIds = new Set(targetRoutes.filter((r) => !r.locked).map((r) => r.id));
+    if (targetIds.size === 0) return;
+    let overCapCount = 0;
     const nextRoutes = activeRoster.routes.map((r) => {
-      if (!selectedSet.has(r.id) || r.locked) return r;
-      const nextGuard = buildDefaultRouteGuardInfo({
-        required: markRequired,
-        autoReason: markRequired ? 'Manual' : null,
-        existingGuard: markRequired
-          ? { ...(r.guard ?? ({} as RouteGuardInfo)), autoRequiredReason: 'Manual' }
-          : null,
-        stops: r.stops,
-        site: activeSite,
-        shift: activeShift,
-        direction: activeRoster.direction,
-        guardRules,
+      if (!targetIds.has(r.id)) return r;
+      const nextGuard = buildManualGuardState(r, markRequired);
+      const updated = recomputeRouteWithGuard(r, nextGuard);
+      if (markRequired && updated.seatsUsed > updated.usableSeats) overCapCount++;
+      return updated;
+    });
+    try {
+      await commitRoutesChange(nextRoutes);
+      setSelectedRouteIds([]);
+      showToast({
+        title: markRequired
+          ? `Guard ticked on ${targetIds.size} ${scopeLabel}`
+          : `Cleared Guard on ${targetIds.size} ${scopeLabel}`,
+        description:
+          overCapCount > 0
+            ? `${overCapCount} route(s) are now over capacity. Upsize cab or move an employee.`
+            : undefined,
+        variant: overCapCount > 0 ? 'warning' : 'success',
       });
-      return recomputeRouteWithGuard(r, nextGuard);
-    });
-    await commitRoutesChange(nextRoutes);
-    setSelectedRouteIds([]);
-    showToast({
-      title: markRequired
-        ? `Guard marked on ${selectedSet.size} selected route(s)`
-        : `Cleared Guard on ${selectedSet.size} selected route(s)`,
-      variant: 'success',
-    });
+    } catch (err) {
+      showToast({
+        title: 'Could not update guard',
+        description: extractFriendlyErrorMessage(err),
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleBulkMarkGuardOnSelected = async (markRequired: boolean) => {
+    if (!activeRoster || selectedRouteIds.length === 0) return;
+    const selectedSet = new Set(selectedRouteIds);
+    const chosen = activeRoster.routes.filter((r) => selectedSet.has(r.id));
+    await handleBulkTickGuardRoutes(chosen, markRequired, 'selected route(s)');
   };
 
   const handleConfirmReplaceGuard = async () => {
@@ -2061,7 +2181,134 @@ export const RosterPage: React.FC = () => {
               Daily Export
             </button>
           )}
+
+          {canDelete && !isVendorPortal && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowDeleteList((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                  showDeleteList
+                    ? 'border-red-300 bg-red-50 text-red-800'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {showDeleteList ? 'Hide Roster List' : 'Manage / Delete List'}
+              </button>
+              <button
+                type="button"
+                disabled={filteredRosters.length === 0}
+                onClick={() =>
+                  setDeleteModalState({
+                    mode: 'date',
+                    initialRosters: filteredRosters,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-40"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete all rosters of this date
+              </button>
+            </>
+          )}
         </div>
+
+        {/* Multi-select Roster List for Safe Deletion */}
+        {canDelete && !isVendorPortal && showDeleteList && (
+          <div className="border-t border-slate-100 pt-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={
+                    filteredRosters.length > 0 &&
+                    filteredRosters.every((r) => selectedDeleteRosterIds.includes(r.id))
+                  }
+                  onChange={(e) =>
+                    setSelectedDeleteRosterIds(
+                      e.target.checked ? filteredRosters.map((r) => r.id) : []
+                    )
+                  }
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-red-600"
+                />
+                Select all visible ({filteredRosters.length})
+              </label>
+              <button
+                type="button"
+                disabled={selectedDeleteRosterIds.length === 0}
+                onClick={() => {
+                  const chosen = rosters.filter((r) =>
+                    selectedDeleteRosterIds.includes(r.id)
+                  );
+                  if (chosen.length > 0) {
+                    setDeleteModalState({ mode: 'selected', initialRosters: chosen });
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-40"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete selected ({selectedDeleteRosterIds.length})
+              </button>
+            </div>
+
+            {filteredRosters.length === 0 ? (
+              <p className="text-xs text-slate-500">No rosters match the current filter.</p>
+            ) : (
+              <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
+                {filteredRosters.map((r) => {
+                  const cli = clients.find((c) => c.id === r.clientId);
+                  const st = sites.find((s) => s.id === r.siteId);
+                  const dirLabel = r.direction === 'PICKUP' ? 'LOGIN' : 'LOGOUT';
+                  const checked = selectedDeleteRosterIds.includes(r.id);
+                  return (
+                    <label
+                      key={r.id}
+                      className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs cursor-pointer hover:bg-slate-50 ${
+                        checked ? 'bg-red-50/50' : 'bg-white'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setSelectedDeleteRosterIds((prev) =>
+                              e.target.checked
+                                ? [...prev, r.id]
+                                : prev.filter((id) => id !== r.id)
+                            )
+                          }
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-red-600"
+                        />
+                        <span className="font-mono font-semibold text-slate-900">{r.date}</span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            dirLabel === 'LOGIN'
+                              ? 'bg-sky-100 text-sky-800'
+                              : 'bg-indigo-100 text-indigo-800'
+                          }`}
+                        >
+                          {dirLabel}
+                        </span>
+                        <span className="font-medium text-slate-800">
+                          {cli?.code ?? r.clientId} · {st?.name ?? r.siteId}
+                        </span>
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
+                          {r.status}
+                        </span>
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        {r.routes.length} routes ·{' '}
+                        {r.routes.filter((rt) => Boolean(rt.vehicleId || rt.vehicleRegNo)).length} cabs
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {!activeRoster ? (
@@ -2173,6 +2420,31 @@ export const RosterPage: React.FC = () => {
 
                       <button
                         type="button"
+                        disabled={activeRoster.routes.filter((r) => !r.locked).length === 0}
+                        onClick={() => {
+                          const scope = visibleRoutes.filter((r) => !r.locked);
+                          const allTicked =
+                            scope.length > 0 &&
+                            scope.every((r) => Boolean(r.guard?.required || r.escortNeeded));
+                          void handleBulkTickGuardRoutes(
+                            scope,
+                            !allTicked,
+                            selectedBandId ? 'band route(s)' : 'route(s)'
+                          );
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold disabled:opacity-40 ${
+                          guardSummary.guardRoutesCount > 0
+                            ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                        title="Quickly tick or clear Guard (client requested) on all unlocked routes in view"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        Guard ({guardSummary.guardRoutesCount}/{activeRoster.routes.length})
+                      </button>
+
+                      <button
+                        type="button"
                         disabled={activeRoster.routes.filter((r) => !r.locked).length < 2}
                         onClick={() => setClubbingModalOpen(true)}
                         className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-40 ${
@@ -2197,6 +2469,37 @@ export const RosterPage: React.FC = () => {
                       <Send className="h-3.5 w-3.5" />
                       Publish & Create Trips
                     </button>
+                  )}
+
+                  {canDelete && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteModalState({
+                            mode: 'recreate',
+                            initialRosters: [activeRoster],
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Delete and re-create
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteModalState({
+                            mode: 'single',
+                            initialRosters: [activeRoster],
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete roster
+                      </button>
+                    </>
                   )}
                 </div>
               )}
@@ -2481,7 +2784,21 @@ export const RosterPage: React.FC = () => {
                             className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
                           >
                             <ShieldCheck className="h-3.5 w-3.5" />
-                            Mark Guard on Selected ({selectedRouteIds.length})
+                            Tick guard on selected routes ({selectedRouteIds.length})
+                          </button>
+                          <button
+                            type="button"
+                            disabled={visibleRoutes.filter((r) => !r.locked).length === 0}
+                            onClick={() =>
+                              void handleBulkTickGuardRoutes(
+                                visibleRoutes,
+                                true,
+                                selectedBandId ? 'band route(s)' : 'route(s)'
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40"
+                          >
+                            {selectedBandId ? 'Tick guard on band routes' : 'Tick guard on all routes'}
                           </button>
                           {selectedRouteIds.length > 0 && (
                             <button
@@ -2690,12 +3007,14 @@ export const RosterPage: React.FC = () => {
                             {guardRequired && (
                               <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
                                 <ShieldCheck className="h-3 w-3" />
-                                Guard Required
                                 {route.guard?.assignmentMode === 'NAMED_GUARD' &&
-                                  route.guard.guardName &&
-                                  ` · ${route.guard.guardName}`}
-                                {route.guard?.assignmentMode === 'VENDOR_TO_ASSIGN' &&
-                                  ' · Vendor to assign'}
+                                route.guard.guardName
+                                  ? `Guard · ${route.guard.guardName}`
+                                  : route.guard?.assignmentMode === 'VENDOR_TO_ASSIGN'
+                                  ? 'Guard · Vendor to assign'
+                                  : route.guard?.assignmentMode === 'TICKED'
+                                  ? 'Guard · Client requested'
+                                  : 'Guard on board'}
                               </span>
                             )}
                             <span className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${allocColor}`}>
@@ -2865,17 +3184,28 @@ export const RosterPage: React.FC = () => {
                                       }
                                       className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600"
                                     />
-                                    Guard Required
+                                    Guard (client requested)
                                   </label>
                                 ) : (
                                   <span className="font-semibold text-emerald-900">
-                                    Guard Required
+                                    Guard (client requested)
                                   </span>
                                 )}
 
+                                {!guardRequired &&
+                                  guardRules.showGuardAdvisory !== false &&
+                                  route.guard?.advisoryReason && (
+                                    <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                                      <AlertTriangle className="h-3 w-3 shrink-0" />
+                                      Advisory: {route.guard.advisoryReason}
+                                    </span>
+                                  )}
+
                                 {guardRequired && route.guard?.autoRequiredReason && (
                                   <span className="rounded bg-white px-2 py-0.5 text-[11px] text-slate-600 border border-emerald-200">
-                                    Rule: {route.guard.autoRequiredReason}
+                                    {route.guard.autoRequiredReason === 'Manual'
+                                      ? 'Client requested'
+                                      : `Rule: ${route.guard.autoRequiredReason}`}
                                   </span>
                                 )}
 
@@ -3209,6 +3539,10 @@ export const RosterPage: React.FC = () => {
               onUpdateRouteAllocation={handleUpdateRouteAllocation}
               onOpenClubbing={() => setClubbingModalOpen(true)}
               onShortfallAction={handleShortfallAction}
+              guardMode={guardRules.guardMode ?? 'MANUAL'}
+              guardOccupiesSeat={Boolean(guardRules.guardOccupiesSeat)}
+              showGuardAdvisory={guardRules.showGuardAdvisory !== false}
+              onToggleRouteGuard={handleToggleRouteGuardRequired}
             />
           )}
 
@@ -3389,13 +3723,20 @@ export const RosterPage: React.FC = () => {
       {/* Create Roster Modal */}
       <RosterCreateModal
         open={createModalOpen}
-        onClose={() => setCreateModalOpen(false)}
+        onClose={() => {
+          setCreateModalOpen(false);
+          setRecreatePrefill(null);
+        }}
         clients={clients}
         sites={sites}
         shifts={shifts}
         employees={employees}
         defaultClientId={filterClientId || activeRoster?.clientId || clients[0]?.id || ''}
-        onCreate={handleCreateRosters}
+        prefill={recreatePrefill}
+        onCreate={async (payload) => {
+          await handleCreateRosters(payload);
+          setRecreatePrefill(null);
+        }}
       />
 
       {/* Step R3: Create from Master Modal */}
@@ -3411,9 +3752,14 @@ export const RosterPage: React.FC = () => {
           rateCards={rateCards}
           defaultClientId={filterClientId || activeRoster?.clientId || clients[0]?.id || ''}
           defaultDate={filterDate || ''}
-          onClose={() => setCreateFromMasterOpen(false)}
+          prefill={recreatePrefill}
+          onClose={() => {
+            setCreateFromMasterOpen(false);
+            setRecreatePrefill(null);
+          }}
           onCreated={({ date: createdDate, rosterIds, message }) => {
             setCreateFromMasterOpen(false);
+            setRecreatePrefill(null);
             setFilterDate(createdDate);
             if (rosterIds[0]) setSelectedRosterId(rosterIds[0]);
             showToast({
@@ -3422,6 +3768,65 @@ export const RosterPage: React.FC = () => {
               description: message,
             });
             void loadWorkspace();
+          }}
+        />
+      )}
+
+      {/* Delete / Delete & Re-create Roster Modal */}
+      {deleteModalState && userProfile?.uid && (
+        <DeleteRosterModal
+          open={Boolean(deleteModalState)}
+          mode={deleteModalState.mode}
+          actorUid={userProfile.uid}
+          allRosters={rosters}
+          initialRosters={deleteModalState.initialRosters}
+          clients={clients}
+          sites={sites}
+          defaultDate={filterDate || activeRoster?.date || new Date().toISOString().slice(0, 10)}
+          defaultClientId={filterClientId || activeRoster?.clientId || ''}
+          onClose={() => setDeleteModalState(null)}
+          onEditWithReason={(r) => {
+            setSelectedRosterId(r.id);
+            setControlledEditModalOpen(true);
+          }}
+          onDeleted={({ mode, deleted, blocked, recreateSourceRoster }) => {
+            const deletedIds = new Set(deleted.map((d) => d.rosterId));
+            const deletedTripIds = new Set(deleted.flatMap((d) => d.deletedTripIds));
+            setDeleteModalState(null);
+            setSelectedDeleteRosterIds((prev) => prev.filter((id) => !deletedIds.has(id)));
+            setRosters((prev) => prev.filter((r) => !deletedIds.has(r.id)));
+            setSameDateTrips((prev) =>
+              prev.filter((t) => !deletedIds.has(t.rosterId) && !deletedTripIds.has(t.id))
+            );
+            if (deletedIds.has(selectedRosterId)) {
+              setSelectedRosterId('');
+            }
+            const totalTrips = deleted.reduce((s, d) => s + d.deletedTripIds.length, 0);
+            if (deleted.length > 0) {
+              showToast({
+                title: `Deleted ${deleted.length} roster(s)`,
+                description:
+                  blocked.length > 0
+                    ? `Removed ${totalTrips} unstarted trip(s) and freed assigned fleet. ${blocked.length} blocked roster(s) were skipped.`
+                    : `Removed ${totalTrips} unstarted trip(s) and freed assigned vehicles, drivers, and guards.`,
+                variant: blocked.length > 0 ? 'warning' : 'success',
+              });
+            } else if (blocked.length > 0) {
+              showToast({
+                title: 'No rosters were deleted',
+                description: blocked[0].reason,
+                variant: 'error',
+              });
+            }
+            if (mode === 'recreate' && recreateSourceRoster && deleted.length > 0) {
+              const prefill = buildRosterRecreatePrefill(recreateSourceRoster, employeesByDocId);
+              setRecreatePrefill(prefill);
+              if (prefill.shiftMode === 'MULTI' || recreateSourceRoster.employeeSource === 'MASTER') {
+                setCreateFromMasterOpen(true);
+              } else {
+                setCreateModalOpen(true);
+              }
+            }
           }}
         />
       )}
@@ -3601,7 +4006,7 @@ export const RosterPage: React.FC = () => {
               rows={3}
               value={controlledEditReason}
               onChange={(e) => setControlledEditReason(e.target.value)}
-              placeholder="e.g. Last-minute cab breakdown replaced with KA01AB9988, or added late shift joiner..."
+              placeholder="e.g. Last-minute cab breakdown replaced with DL01AB9988, or added late shift joiner..."
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
             />
             <div className="flex justify-end gap-2.5">

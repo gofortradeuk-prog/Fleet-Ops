@@ -26,19 +26,19 @@ export const DEFAULT_COMPANY_BILLING_SETTINGS: Omit<
   id: 'company',
   legalName: 'FleetOps Mobility Services Pvt. Ltd.',
   tradeName: 'FleetOps Mobility',
-  address: '42, Outer Ring Road, Bellandur, Bengaluru, Karnataka 560103',
-  stateName: 'Karnataka',
-  stateCode: '29',
-  gstin: '29AAACF1234K1Z5',
-  pan: 'AAACF1234K',
+  address: 'PLACEHOLDER — Update registered office address (Connaught Place, New Delhi, Delhi 110001) before billing',
+  stateName: 'Delhi',
+  stateCode: '07',
+  gstin: '07AAACF0000A1Z0',
+  pan: 'AAACF0000A',
   email: 'billing@fleetops.in',
-  phone: '+91 80 4123 4567',
+  phone: '+91 11 0000 0000',
   logoUrl: null,
-  bankName: 'HDFC Bank',
+  bankName: 'HDFC Bank (Placeholder)',
   accountHolder: 'FleetOps Mobility Services Pvt. Ltd.',
-  accountNumber: '50200048192837',
-  ifsc: 'HDFC0000142',
-  branchName: 'Bellandur, Bengaluru',
+  accountNumber: '00000000000000',
+  ifsc: 'HDFC0000000',
+  branchName: 'New Delhi (Placeholder)',
   defaultClientPrefix: 'INV',
   defaultVendorPrefix: 'VND',
   defaultSubVendorPrefix: 'SVND',
@@ -99,7 +99,7 @@ export function isValidBillingMonth(value?: string | null): boolean {
 
 export function isTripGuardEligibleForCharge(
   trip: TripRecord,
-  chargeOnlyIfBoarded: boolean = true
+  chargeOnlyIfBoarded: boolean = false
 ): boolean {
   const required = Boolean(trip.guard?.required || trip.escortNeeded);
   if (!required) return false;
@@ -546,7 +546,7 @@ export function extractTripPartyAmounts(
       : s.subVendorGuardChargeOnlyIfBoarded;
   const guardEligible = isTripGuardEligibleForCharge(
     trip,
-    guardChargeOnlyIfBoarded ?? snapshotOnlyIfBoarded ?? true
+    guardChargeOnlyIfBoarded ?? snapshotOnlyIfBoarded ?? false
   );
 
   if (invoiceType === 'CLIENT_INVOICE') {
@@ -701,11 +701,20 @@ export function buildInvoiceLinesAndAnnexure(params: {
         : invoiceType === 'VENDOR_STATEMENT'
         ? trip.rateSnapshot?.vendorGuardChargeOnlyIfBoarded
         : trip.rateSnapshot?.subVendorGuardChargeOnlyIfBoarded;
+    const clientGuardRules = configsMap?.get(trip.clientId)?.guardRules;
+    const isManualGuardMode =
+      (clientGuardRules?.guardMode ?? 'MANUAL') !== 'AUTO';
+    const isManualTickTrip =
+      trip.guard?.source === 'MANUAL_TICK' ||
+      trip.guard?.assignmentMode === 'TICKED' ||
+      trip.guard?.autoRequiredReason === 'Manual';
     const effectiveChargeOnlyIfBoarded =
-      matchedCard?.clubbingRule?.guardChargeOnlyIfBoarded ??
-      snapshotOnlyIfBoarded ??
-      configsMap?.get(trip.clientId)?.guardRules?.chargeOnlyIfBoarded ??
-      true;
+      isManualGuardMode && isManualTickTrip
+        ? Boolean(clientGuardRules?.chargeOnlyIfBoarded)
+        : matchedCard?.clubbingRule?.guardChargeOnlyIfBoarded ??
+          snapshotOnlyIfBoarded ??
+          clientGuardRules?.chargeOnlyIfBoarded ??
+          false;
     const amts = extractTripPartyAmounts(trip, invoiceType, effectiveChargeOnlyIfBoarded);
     const zoneObj = zoneMap.get(amts.zoneId);
     const zoneName = zoneObj ? `${zoneObj.name} (${zoneObj.code})` : amts.zoneId || 'General Zone';
@@ -821,11 +830,10 @@ export function buildInvoiceLinesAndAnnexure(params: {
   }
 
   // Separate line strictly for Guard Route Charges on every invoice/statement
-  // (counts ONLY trips where guard is marked, chargeable, and boarded)
   groupedLines.push({
     id: `ln_${lineIdx++}`,
     lineKind: 'GUARD_CHARGE',
-    description: `Security Guard Route Charges (${guardTripCount} chargeable & boarded trip${
+    description: `Guard route charge (${guardTripCount} guard route${
       guardTripCount === 1 ? '' : 's'
     })`,
     sacCode: '998525',
@@ -840,8 +848,8 @@ export function buildInvoiceLinesAndAnnexure(params: {
     referenceId: null,
     remarks:
       guardTripCount > 0
-        ? 'Separate guard line from this party’s own rate card (marked, chargeable & boarded only).'
-        : 'No trips with a marked, chargeable, and boarded guard in this period.',
+        ? 'Separate guard route charge from this party’s own rate card.'
+        : 'No guard routes billed in this period.',
   });
 
   // Map deductions by cab registration so Cab Annexure also reflects net payable per cab

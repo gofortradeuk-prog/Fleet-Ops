@@ -255,7 +255,7 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
                 required
                 value={regNo}
                 onChange={(e) => setRegNo(normalizeRegNo(e.target.value))}
-                placeholder="KA01AB1234"
+                placeholder="DL01AB1234"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm uppercase font-mono focus:border-slate-900 focus:outline-none"
               />
             </div>

@@ -136,7 +136,7 @@ export const DriverTripListCard: React.FC<DriverTripListCardProps> = ({
           <div className="flex items-center gap-2 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs font-semibold text-amber-900">
             <Shield className="w-4 h-4 text-amber-600 shrink-0" />
             <span>
-              Guard Required
+              Guard on board
               {trip.guard?.guardName ? `: ${trip.guard.guardName}` : ''}
             </span>
           </div>

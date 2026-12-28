@@ -37,6 +37,13 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: Record<
     bodyTemplate:
       'Hello {{recipientName}},\n\nRoster {{rosterCode}} at {{siteName}} for {{date}} ({{shiftName}}) is now published with {{tripCount}} trip(s).\nReview assignments: {{actionUrl}}',
   },
+  ROSTER_DELETED: {
+    eventType: 'ROSTER_DELETED',
+    enabled: true,
+    subjectTemplate: 'Trip cancelled — roster {{rosterCode}} deleted ({{date}})',
+    bodyTemplate:
+      'Hello {{recipientName}},\n\nTrip cancelled, roster was deleted: {{rosterCode}} at {{siteName}} for {{date}} ({{tripCount}} trip(s)). Reason: {{reason}}.\nOpen Roster: {{actionUrl}}',
+  },
   TRIP_ALLOCATED: {
     eventType: 'TRIP_ALLOCATED',
     enabled: true,

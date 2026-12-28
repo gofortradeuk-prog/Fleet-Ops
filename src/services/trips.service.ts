@@ -520,7 +520,12 @@ export async function startTripWithGuardCheck(params: {
     chargeable: guardRules.chargeableByDefault !== false,
   };
 
-  if (required && !boarded) {
+  const isManualOptionalBoarding =
+    guardRules.guardMode !== 'AUTO' &&
+    !guardRules.chargeOnlyIfBoarded &&
+    !guardRules.blockTripStartWithoutGuard;
+
+  if (required && !boarded && !isManualOptionalBoarding) {
     const trimmedReason = (notBoardedReason ?? '').trim();
     if (trimmedReason.length < 3) {
       throw new Error('Please enter a reason why the Guard did not board (min 3 characters).');
@@ -645,10 +650,10 @@ export async function startTripWithGuardCheck(params: {
       ? sanitizeRouteGuardInfo({
           ...existingGuard,
           required: true,
-          boarded: true,
-          boardedAt: nowIso,
-          status: 'Boarded',
-          notBoardedReason: null,
+          boarded: Boolean(boarded),
+          boardedAt: boarded ? nowIso : existingGuard.boardedAt ?? null,
+          status: boarded ? 'Boarded' : existingGuard.status || 'Required',
+          notBoardedReason: boarded ? null : existingGuard.notBoardedReason ?? null,
         })
       : sanitizeRouteGuardInfo({
           ...existingGuard,
@@ -687,7 +692,7 @@ export async function startTripWithGuardCheck(params: {
       after: {
         routeCode: trip.routeCode ?? trip.routeId,
         guardRequired: required,
-        guardBoarded: required ? true : false,
+        guardBoarded: required ? Boolean(boarded) : false,
       },
     });
 
@@ -1806,11 +1811,11 @@ export function buildTripRateSnapshot(params: {
     subVendorRateMissing,
     ratingMissingReason: missingParts.length > 0 ? missingParts.join(' | ').slice(0, 300) : null,
     clientGuardChargeOnlyIfBoarded:
-      guardBilling.clientGuardChargeOnlyIfBoarded ?? guardRules?.chargeOnlyIfBoarded ?? true,
+      guardBilling.clientGuardChargeOnlyIfBoarded ?? guardRules?.chargeOnlyIfBoarded ?? false,
     vendorGuardChargeOnlyIfBoarded:
-      guardBilling.vendorGuardChargeOnlyIfBoarded ?? guardRules?.chargeOnlyIfBoarded ?? true,
+      guardBilling.vendorGuardChargeOnlyIfBoarded ?? guardRules?.chargeOnlyIfBoarded ?? false,
     subVendorGuardChargeOnlyIfBoarded:
-      guardBilling.subVendorGuardChargeOnlyIfBoarded ?? guardRules?.chargeOnlyIfBoarded ?? true,
+      guardBilling.subVendorGuardChargeOnlyIfBoarded ?? guardRules?.chargeOnlyIfBoarded ?? false,
   };
 }
 

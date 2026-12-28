@@ -2007,6 +2007,12 @@ export const DriverAppPage: React.FC = () => {
                 maxWaitMinAtPickup={
                   lookups.rosterConfigs[activeTrip.clientId]?.maxWaitMinAtPickup ?? 3
                 }
+                guardMode={
+                  lookups.rosterConfigs[activeTrip.clientId]?.guardRules?.guardMode ?? 'MANUAL'
+                }
+                requireGuardBoardedConfirm={Boolean(
+                  lookups.rosterConfigs[activeTrip.clientId]?.guardRules?.chargeOnlyIfBoarded
+                )}
                 busy={busy}
                 onBack={() => setActiveTab('today')}
                 onStartTrip={handleStartTrip}

@@ -35,6 +35,7 @@ import type { EmployeeRecord } from '../../types/employee';
 import type { EmployeeDutyRecord } from '../../types/masterData';
 import type { ShiftRecord, SiteRecord, ZoneRecord } from '../../types/masters';
 import type { RateCardRecord } from '../../types/rateCard';
+import type { RosterRecreatePrefill } from '../../lib/rosterDelete';
 import type { RosterConfigRecord, RosterDirection, RosterRecord } from '../../types/roster';
 
 interface CreateFromMasterModalProps {
@@ -48,6 +49,7 @@ interface CreateFromMasterModalProps {
   rateCards: RateCardRecord[];
   defaultClientId?: string;
   defaultDate?: string;
+  prefill?: RosterRecreatePrefill | null;
   onClose: () => void;
   onCreated: (summary: { date: string; rosterIds: string[]; message: string }) => void;
 }
@@ -82,6 +84,7 @@ export const CreateFromMasterModal: React.FC<CreateFromMasterModalProps> = ({
   rateCards,
   defaultClientId = '',
   defaultDate = '',
+  prefill = null,
   onClose,
   onCreated,
 }) => {
@@ -137,16 +140,26 @@ export const CreateFromMasterModal: React.FC<CreateFromMasterModalProps> = ({
     [sites, siteId]
   );
 
-  // Reset on open
+  // Reset on open (or apply prefill from Delete & Re-create)
   useEffect(() => {
     if (!open) return;
     setErrorMsg('');
     setExistingConflicts(null);
+    if (prefill) {
+      setClientId(prefill.clientId);
+      setSiteId(prefill.siteId);
+      setDate(prefill.date || todayIso());
+      setRosterType(prefill.rosterType);
+      const joined = prefill.employeeIds.join(', ');
+      setPasteBox(joined);
+      setSeeds(parsePastedEmployeeIds(joined));
+      return;
+    }
     if (!clientId && defaultClientId) {
       setClientId(defaultClientId);
     }
     if (!date) setDate(defaultDate || todayIso());
-  }, [open, defaultClientId, defaultDate, clientId, date]);
+  }, [open, prefill, defaultClientId, defaultDate]);
 
   // Load client's roster config + duties whenever client/site/date changes
   useEffect(() => {
