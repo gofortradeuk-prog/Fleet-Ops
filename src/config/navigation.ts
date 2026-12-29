@@ -32,6 +32,7 @@ export const NAV_ITEMS: NavItem[] = [
   { module: 'billing', label: 'Billing & Statements', path: '/billing', group: 'Finance & Analytics', phase: 2 },
   { module: 'billing', label: 'Cab Statements', path: '/billing/cab-statements', group: 'Finance & Analytics', phase: 2 },
   { module: 'reports', label: 'Reports', path: '/reports', group: 'Finance & Analytics', phase: 2 },
+  { module: 'reports', label: 'Fleet Analytics', path: '/analytics', group: 'Finance & Analytics', phase: 2 },
 
   { module: 'users', label: 'Users & Access', path: '/users', group: 'Administration', phase: 1 },
   { module: 'settings', label: 'Audit Logs', path: '/audit-logs', group: 'Administration', phase: 2, adminOnly: true },

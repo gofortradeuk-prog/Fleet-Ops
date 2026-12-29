@@ -67,6 +67,9 @@ const RateCardsPage = lazy(() =>
 const ReportsPage = lazy(() =>
   import('./pages/reports/ReportsPage').then((m) => ({ default: m.ReportsPage }))
 );
+const FleetAnalyticsPage = lazy(() =>
+  import('./pages/analytics/FleetAnalyticsPage').then((m) => ({ default: m.FleetAnalyticsPage }))
+);
 const RosterPage = lazy(() =>
   import('./pages/roster/RosterPage').then((m) => ({ default: m.RosterPage }))
 );
@@ -325,6 +328,14 @@ export default function App() {
               element={
                 <ProtectedRoute module="reports" action="view">
                   <ReportsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/analytics"
+              element={
+                <ProtectedRoute module="reports" action="view">
+                  <FleetAnalyticsPage />
                 </ProtectedRoute>
               }
             />
