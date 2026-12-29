@@ -3,6 +3,8 @@ import { useMapsLibrary } from '@vis.gl/react-google-maps';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   ArrowUpCircle,
   CalendarPlus,
   Car,
@@ -261,6 +263,7 @@ export const RosterPage: React.FC = () => {
     employeeDocId: string;
     sourceRouteId: string;
   } | null>(null);
+  const [dragOverStopKey, setDragOverStopKey] = useState<string | null>(null);
   const [empSearch, setEmpSearch] = useState('');
   const [manualEmpAddId, setManualEmpAddId] = useState('');
 
@@ -1654,6 +1657,89 @@ export const RosterPage: React.FC = () => {
     await commitRoutesChange(resequencedRoutes);
     showToast({
       title: `Moved ${empToMove.name} to ${updatedTarget?.code ?? tgt.code}`,
+      variant: 'info',
+    });
+  };
+
+  const handleReorderStopInRoute = async (
+    routeId: string,
+    fromIndex: number,
+    toIndex: number
+  ) => {
+    if (!activeRoster || !activeSite || !activeShift || !canMutateRoutes) return;
+    if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0) return;
+
+    const targetRoute = activeRoster.routes.find((r) => r.id === routeId);
+    if (!targetRoute || targetRoute.locked) return;
+    if (fromIndex >= targetRoute.stops.length || toIndex >= targetRoute.stops.length) return;
+
+    const reorderedStops = [...targetRoute.stops];
+    const [moved] = reorderedStops.splice(fromIndex, 1);
+    reorderedStops.splice(toIndex, 0, moved);
+
+    const orderedEmps: EmployeeRecord[] = reorderedStops.map((s) => {
+      const existing = employeesByDocId.get(s.employeeDocId);
+      if (existing) return existing;
+      return {
+        id: s.employeeDocId,
+        employeeId: s.employeeId,
+        name: s.employeeName,
+        gender: s.gender,
+        phone: s.phone,
+        email: '',
+        clientId: activeRoster.clientId,
+        siteId: activeRoster.siteId,
+        zoneId: s.zoneId,
+        homeAddress: s.address,
+        pickupPoint: s.address,
+        preferredDropPoint: s.address,
+        pincode: '',
+        lat: s.lat,
+        lng: s.lng,
+        defaultShiftId: targetRoute.shiftId || activeRoster.shiftId,
+        escortRequired: s.escortRequired,
+        specialNeeds: s.specialNeeds,
+        status: 'Active',
+        isActive: true,
+        isDeleted: false,
+        createdBy: 'system',
+        updatedBy: 'system',
+        createdAt: null,
+        updatedAt: null,
+      };
+    });
+
+    const vt =
+      vehicleTypes.find((v) => v.id === targetRoute.vehicleTypeId) ?? vehicleTypes[0];
+    if (!vt) return;
+
+    const rebuilt = preserveRouteMeta(
+      targetRoute,
+      sequenceAndMetricsForEmployees({
+        routeId: targetRoute.id,
+        routeCode: targetRoute.code,
+        employees: orderedEmps,
+        site: activeSite,
+        shift: shiftWithRouteTime(targetRoute, activeShift, activeRoster.direction),
+        direction: activeRoster.direction,
+        vehicleType: vt,
+        zonesById,
+        config: activeConfig,
+        existingAllocation: targetRoute,
+        existingGuard: targetRoute.guard,
+        uploadedRows: activeRoster.uploadedRosterRows,
+        isClubbed: targetRoute.isClubbed,
+        clubGroupId: targetRoute.clubGroupId,
+        originalZoneIds: targetRoute.originalZoneIds,
+        preserveOrder: true,
+      })
+    );
+
+    const nextRoutes = activeRoster.routes.map((r) => (r.id === routeId ? rebuilt : r));
+    await commitRoutesChange(nextRoutes);
+    showToast({
+      title: `Updated stop sequence on ${targetRoute.code}`,
+      description: `${moved.employeeName} moved to stop #${toIndex + 1}. Times & distances recalculated.`,
       variant: 'info',
     });
   };
@@ -3717,7 +3803,13 @@ export const RosterPage: React.FC = () => {
                                   {canMutateRoutes && !route.locked && <td className="py-2 pr-4" />}
                                 </tr>
                               )}
-                              {route.stops.map((stop) => (
+                              {route.stops.map((stop, stopIdx) => {
+                                const stopKey = `${route.id}_${stop.employeeDocId}`;
+                                const isDragOver =
+                                  dragOverStopKey === stopKey &&
+                                  dragState?.sourceRouteId === route.id &&
+                                  dragState.employeeDocId !== stop.employeeDocId;
+                                return (
                                 <tr
                                   key={stop.employeeDocId}
                                   draggable={canMutateRoutes && !route.locked}
@@ -3727,9 +3819,50 @@ export const RosterPage: React.FC = () => {
                                       sourceRouteId: route.id,
                                     })
                                   }
-                                  onDragEnd={() => setDragState(null)}
+                                  onDragOver={(e) => {
+                                    if (
+                                      canMutateRoutes &&
+                                      !route.locked &&
+                                      dragState &&
+                                      dragState.sourceRouteId === route.id &&
+                                      dragState.employeeDocId !== stop.employeeDocId
+                                    ) {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setDragOverStopKey(stopKey);
+                                    }
+                                  }}
+                                  onDragLeave={() => {
+                                    if (dragOverStopKey === stopKey) setDragOverStopKey(null);
+                                  }}
+                                  onDrop={(e) => {
+                                    if (
+                                      canMutateRoutes &&
+                                      !route.locked &&
+                                      dragState &&
+                                      dragState.sourceRouteId === route.id &&
+                                      dragState.employeeDocId !== stop.employeeDocId
+                                    ) {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      const fromIdx = route.stops.findIndex(
+                                        (s) => s.employeeDocId === dragState.employeeDocId
+                                      );
+                                      setDragOverStopKey(null);
+                                      setDragState(null);
+                                      if (fromIdx >= 0) {
+                                        void handleReorderStopInRoute(route.id, fromIdx, stopIdx);
+                                      }
+                                    }
+                                  }}
+                                  onDragEnd={() => {
+                                    setDragOverStopKey(null);
+                                    setDragState(null);
+                                  }}
                                   className={
-                                    canMutateRoutes && !route.locked
+                                    isDragOver
+                                      ? 'bg-teal-50/80 ring-1 ring-inset ring-teal-400'
+                                      : canMutateRoutes && !route.locked
                                       ? 'cursor-grab hover:bg-slate-50'
                                       : ''
                                   }
@@ -3737,9 +3870,43 @@ export const RosterPage: React.FC = () => {
                                   <td className="py-2 pl-4 pr-2 font-semibold text-slate-700">
                                     <div className="flex items-center gap-1">
                                       {canMutateRoutes && !route.locked && (
-                                        <GripVertical className="h-3.5 w-3.5 text-slate-400" />
+                                        <GripVertical className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                                       )}
-                                      {stop.sequence}
+                                      <span className="w-4 text-center">{stop.sequence}</span>
+                                      {canMutateRoutes && !route.locked && route.stops.length >= 2 && (
+                                        <div className="flex flex-col -my-1 ml-0.5">
+                                          <button
+                                            type="button"
+                                            disabled={stopIdx === 0}
+                                            title="Move stop earlier"
+                                            onClick={() =>
+                                              void handleReorderStopInRoute(
+                                                route.id,
+                                                stopIdx,
+                                                stopIdx - 1
+                                              )
+                                            }
+                                            className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-800 disabled:opacity-25 disabled:hover:bg-transparent"
+                                          >
+                                            <ArrowUp className="h-3 w-3" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={stopIdx === route.stops.length - 1}
+                                            title="Move stop later"
+                                            onClick={() =>
+                                              void handleReorderStopInRoute(
+                                                route.id,
+                                                stopIdx,
+                                                stopIdx + 1
+                                              )
+                                            }
+                                            className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-800 disabled:opacity-25 disabled:hover:bg-transparent"
+                                          >
+                                            <ArrowDown className="h-3 w-3" />
+                                          </button>
+                                        </div>
+                                      )}
                                     </div>
                                   </td>
                                   <td className="py-2 pr-3 font-mono font-semibold text-slate-900">
@@ -3872,7 +4039,8 @@ export const RosterPage: React.FC = () => {
                                     </td>
                                   )}
                                 </tr>
-                              ))}
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>

@@ -510,6 +510,7 @@ export function sequenceAndMetricsForEmployees(params: {
   isClubbed?: boolean;
   clubGroupId?: string | null;
   originalZoneIds?: string[];
+  preserveOrder?: boolean;
 }): RosterRoute {
   const {
     routeId,
@@ -529,6 +530,7 @@ export function sequenceAndMetricsForEmployees(params: {
     isClubbed = false,
     clubGroupId = null,
     originalZoneIds,
+    preserveOrder = false,
   } = params;
 
   const avgSpeed = config.avgCitySpeedKmph || 24;
@@ -576,66 +578,72 @@ export function sequenceAndMetricsForEmployees(params: {
     };
   }
 
-  // Initial ordering: Nearest-neighbour starting from farthest (PICKUP) or closest to site (DROP)
-  const remaining = [...employees];
-  const withSiteDist = remaining.map((emp) => ({
-    emp,
-    siteTravel: getSegmentTravel(emp.lat, emp.lng, site.lat, site.lng, avgSpeed, matrix),
-  }));
+  let seqEmployees: EmployeeRecord[];
+  if (preserveOrder) {
+    // Keep the exact manual pickup/drop sequence chosen by the user
+    seqEmployees = [...employees];
+  } else {
+    // Initial ordering: Nearest-neighbour starting from farthest (PICKUP) or closest to site (DROP)
+    const remaining = [...employees];
+    const withSiteDist = remaining.map((emp) => ({
+      emp,
+      siteTravel: getSegmentTravel(emp.lat, emp.lng, site.lat, site.lng, avgSpeed, matrix),
+    }));
 
-  withSiteDist.sort((a, b) =>
-    direction === 'PICKUP'
-      ? b.siteTravel.km - a.siteTravel.km
-      : a.siteTravel.km - b.siteTravel.km
-  );
+    withSiteDist.sort((a, b) =>
+      direction === 'PICKUP'
+        ? b.siteTravel.km - a.siteTravel.km
+        : a.siteTravel.km - b.siteTravel.km
+    );
 
-  const orderedEmployees: EmployeeRecord[] = [];
-  const firstItem = withSiteDist.shift()!;
-  orderedEmployees.push(firstItem.emp);
+    const orderedEmployees: EmployeeRecord[] = [];
+    const firstItem = withSiteDist.shift()!;
+    orderedEmployees.push(firstItem.emp);
 
-  while (withSiteDist.length > 0) {
-    const last = orderedEmployees[orderedEmployees.length - 1];
-    let bestIdx = 0;
-    let bestDist = Infinity;
-    for (let i = 0; i < withSiteDist.length; i++) {
-      const cand = withSiteDist[i].emp;
-      const d = getSegmentTravel(last.lat, last.lng, cand.lat, cand.lng, avgSpeed, matrix).km;
-      if (d < bestDist) {
-        bestDist = d;
-        bestIdx = i;
-      }
-    }
-    orderedEmployees.push(withSiteDist.splice(bestIdx, 1)[0].emp);
-  }
-
-  // 2-opt refinement on employee stops
-  const optIndices = twoOptOptimize(orderedEmployees, avgSpeed, matrix);
-  const seqEmployees = optIndices.map((idx) => orderedEmployees[idx]);
-
-  // Enforce night safety rules on stop sequence
-  if (nightShift) {
-    if (direction === 'PICKUP' && config.femaleNotFirstPickupNight && seqEmployees.length > 1) {
-      if (seqEmployees[0].gender === 'Female') {
-        const nonFemaleIdx = seqEmployees.findIndex((e) => e.gender !== 'Female');
-        if (nonFemaleIdx > 0) {
-          const [maleStop] = seqEmployees.splice(nonFemaleIdx, 1);
-          seqEmployees.unshift(maleStop);
+    while (withSiteDist.length > 0) {
+      const last = orderedEmployees[orderedEmployees.length - 1];
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < withSiteDist.length; i++) {
+        const cand = withSiteDist[i].emp;
+        const d = getSegmentTravel(last.lat, last.lng, cand.lat, cand.lng, avgSpeed, matrix).km;
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
         }
       }
+      orderedEmployees.push(withSiteDist.splice(bestIdx, 1)[0].emp);
     }
-    if (direction === 'DROP' && config.femaleNotLastDropNight && seqEmployees.length > 1) {
-      const lastIdx = seqEmployees.length - 1;
-      if (seqEmployees[lastIdx].gender === 'Female') {
-        let nonFemaleIdx = -1;
-        for (let i = lastIdx - 1; i >= 0; i--) {
-          if (seqEmployees[i].gender !== 'Female') {
-            nonFemaleIdx = i;
-            break;
+
+    // 2-opt refinement on employee stops
+    const optIndices = twoOptOptimize(orderedEmployees, avgSpeed, matrix);
+    seqEmployees = optIndices.map((idx) => orderedEmployees[idx]);
+
+    // Enforce night safety rules on stop sequence
+    if (nightShift) {
+      if (direction === 'PICKUP' && config.femaleNotFirstPickupNight && seqEmployees.length > 1) {
+        if (seqEmployees[0].gender === 'Female') {
+          const nonFemaleIdx = seqEmployees.findIndex((e) => e.gender !== 'Female');
+          if (nonFemaleIdx > 0) {
+            const [maleStop] = seqEmployees.splice(nonFemaleIdx, 1);
+            seqEmployees.unshift(maleStop);
           }
         }
-        if (nonFemaleIdx >= 0) {
-          const [maleStop] = seqEmployees.splice(nonFemaleIdx, 1);
-          seqEmployees.push(maleStop);
+      }
+      if (direction === 'DROP' && config.femaleNotLastDropNight && seqEmployees.length > 1) {
+        const lastIdx = seqEmployees.length - 1;
+        if (seqEmployees[lastIdx].gender === 'Female') {
+          let nonFemaleIdx = -1;
+          for (let i = lastIdx - 1; i >= 0; i--) {
+            if (seqEmployees[i].gender !== 'Female') {
+              nonFemaleIdx = i;
+              break;
+            }
+          }
+          if (nonFemaleIdx >= 0) {
+            const [maleStop] = seqEmployees.splice(nonFemaleIdx, 1);
+            seqEmployees.push(maleStop);
+          }
         }
       }
     }

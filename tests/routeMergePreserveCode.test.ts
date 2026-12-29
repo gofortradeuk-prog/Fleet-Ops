@@ -341,4 +341,70 @@ describe('Route move & merge code preservation + auto stop sequencing', () => {
       ['PK-DEL-01', 'PK-GGN-02', 'PK-NOI-03']
     );
   });
+
+  it('preserves manual stop order when preserveOrder is true while recalculating sequence, times, distances, and safety warnings', () => {
+    const empNear = makeEmp('e_near', 'Near Emp', 28.41, 77.01);
+    const empFar = makeEmp('e_far', 'Far Emp', 28.55, 77.06);
+    const empFemale: EmployeeRecord = { ...makeEmp('e_fem', 'Female Emp', 28.48, 77.03), gender: 'Female' };
+
+    // Auto-sequencing for PICKUP would put e_far first; preserveOrder must keep [e_near, e_fem, e_far]
+    const manualPickup = sequenceAndMetricsForEmployees({
+      routeId: 'rt_manual_p',
+      routeCode: 'B0900-01',
+      employees: [empNear, empFemale, empFar],
+      site,
+      shift: { ...shift, loginTime: '09:00', nightFlag: false },
+      direction: 'PICKUP',
+      vehicleType: sedan,
+      zonesById,
+      config,
+      preserveOrder: true,
+    });
+
+    assert.deepEqual(
+      manualPickup.stops.map((s) => s.employeeDocId),
+      ['e_near', 'e_fem', 'e_far']
+    );
+    assert.deepEqual(
+      manualPickup.stops.map((s) => s.sequence),
+      [1, 2, 3]
+    );
+    assert.ok(manualPickup.totalKm > 0, 'Expected recalculated totalKm > 0');
+    assert.ok(manualPickup.stops[0].plannedTime < manualPickup.stops[1].plannedTime);
+    assert.ok(manualPickup.stops[1].plannedTime < manualPickup.stops[2].plannedTime);
+
+    // For night DROP with femaleLastDropGuard, auto-sequencing would move the female away from last drop;
+    // preserveOrder must keep manual order [e_far, e_near, e_fem] and raise a safety warning.
+    const nightSite: SiteRecord = {
+      ...site,
+      rules: { ...site.rules, femaleLastDropGuard: true },
+    };
+    const manualNightDrop = sequenceAndMetricsForEmployees({
+      routeId: 'rt_manual_d',
+      routeCode: 'B2300-01',
+      employees: [empFar, empNear, empFemale],
+      site: nightSite,
+      shift: { ...shift, logoutTime: '23:00', nightFlag: true },
+      direction: 'DROP',
+      vehicleType: sedan,
+      zonesById,
+      config,
+      preserveOrder: true,
+    });
+
+    assert.deepEqual(
+      manualNightDrop.stops.map((s) => s.employeeDocId),
+      ['e_far', 'e_near', 'e_fem']
+    );
+    assert.deepEqual(
+      manualNightDrop.stops.map((s) => s.sequence),
+      [1, 2, 3]
+    );
+    assert.ok(manualNightDrop.totalKm > 0, 'Expected recalculated night DROP totalKm > 0');
+    assert.ok(
+      manualNightDrop.safetyWarnings.length > 0,
+      'Expected safety warning when manual night drop places female employee last'
+    );
+  });
 });
+
