@@ -112,6 +112,8 @@ export const SitesZonesPage: React.FC = () => {
   const [lookupPincode, setLookupPincode] = useState('');
   const [lookupArea, setLookupArea] = useState('');
   const [addingNcrZones, setAddingNcrZones] = useState(false);
+  const [viewingZone, setViewingZone] = useState<ZoneRecord | null>(null);
+  const [viewingZoneSearch, setViewingZoneSearch] = useState('');
 
   const loadAll = useCallback(async () => {
     if (!userProfile) return;
@@ -500,7 +502,7 @@ export const SitesZonesPage: React.FC = () => {
                       <span>{spec.name}</span>
                       {match && (
                         <span className="text-[11px] tabular-nums text-emerald-700">
-                          · {(match.pincodes || []).length} pin
+                          · {(match.pincodes || []).length} pin · {(match.areas || []).length} areas
                         </span>
                       )}
                     </span>
@@ -834,12 +836,26 @@ export const SitesZonesPage: React.FC = () => {
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-3 text-xs text-slate-600 max-w-[260px]">
-                          <div className="font-mono truncate">
-                            {(z.pincodes || []).join(', ') || 'No pincodes'}
+                        <td className="px-3 py-3 text-xs text-slate-600 max-w-[280px]">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-800 tabular-nums">
+                              {(z.pincodes || []).length} pin · {(z.areas || []).length} areas
+                            </span>
+                            {((z.pincodes || []).length > 0 || (z.areas || []).length > 0) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setViewingZone(z);
+                                  setViewingZoneSearch('');
+                                }}
+                                className="text-[11px] font-medium text-teal-700 hover:underline whitespace-nowrap"
+                              >
+                                View all
+                              </button>
+                            )}
                           </div>
-                          <div className="text-slate-400 truncate">
-                            {(z.areas || []).join(', ') || 'No areas'}
+                          <div className="font-mono truncate text-[11px] text-slate-500">
+                            {(z.pincodes || []).join(', ') || 'No pincodes'}
                           </div>
                         </td>
                         <td className="px-3 py-3 text-xs font-medium">
@@ -1384,6 +1400,79 @@ export const SitesZonesPage: React.FC = () => {
           }
         }}
       />
+      {viewingZone && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-start justify-between border-b border-slate-200 px-6 py-4">
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-900">
+                  {viewingZone.name} (<span className="font-mono">{viewingZone.code}</span>)
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                  {(viewingZone.pincodes || []).length} unique pincodes ·{' '}
+                  {(viewingZone.areas || []).length} unique areas / post offices
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingZone(null)}
+                className="rounded-lg px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+              >
+                Close
+              </button>
+            </div>
+            <div className="border-b border-slate-100 px-6 py-3">
+              <input
+                type="text"
+                value={viewingZoneSearch}
+                onChange={(e) => setViewingZoneSearch(e.target.value)}
+                placeholder="Search pincode or area…"
+                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+              />
+            </div>
+            <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+              <div>
+                <h3 className="mb-2 text-xs font-semibold text-slate-800">Pincodes</h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {(viewingZone.pincodes || [])
+                    .filter(
+                      (p) =>
+                        !viewingZoneSearch.trim() ||
+                        p.toLowerCase().includes(viewingZoneSearch.trim().toLowerCase())
+                    )
+                    .map((p) => (
+                      <span
+                        key={p}
+                        className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-800"
+                      >
+                        {p}
+                      </span>
+                    ))}
+                </div>
+              </div>
+              <div>
+                <h3 className="mb-2 text-xs font-semibold text-slate-800">Areas / Post Offices</h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {(viewingZone.areas || [])
+                    .filter(
+                      (a) =>
+                        !viewingZoneSearch.trim() ||
+                        a.toLowerCase().includes(viewingZoneSearch.trim().toLowerCase())
+                    )
+                    .map((a) => (
+                      <span
+                        key={a}
+                        className="rounded border border-teal-100 bg-teal-50/70 px-2 py-0.5 text-[11px] text-teal-900"
+                      >
+                        {a}
+                      </span>
+                    ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

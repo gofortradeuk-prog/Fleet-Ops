@@ -20,12 +20,14 @@ import {
 import { CompanyBillingSettingsCard } from '../../components/billing/CompanyBillingSettingsCard';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { ComplianceDocTypesManager } from '../../components/compliance/ComplianceDocTypesManager';
+import { DataResetCentrePanel } from '../../components/settings/DataResetCentrePanel';
 import { DefaultLocationSettingsCard } from '../../components/settings/DefaultLocationSettingsCard';
 import { DemoDataPanel } from '../../components/settings/DemoDataPanel';
 import { NotificationsSettingsTab } from '../../components/settings/NotificationsSettingsTab';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { usePermission } from '../../hooks/usePermission';
+import { DETOUR_BILLING_ORIGIN } from '../../lib/detourDistance';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
 import { buildDefaultRosterConfig } from '../../lib/rosterEngine';
 import { listComplianceDocTypes } from '../../services/compliance.service';
@@ -54,7 +56,7 @@ import {
   type VendorAllocationRule,
 } from '../../types/roster';
 
-type SettingsTabKey = 'company' | 'doctypes' | 'roster' | 'maps' | 'notifications' | 'demo';
+type SettingsTabKey = 'company' | 'doctypes' | 'roster' | 'maps' | 'notifications' | 'demo' | 'reset';
 const ENV_MAPS_KEY = getEnvMapsApiKey();
 
 export const SettingsPage: React.FC = () => {
@@ -74,7 +76,7 @@ export const SettingsPage: React.FC = () => {
 
   const rawTab = (searchParams.get('tab') || 'roster') as SettingsTabKey;
   const allowedTabs: SettingsTabKey[] = isSuperAdmin
-    ? ['company', 'doctypes', 'roster', 'maps', 'notifications', 'demo']
+    ? ['company', 'doctypes', 'roster', 'maps', 'notifications', 'demo', 'reset']
     : ['company', 'doctypes', 'roster', 'maps', 'notifications'];
   const activeTab: SettingsTabKey = allowedTabs.includes(rawTab)
     ? rawTab
@@ -504,7 +506,10 @@ export const SettingsPage: React.FC = () => {
           { key: 'maps' as const, label: 'Maps & GPS Retention', icon: Navigation },
           { key: 'notifications' as const, label: 'Notifications & Templates', icon: Bell },
           ...(isSuperAdmin
-            ? [{ key: 'demo' as const, label: 'Demo Data', icon: Database }]
+            ? [
+                { key: 'demo' as const, label: 'Demo Data', icon: Database },
+                { key: 'reset' as const, label: 'Data Reset Centre', icon: Trash2 },
+              ]
             : []),
         ].map((tab) => {
           const Icon = tab.icon;
@@ -557,6 +562,8 @@ export const SettingsPage: React.FC = () => {
       )}
 
       {activeTab === 'demo' && isSuperAdmin && <DemoDataPanel />}
+
+      {activeTab === 'reset' && isSuperAdmin && <DataResetCentrePanel />}
 
       {activeTab === 'maps' && (
         <div className="space-y-6">
@@ -970,6 +977,16 @@ export const SettingsPage: React.FC = () => {
                 </span>
               </span>
             </label>
+
+            <div className="rounded-lg border border-teal-100 bg-teal-50/60 px-3.5 py-2.5 text-xs text-slate-700">
+              <p className="font-semibold text-teal-900">
+                Designated DETOUR Billing Location (Pickup &amp; Drop Official Basis)
+              </p>
+              <p className="mt-0.5 text-slate-700">{DETOUR_BILLING_ORIGIN.address}</p>
+              <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                Lat {DETOUR_BILLING_ORIGIN.lat}, Lng {DETOUR_BILLING_ORIGIN.lng} · Same methodology applied symmetrically to both pickup (stop → Academy) and drop-off (Academy → stop) distances.
+              </p>
+            </div>
           </div>
 
           {/* Guard Route Allocation Rules */}

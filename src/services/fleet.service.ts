@@ -12,6 +12,12 @@ import {
 import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
 import { db, storage } from '../config/firebase';
 import { buildCreateAuditFields, buildUpdateAuditFields, writeAuditLog } from '../lib/auditFields';
+import {
+  buildManualDriverCompliancePatch,
+  buildManualVehicleCompliancePatch,
+  evaluateDriverCompliance,
+  evaluateVehicleCompliance,
+} from '../lib/fleetCompliance';
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
 import { listVehicleTypes } from './masters.service';
 import {
@@ -22,6 +28,13 @@ import {
 import type { ClientRecord, UserRecord, VendorRecord } from '../types/auth';
 import type { FuelType, VehicleTypeRecord, ZoneRecord } from '../types/masters';
 import type { VendorDocumentRecord } from '../types/vendor';
+
+export {
+  buildManualDriverCompliancePatch,
+  buildManualVehicleCompliancePatch,
+  evaluateDriverCompliance,
+  evaluateVehicleCompliance,
+};
 import {
   DRIVER_MANDATORY_DOC_TYPES,
   VEHICLE_MANDATORY_DOC_TYPES,
@@ -70,241 +83,7 @@ export function getPlusDaysIso(days: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// COMPLIANCE & ALLOCATABILITY ENGINE (Strict Roster Protection)
-// ---------------------------------------------------------------------------
-export function evaluateVehicleCompliance(
-  vehicle: Pick<VehicleRecord, 'id' | 'status' | 'complianceStatus'>,
-  documents: VendorDocumentRecord[],
-  todayIso: string = getTodayIso()
-): FleetComplianceEvaluation {
-  const soonIso = getPlusDaysIso(30);
-  const entityDocs = documents.filter(
-    (d) => d.entityType === 'vehicle' && d.entityId === vehicle.id && !d.isDeleted
-  );
-
-  const latestByType = new Map<string, VendorDocumentRecord>();
-  for (const d of entityDocs) {
-    const existing = latestByType.get(d.docType);
-    if (!existing || (d.version || 0) > (existing.version || 0)) {
-      latestByType.set(d.docType, d);
-    }
-  }
-
-  const expiredDocTypes: string[] = [];
-  const expiringSoonDocTypes: string[] = [];
-  const rejectedDocTypes: string[] = [];
-  const missingMandatoryTypes: string[] = [];
-  let verifiedMandatoryCount = 0;
-
-  for (const mType of VEHICLE_MANDATORY_DOC_TYPES) {
-    const latest = latestByType.get(mType);
-    if (!latest) {
-      missingMandatoryTypes.push(mType);
-      continue;
-    }
-    if (latest.status === 'Expired' || (latest.expiryDate && latest.expiryDate < todayIso)) {
-      expiredDocTypes.push(mType);
-    } else if (latest.status === 'Rejected') {
-      rejectedDocTypes.push(mType);
-    } else {
-      if (latest.status === 'Verified' || latest.status === 'Approved') verifiedMandatoryCount++;
-      if (latest.expiryDate && latest.expiryDate >= todayIso && latest.expiryDate <= soonIso) {
-        expiringSoonDocTypes.push(mType);
-      }
-    }
-  }
-
-  // Also check any optional uploaded doc for expiry
-  for (const [docType, latest] of latestByType.entries()) {
-    if (VEHICLE_MANDATORY_DOC_TYPES.includes(docType as (typeof VEHICLE_MANDATORY_DOC_TYPES)[number])) {
-      continue;
-    }
-    if (
-      (latest.status === 'Expired' || (latest.expiryDate && latest.expiryDate < todayIso)) &&
-      !expiredDocTypes.includes(docType)
-    ) {
-      expiredDocTypes.push(docType);
-    } else if (
-      latest.expiryDate &&
-      latest.expiryDate >= todayIso &&
-      latest.expiryDate <= soonIso &&
-      !expiringSoonDocTypes.includes(docType)
-    ) {
-      expiringSoonDocTypes.push(docType);
-    }
-  }
-
-  const blockingReasons: string[] = [];
-  if (vehicle.status !== 'Active') {
-    blockingReasons.push(`Vehicle status is ${vehicle.status}`);
-  }
-  if (expiredDocTypes.length > 0) {
-    blockingReasons.push(`Expired document(s): ${expiredDocTypes.join(', ')}`);
-  }
-  if (rejectedDocTypes.length > 0) {
-    blockingReasons.push(`Rejected document(s): ${rejectedDocTypes.join(', ')}`);
-  }
-  if (vehicle.complianceStatus === 'Pending Compliance') {
-    blockingReasons.push('Marked Pending Compliance');
-  }
-
-  let complianceStatus: FleetComplianceStatus = vehicle.complianceStatus || 'Compliant';
-  if (expiredDocTypes.length > 0) {
-    complianceStatus = 'Expired Docs';
-  } else if (rejectedDocTypes.length > 0) {
-    complianceStatus = 'Non-Compliant';
-  } else if (vehicle.complianceStatus === 'Pending Compliance') {
-    complianceStatus = 'Pending Compliance';
-  } else {
-    complianceStatus = 'Compliant';
-  }
-
-  const allocatable =
-    vehicle.status === 'Active' &&
-    complianceStatus === 'Compliant' &&
-    expiredDocTypes.length === 0 &&
-    rejectedDocTypes.length === 0;
-
-  return {
-    complianceStatus,
-    allocatable,
-    blockingReasons,
-    expiredDocTypes,
-    expiringSoonDocTypes,
-    rejectedDocTypes,
-    verifiedMandatoryCount,
-    requiredMandatoryCount: VEHICLE_MANDATORY_DOC_TYPES.length,
-    missingMandatoryTypes,
-  };
-}
-
-export function evaluateDriverCompliance(
-  driver: Pick<
-    DriverRecord,
-    | 'id'
-    | 'status'
-    | 'complianceStatus'
-    | 'licenceExpiry'
-    | 'policeVerificationStatus'
-    | 'backgroundCheckStatus'
-  >,
-  documents: VendorDocumentRecord[],
-  todayIso: string = getTodayIso()
-): FleetComplianceEvaluation {
-  const soonIso = getPlusDaysIso(30);
-  const entityDocs = documents.filter(
-    (d) => d.entityType === 'driver' && d.entityId === driver.id && !d.isDeleted
-  );
-
-  const latestByType = new Map<string, VendorDocumentRecord>();
-  for (const d of entityDocs) {
-    const existing = latestByType.get(d.docType);
-    if (!existing || (d.version || 0) > (existing.version || 0)) {
-      latestByType.set(d.docType, d);
-    }
-  }
-
-  const expiredDocTypes: string[] = [];
-  const expiringSoonDocTypes: string[] = [];
-  const rejectedDocTypes: string[] = [];
-  const missingMandatoryTypes: string[] = [];
-  let verifiedMandatoryCount = 0;
-
-  // Profile-level Driving Licence expiry check
-  if (driver.licenceExpiry && driver.licenceExpiry < todayIso) {
-    expiredDocTypes.push('Driving Licence (Profile)');
-  } else if (
-    driver.licenceExpiry &&
-    driver.licenceExpiry >= todayIso &&
-    driver.licenceExpiry <= soonIso
-  ) {
-    expiringSoonDocTypes.push('Driving Licence');
-  }
-
-  for (const mType of DRIVER_MANDATORY_DOC_TYPES) {
-    const latest = latestByType.get(mType);
-    if (!latest) {
-      missingMandatoryTypes.push(mType);
-      continue;
-    }
-    if (latest.status === 'Expired' || (latest.expiryDate && latest.expiryDate < todayIso)) {
-      if (!expiredDocTypes.includes(mType)) expiredDocTypes.push(mType);
-    } else if (latest.status === 'Rejected') {
-      rejectedDocTypes.push(mType);
-    } else {
-      if (latest.status === 'Verified' || latest.status === 'Approved') verifiedMandatoryCount++;
-      if (
-        latest.expiryDate &&
-        latest.expiryDate >= todayIso &&
-        latest.expiryDate <= soonIso &&
-        !expiringSoonDocTypes.includes(mType)
-      ) {
-        expiringSoonDocTypes.push(mType);
-      }
-    }
-  }
-
-  const blockingReasons: string[] = [];
-  if (driver.status !== 'Active') {
-    blockingReasons.push(`Driver status is ${driver.status}`);
-  }
-  if (expiredDocTypes.length > 0) {
-    blockingReasons.push(`Expired mandatory doc/licence: ${expiredDocTypes.join(', ')}`);
-  }
-  if (rejectedDocTypes.length > 0) {
-    blockingReasons.push(`Rejected document(s): ${rejectedDocTypes.join(', ')}`);
-  }
-  if (
-    driver.policeVerificationStatus === 'Expired' ||
-    driver.policeVerificationStatus === 'Rejected'
-  ) {
-    blockingReasons.push(`Police verification is ${driver.policeVerificationStatus}`);
-  }
-  if (driver.backgroundCheckStatus === 'Failed') {
-    blockingReasons.push('Background check Failed');
-  }
-  if (driver.status === 'Pending Compliance' || driver.complianceStatus === 'Pending Compliance') {
-    if (!blockingReasons.includes('Driver status is Pending Compliance')) {
-      blockingReasons.push('Marked Pending Compliance');
-    }
-  }
-
-  let complianceStatus: FleetComplianceStatus = driver.complianceStatus || 'Compliant';
-  if (expiredDocTypes.length > 0 || driver.policeVerificationStatus === 'Expired') {
-    complianceStatus = 'Expired Docs';
-  } else if (
-    rejectedDocTypes.length > 0 ||
-    driver.policeVerificationStatus === 'Rejected' ||
-    driver.backgroundCheckStatus === 'Failed'
-  ) {
-    complianceStatus = 'Non-Compliant';
-  } else if (
-    driver.status === 'Pending Compliance' ||
-    driver.complianceStatus === 'Pending Compliance'
-  ) {
-    complianceStatus = 'Pending Compliance';
-  } else {
-    complianceStatus = 'Compliant';
-  }
-
-  const allocatable =
-    driver.status === 'Active' &&
-    complianceStatus === 'Compliant' &&
-    expiredDocTypes.length === 0 &&
-    rejectedDocTypes.length === 0;
-
-  return {
-    complianceStatus,
-    allocatable,
-    blockingReasons,
-    expiredDocTypes,
-    expiringSoonDocTypes,
-    rejectedDocTypes,
-    verifiedMandatoryCount,
-    requiredMandatoryCount: DRIVER_MANDATORY_DOC_TYPES.length,
-    missingMandatoryTypes,
-  };
-}
+// Compliance & allocatability engine is implemented in ../lib/fleetCompliance and re-exported above.
 
 export function isAssetAvailableOnDate(
   blocks: FleetAvailabilityRecord[],
@@ -929,6 +708,7 @@ export async function saveVehicle(
       id,
       status: input.status,
       complianceStatus: input.complianceStatus,
+      manualCompliant: context.editingVehicle?.manualCompliant,
     },
     context.documents
   );
@@ -962,6 +742,9 @@ export async function saveVehicle(
     lastPhoneLocation: context.editingVehicle?.lastPhoneLocation ?? null,
     complianceStatus: evalResult.complianceStatus,
     allocatable: evalResult.allocatable,
+    ...(typeof context.editingVehicle?.manualCompliant === 'boolean'
+      ? { manualCompliant: context.editingVehicle.manualCompliant }
+      : {}),
     notes: (input.notes ?? '').trim().slice(0, 500),
   };
 
@@ -1237,6 +1020,7 @@ export async function saveDriver(
       status: input.status,
       complianceStatus:
         input.status === 'Pending Compliance' ? 'Pending Compliance' : 'Compliant',
+      manualCompliant: context.editingDriver?.manualCompliant,
       licenceExpiry: input.licenceExpiry,
       policeVerificationStatus: input.policeVerificationStatus,
       backgroundCheckStatus: input.backgroundCheckStatus,
@@ -1276,6 +1060,9 @@ export async function saveDriver(
     currentDutyDate: context.editingDriver?.currentDutyDate ?? null,
     complianceStatus: evalResult.complianceStatus,
     allocatable: evalResult.allocatable,
+    ...(typeof context.editingDriver?.manualCompliant === 'boolean'
+      ? { manualCompliant: context.editingDriver.manualCompliant }
+      : {}),
     performance: context.editingDriver?.performance ?? {
       tripsDone: 0,
       onTimePct: null,
@@ -1896,3 +1683,94 @@ export async function bulkImportDrivers(
   });
   return payloads.length;
 }
+
+// ---------------------------------------------------------------------------
+// MANUAL COMPLIANCE CHECK / UNCHECK (Single & Bulk, chunked at 400 ops)
+// ---------------------------------------------------------------------------
+
+const COMPLIANCE_BATCH_CHUNK = 400;
+
+export async function bulkSetVehicleCompliance(
+  actorUid: string,
+  vehicles: VehicleRecord[],
+  compliant: boolean
+): Promise<number> {
+  const targets = vehicles.filter((v) => !v.isDeleted);
+  if (targets.length === 0) return 0;
+
+  for (let i = 0; i < targets.length; i += COMPLIANCE_BATCH_CHUNK) {
+    const chunk = targets.slice(i, i + COMPLIANCE_BATCH_CHUNK);
+    const batch = writeBatch(db);
+    for (const v of chunk) {
+      const patch = buildManualVehicleCompliancePatch(v, compliant);
+      batch.update(doc(db, 'vehicles', v.id), {
+        ...patch,
+        ...buildUpdateAuditFields(actorUid),
+      });
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'vehicles');
+    }
+  }
+
+  await writeAuditLog({
+    userId: actorUid,
+    action: compliant
+      ? 'VEHICLES_COMPLIANCE_MARKED_COMPLIANT'
+      : 'VEHICLES_COMPLIANCE_MARKED_NON_COMPLIANT',
+    entity: 'vehicles',
+    entityId: targets.length === 1 ? targets[0].id : 'bulk',
+    after: {
+      count: targets.length,
+      manualCompliant: compliant,
+      vehicleIds: targets.slice(0, 50).map((v) => v.id),
+    },
+  });
+
+  return targets.length;
+}
+
+export async function bulkSetDriverCompliance(
+  actorUid: string,
+  drivers: DriverRecord[],
+  compliant: boolean
+): Promise<number> {
+  const targets = drivers.filter((d) => !d.isDeleted);
+  if (targets.length === 0) return 0;
+
+  for (let i = 0; i < targets.length; i += COMPLIANCE_BATCH_CHUNK) {
+    const chunk = targets.slice(i, i + COMPLIANCE_BATCH_CHUNK);
+    const batch = writeBatch(db);
+    for (const d of chunk) {
+      const patch = buildManualDriverCompliancePatch(d, compliant);
+      batch.update(doc(db, 'drivers', d.id), {
+        ...patch,
+        ...buildUpdateAuditFields(actorUid),
+      });
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'drivers');
+    }
+  }
+
+  await writeAuditLog({
+    userId: actorUid,
+    action: compliant
+      ? 'DRIVERS_COMPLIANCE_MARKED_COMPLIANT'
+      : 'DRIVERS_COMPLIANCE_MARKED_NON_COMPLIANT',
+    entity: 'drivers',
+    entityId: targets.length === 1 ? targets[0].id : 'bulk',
+    after: {
+      count: targets.length,
+      manualCompliant: compliant,
+      driverIds: targets.slice(0, 50).map((d) => d.id),
+    },
+  });
+
+  return targets.length;
+}
+

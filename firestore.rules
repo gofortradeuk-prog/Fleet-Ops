@@ -142,6 +142,33 @@ service cloud.firestore {
       return isCallerActive() && callerDoc().role == 'SUPER_ADMIN';
     }
 
+    function isResetModeDocActive(d) {
+      return d.get('goLiveLocked', false) != true
+        && d.get('enabledUntil', null) is timestamp
+        && d.enabledUntil > request.time;
+    }
+
+    function isResetActive() {
+      let rp = /databases/$(database)/documents/settings/resetMode;
+      return isSuperAdmin() && exists(rp) && isResetModeDocActive(get(rp).data);
+    }
+
+    function isValidLocationSetting(d) {
+      let ks = ['id', 'defaultCity', 'isActive', 'isDeleted', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'];
+      return d.keys().hasAll(ks) && d.keys().hasOnly(ks)
+        && d.id == 'location'
+        && d.defaultCity in ['DELHI', 'GURUGRAM', 'NOIDA', 'FARIDABAD']
+        && d.isActive is bool && d.isDeleted is bool;
+    }
+
+    function isUnbilledRecord(d) {
+      return d.get('billingStatus', '') != 'Billed'
+        && d.get('billedClientInvoiceId', null) == null
+        && d.get('billedVendorInvoiceId', null) == null
+        && d.get('billedSubVendorInvoiceId', null) == null
+        && d.get('invoiceId', null) == null;
+    }
+
     function isPlatformAdmin() {
       return isCallerActive()
         && callerDoc().orgType == 'platform'
@@ -304,7 +331,7 @@ service cloud.firestore {
         && data.permissions is map
         && data.permissions.size() <= 32
         && data.status in ['active', 'inactive']
-        && (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 512))
+        && (data.get('photoUrl', null) == null || (data.photoUrl is string && data.photoUrl.size() <= 512))
         && data.isActive is bool
         && data.isDeleted is bool
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
@@ -477,9 +504,10 @@ service cloud.firestore {
       allow get: if isValidId(settingId)
         && (
           settingId == 'driverApp'
+          || (settingId == 'resetMode' && isSuperAdmin())
           || (isSignedIn() && settingId == 'integrations')
           || (isCallerActive() && settingId in ['notificationTemplates', 'company', 'location'])
-          || (isVerifiedUser() && (settingId == 'bootstrap' || hasModulePermission('settings', 'view') || (settingId == 'company' && hasModulePermission('billing', 'view'))))
+          || (isVerifiedUser() && settingId != 'resetMode' && (settingId == 'bootstrap' || hasModulePermission('settings', 'view') || (settingId == 'company' && hasModulePermission('billing', 'view'))))
         );
 
       allow list: if isCallerActive() && hasModulePermission('settings', 'view');
@@ -492,26 +520,8 @@ service cloud.firestore {
             settingId == 'bootstrap'
             && !exists(/databases/$(database)/documents/settings/bootstrap)
             && existsAfter(userDocPath(callerEmail()))
-            && incoming().keys().hasAll([
-              'bootstrappedBy',
-              'bootstrappedEmail',
-              'isActive',
-              'isDeleted',
-              'createdBy',
-              'updatedBy',
-              'createdAt',
-              'updatedAt'
-            ])
-            && incoming().keys().hasOnly([
-              'bootstrappedBy',
-              'bootstrappedEmail',
-              'isActive',
-              'isDeleted',
-              'createdBy',
-              'updatedBy',
-              'createdAt',
-              'updatedAt'
-            ])
+            && incoming().keys().hasAll(['bootstrappedBy', 'bootstrappedEmail', 'isActive', 'isDeleted', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
+            && incoming().keys().hasOnly(['bootstrappedBy', 'bootstrappedEmail', 'isActive', 'isDeleted', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
             && incoming().bootstrappedBy == request.auth.uid
             && incoming().bootstrappedEmail == callerEmail()
             && incoming().isActive == true
@@ -521,81 +531,22 @@ service cloud.firestore {
             settingId == 'driverApp'
             && isCallerActive()
             && (hasModulePermission('settings', 'edit') || hasModulePermission('roster', 'edit'))
-            && incoming().keys().hasOnly([
-              'enableDriverPhoneOtp',
-              'isActive',
-              'isDeleted',
-              'createdBy',
-              'updatedBy',
-              'createdAt',
-              'updatedAt'
-            ])
+            && incoming().keys().hasOnly(['enableDriverPhoneOtp', 'isActive', 'isDeleted', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
             && incoming().enableDriverPhoneOtp is bool
           )
-          || (
-            settingId == 'location'
-            && isCallerActive()
-            && isPlatformAdmin()
-            && incoming().keys().hasAll([
-              'id',
-              'defaultCity',
-              'isActive',
-              'isDeleted',
-              'createdBy',
-              'updatedBy',
-              'createdAt',
-              'updatedAt'
-            ])
-            && incoming().keys().hasOnly([
-              'id',
-              'defaultCity',
-              'isActive',
-              'isDeleted',
-              'createdBy',
-              'updatedBy',
-              'createdAt',
-              'updatedAt'
-            ])
-            && incoming().id == 'location'
-            && incoming().defaultCity in ['DELHI', 'GURUGRAM', 'NOIDA', 'FARIDABAD']
-            && incoming().isActive is bool
-            && incoming().isDeleted is bool
-          )
-          || (settingId != 'bootstrap' && settingId != 'driverApp' && settingId != 'location' && (hasModulePermission('settings', 'edit') || (settingId == 'company' && (hasModulePermission('billing', 'edit') || hasModulePermission('billing', 'approve')))))
+          || (settingId == 'location' && isCallerActive() && isPlatformAdmin() && isValidLocationSetting(incoming()))
+          || (settingId == 'resetMode' && isSuperAdmin() && incoming().get('goLiveLocked', false) is bool)
+          || (!(settingId in ['bootstrap', 'driverApp', 'location', 'resetMode']) && (hasModulePermission('settings', 'edit') || (settingId == 'company' && (hasModulePermission('billing', 'edit') || hasModulePermission('billing', 'approve')))))
         );
 
       allow update: if isCallerActive()
         && isValidId(settingId)
         && settingId != 'bootstrap'
         && (
-          (settingId == 'location'
-              && isPlatformAdmin()
-              && incoming().keys().hasAll([
-                'id',
-                'defaultCity',
-                'isActive',
-                'isDeleted',
-                'createdBy',
-                'updatedBy',
-                'createdAt',
-                'updatedAt'
-              ])
-              && incoming().keys().hasOnly([
-                'id',
-                'defaultCity',
-                'isActive',
-                'isDeleted',
-                'createdBy',
-                'updatedBy',
-                'createdAt',
-                'updatedAt'
-              ])
-              && incoming().id == 'location'
-              && incoming().defaultCity in ['DELHI', 'GURUGRAM', 'NOIDA', 'FARIDABAD']
-              && incoming().isActive is bool
-              && incoming().isDeleted is bool)
-          || (settingId != 'location' && hasModulePermission('settings', 'edit'))
-          || (settingId == 'company' && (hasModulePermission('billing', 'edit') || hasModulePermission('billing', 'approve')))
+          (settingId == 'location' && isPlatformAdmin() && isValidLocationSetting(incoming()) && isUpdateAudit())
+          || (settingId == 'resetMode' && isSuperAdmin() && incoming().get('goLiveLocked', false) is bool)
+          || (!(settingId in ['location', 'resetMode']) && hasModulePermission('settings', 'edit') && isUpdateAudit())
+          || (settingId == 'company' && (hasModulePermission('billing', 'edit') || hasModulePermission('billing', 'approve')) && isUpdateAudit())
           || (settingId == 'driverApp'
               && hasModulePermission('roster', 'edit')
               && incoming().keys().hasOnly([
@@ -607,9 +558,9 @@ service cloud.firestore {
                 'createdAt',
                 'updatedAt'
               ])
-              && incoming().enableDriverPhoneOtp is bool)
-        )
-        && isUpdateAudit();
+              && incoming().enableDriverPhoneOtp is bool
+              && isUpdateAudit())
+        );
 
       allow delete: if false;
     }
@@ -663,8 +614,8 @@ service cloud.firestore {
         && (!('paymentTerms' in data) || (data.paymentTerms is string && data.paymentTerms.size() <= 64))
         && (!('paymentTermsDays' in data) || (data.paymentTermsDays is number && data.paymentTermsDays >= 0 && data.paymentTermsDays <= 365))
         && (!('invoicePrefix' in data) || (data.invoicePrefix is string && data.invoicePrefix.size() <= 16))
-        && (!('logoUrl' in data) || data.logoUrl == null || (data.logoUrl is string && data.logoUrl.size() <= 512))
-        && (!('city' in data) || data.city == null || data.city in ['DELHI', 'GURUGRAM', 'NOIDA', 'FARIDABAD'])
+        && (data.get('logoUrl', null) == null || (data.logoUrl is string && data.logoUrl.size() <= 512))
+        && (data.get('city', null) == null || data.city in ['DELHI', 'GURUGRAM', 'NOIDA', 'FARIDABAD'])
         && data.status in ['active', 'inactive']
         && data.isActive is bool
         && data.isDeleted is bool;
@@ -698,7 +649,7 @@ service cloud.firestore {
           || (hasPerm('clients', 'delete') && isStatusToggleOnly())
         );
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     // -------------------------------------------------------------------------
@@ -780,7 +731,7 @@ service cloud.firestore {
         )
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId));
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     // -------------------------------------------------------------------------
@@ -837,7 +788,7 @@ service cloud.firestore {
         && (!('pricingModel' in data) || data.pricingModel in ['SITE_TO_ZONE', 'ZONE_TO_ZONE'])
         && (!('guardMandatory' in data) || data.guardMandatory is bool)
         && (!('autoCreated' in data) || data.autoCreated is bool)
-        && (!('importBatchId' in data) || data.importBatchId == null || (data.importBatchId is string && data.importBatchId.size() <= 128))
+        && (data.get('importBatchId', null) == null || (data.importBatchId is string && data.importBatchId.size() <= 128))
         && data.status in ['active', 'inactive']
         && data.isActive is bool
         && data.isDeleted is bool;
@@ -867,7 +818,7 @@ service cloud.firestore {
         )
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId));
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     // -------------------------------------------------------------------------
@@ -922,7 +873,7 @@ service cloud.firestore {
         && data.days is list && data.days.size() <= 7
         && data.bufferMinutes is number && data.bufferMinutes >= 0 && data.bufferMinutes <= 240
         && (!('autoCreated' in data) || data.autoCreated is bool)
-        && (!('importBatchId' in data) || data.importBatchId == null || (data.importBatchId is string && data.importBatchId.size() <= 128))
+        && (data.get('importBatchId', null) == null || (data.importBatchId is string && data.importBatchId.size() <= 128))
         && data.status in ['active', 'inactive']
         && data.isActive is bool
         && data.isDeleted is bool;
@@ -953,7 +904,7 @@ service cloud.firestore {
         )
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId));
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     // -------------------------------------------------------------------------
@@ -1037,7 +988,7 @@ service cloud.firestore {
           || (hasPerm('sitesZones', 'delete') && isStatusToggleOnly())
         );
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     // -------------------------------------------------------------------------
@@ -1172,7 +1123,7 @@ service cloud.firestore {
               ))
         );
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     // -------------------------------------------------------------------------
@@ -1231,7 +1182,7 @@ service cloud.firestore {
         && (!('entityLabel' in data) || (data.entityLabel is string && data.entityLabel.size() <= 160))
         && isValidId(data.ownerVendorId)
         && (data.parentVendorId == null || isValidId(data.parentVendorId))
-        && (!('docTypeId' in data) || data.docTypeId == null || isValidId(data.docTypeId))
+        && (data.get('docTypeId', null) == null || isValidId(data.docTypeId))
         && data.docType is string && data.docType.size() >= 2 && data.docType.size() <= 80
         && (!('docNumber' in data) || (data.docNumber is string && data.docNumber.size() <= 64))
         && (!('issueDate' in data) || (data.issueDate is string && data.issueDate.size() <= 32))
@@ -1242,9 +1193,9 @@ service cloud.firestore {
         && (!('fileSizeBytes' in data) || (data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 5242880))
         && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 512))
         && data.status in ['Uploaded', 'Under Review', 'Approved', 'Rejected', 'Expired', 'Pending', 'Verified']
-        && (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
-        && (!('reviewedAt' in data) || data.reviewedAt == null || (data.reviewedAt is string && data.reviewedAt.size() <= 64))
-        && (!('rejectReason' in data) || data.rejectReason == null || (data.rejectReason is string && data.rejectReason.size() <= 300))
+        && (data.get('reviewedBy', null) == null || (data.reviewedBy is string && data.reviewedBy.size() <= 128))
+        && (data.get('reviewedAt', null) == null || (data.reviewedAt is string && data.reviewedAt.size() <= 64))
+        && (data.get('rejectReason', null) == null || (data.rejectReason is string && data.rejectReason.size() <= 300))
         && data.version is number && data.version >= 1 && data.version <= 1000
         && data.isActive is bool
         && data.isDeleted is bool;
@@ -1363,7 +1314,7 @@ service cloud.firestore {
                   || hasPerm('guards', 'edit')))
         );
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     // -------------------------------------------------------------------------
@@ -1524,7 +1475,7 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
         && data.type in ['CLIENT', 'VENDOR', 'SUB_VENDOR']
         && isValidId(data.partyId)
-        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (data.get('parentVendorId', null) == null || isValidId(data.parentVendorId))
         && data.clientIds is list && data.clientIds.size() <= 100
         && data.version is number && data.version >= 1
         && data.effectiveFrom is string && data.effectiveFrom.size() >= 8 && data.effectiveFrom.size() <= 32
@@ -1532,7 +1483,7 @@ service cloud.firestore {
         && data.status in ['Draft', 'Active', 'Expired', 'Archived', 'active', 'inactive']
         && (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 500))
         && (!('billingModel' in data) || data.billingModel in ['PER_TRIP_ZONE', 'MONTHLY_FIXED_PACKAGE'])
-        && (!('monthlyPackage' in data) || data.monthlyPackage == null || (data.monthlyPackage is map && data.monthlyPackage.size() <= 6))
+        && (data.get('monthlyPackage', null) == null || (data.monthlyPackage is map && data.monthlyPackage.size() <= 6))
         && (!('pricingMode' in data) || data.pricingMode in ['ZONE_FIXED', 'DISTANCE_SLAB'])
         && (!('distanceSlabs' in data) || (data.distanceSlabs is list && data.distanceSlabs.size() <= 50))
         && (!('extraPerKm' in data) || (data.extraPerKm is number && data.extraPerKm >= 0))
@@ -1601,7 +1552,7 @@ service cloud.firestore {
               && existing().parentVendorId == callerDoc().orgId)
         );
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     // -------------------------------------------------------------------------
@@ -1666,6 +1617,7 @@ service cloud.firestore {
           'lastPhoneLocation',
           'complianceStatus',
           'allocatable',
+          'manualCompliant',
           'notes',
           'isActive',
           'isDeleted',
@@ -1679,23 +1631,24 @@ service cloud.firestore {
         && isValidId(data.vehicleTypeId)
         && (!('make' in data) || (data.make is string && data.make.size() <= 60))
         && (!('model' in data) || (data.model is string && data.model.size() <= 60))
-        && (!('year' in data) || data.year == null || (data.year is number && data.year >= 1990 && data.year <= 2050))
+        && (data.get('year', null) == null || (data.year is number && data.year >= 1990 && data.year <= 2050))
         && data.fuelType in ['PETROL', 'DIESEL', 'CNG', 'EV', 'HYBRID']
         && data.seatingCapacity is number && data.seatingCapacity >= 1 && data.seatingCapacity <= 80
         && (!('colour' in data) || (data.colour is string && data.colour.size() <= 40))
         && isValidId(data.ownerVendorId)
-        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (data.get('parentVendorId', null) == null || isValidId(data.parentVendorId))
         && (!('gpsDeviceId' in data) || (data.gpsDeviceId is string && data.gpsDeviceId.size() <= 64))
         && data.status in ['Active', 'Under Maintenance', 'Inactive', 'Blocked']
         && (!('assignedClientIds' in data) || (data.assignedClientIds is list && data.assignedClientIds.size() <= 100))
         && (!('assignedZoneIds' in data) || (data.assignedZoneIds is list && data.assignedZoneIds.size() <= 200))
-        && (!('defaultDriverId' in data) || data.defaultDriverId == null || isValidId(data.defaultDriverId))
-        && (!('currentDutyDriverId' in data) || data.currentDutyDriverId == null || isValidId(data.currentDutyDriverId))
-        && (!('currentDutyDate' in data) || data.currentDutyDate == null || (data.currentDutyDate is string && data.currentDutyDate.size() <= 32))
-        && (!('currentDutyCheckInAt' in data) || data.currentDutyCheckInAt == null || (data.currentDutyCheckInAt is string && data.currentDutyCheckInAt.size() <= 64))
-        && (!('lastPhoneLocation' in data) || data.lastPhoneLocation == null || (data.lastPhoneLocation is map && data.lastPhoneLocation.size() <= 8))
+        && (data.get('defaultDriverId', null) == null || isValidId(data.defaultDriverId))
+        && (data.get('currentDutyDriverId', null) == null || isValidId(data.currentDutyDriverId))
+        && (data.get('currentDutyDate', null) == null || (data.currentDutyDate is string && data.currentDutyDate.size() <= 32))
+        && (data.get('currentDutyCheckInAt', null) == null || (data.currentDutyCheckInAt is string && data.currentDutyCheckInAt.size() <= 64))
+        && (data.get('lastPhoneLocation', null) == null || (data.lastPhoneLocation is map && data.lastPhoneLocation.size() <= 8))
         && data.complianceStatus in ['Compliant', 'Pending Compliance', 'Expired Docs', 'Non-Compliant']
         && data.allocatable is bool
+        && (!('manualCompliant' in data) || data.manualCompliant is bool)
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
         && data.isActive is bool
         && data.isDeleted is bool;
@@ -1754,7 +1707,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     function isValidDriver(data, driverId) {
@@ -1801,6 +1754,7 @@ service cloud.firestore {
           'currentDutyDate',
           'complianceStatus',
           'allocatable',
+          'manualCompliant',
           'trackingConsentAt',
           'performance',
           'notes',
@@ -1819,24 +1773,25 @@ service cloud.firestore {
         && (!('dob' in data) || (data.dob is string && data.dob.size() <= 32))
         && (!('bloodGroup' in data) || (data.bloodGroup is string && data.bloodGroup.size() <= 12))
         && (!('address' in data) || (data.address is string && data.address.size() <= 300))
-        && (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 1024))
-        && data.licenceNo is string && data.licenceNo.size() >= 4 && data.licenceNo.size() <= 40
+        && (data.get('photoUrl', null) == null || (data.photoUrl is string && data.photoUrl.size() <= 1024))
+        && data.licenceNo is string && data.licenceNo.size() <= 40 && (data.licenceNo.size() >= 4 || (data.licenceNo == '' && ((data.status == 'Pending Compliance' && !data.allocatable) || data.get('manualCompliant', false))))
         && (!('licenceType' in data) || (data.licenceType is string && data.licenceType.size() <= 40))
-        && data.licenceExpiry is string && data.licenceExpiry.size() >= 8 && data.licenceExpiry.size() <= 32
+        && data.licenceExpiry is string && data.licenceExpiry.size() <= 32 && (data.licenceExpiry.size() >= 8 || (data.licenceExpiry == '' && ((data.status == 'Pending Compliance' && !data.allocatable) || data.get('manualCompliant', false))))
         && (!('aadhaarLast4' in data) || (data.aadhaarLast4 is string && data.aadhaarLast4.size() <= 4 && data.aadhaarLast4.matches('^([0-9]{4})?$')))
         && (!('policeVerificationStatus' in data) || data.policeVerificationStatus in ['Pending', 'Verified', 'Expired', 'Rejected'])
         && (!('backgroundCheckStatus' in data) || data.backgroundCheckStatus in ['Pending', 'Verified', 'Failed', 'Not Initiated'])
         && (!('badgeNumber' in data) || (data.badgeNumber is string && data.badgeNumber.size() <= 40))
         && isValidId(data.ownerVendorId)
-        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (data.get('parentVendorId', null) == null || isValidId(data.parentVendorId))
         && data.status in ['Active', 'Inactive', 'Blocked', 'Pending Compliance']
         && (!('joiningDate' in data) || (data.joiningDate is string && data.joiningDate.size() <= 32))
-        && (!('defaultVehicleId' in data) || data.defaultVehicleId == null || isValidId(data.defaultVehicleId))
-        && (!('currentDutyVehicleId' in data) || data.currentDutyVehicleId == null || isValidId(data.currentDutyVehicleId))
-        && (!('currentDutyDate' in data) || data.currentDutyDate == null || (data.currentDutyDate is string && data.currentDutyDate.size() <= 32))
+        && (data.get('defaultVehicleId', null) == null || isValidId(data.defaultVehicleId))
+        && (data.get('currentDutyVehicleId', null) == null || isValidId(data.currentDutyVehicleId))
+        && (data.get('currentDutyDate', null) == null || (data.currentDutyDate is string && data.currentDutyDate.size() <= 32))
         && data.complianceStatus in ['Compliant', 'Pending Compliance', 'Expired Docs', 'Non-Compliant']
         && data.allocatable is bool
-        && (!('trackingConsentAt' in data) || data.trackingConsentAt == null || (data.trackingConsentAt is string && data.trackingConsentAt.size() <= 64))
+        && (!('manualCompliant' in data) || data.manualCompliant is bool)
+        && (data.get('trackingConsentAt', null) == null || (data.trackingConsentAt is string && data.trackingConsentAt.size() <= 64))
         && (!('performance' in data) || (data.performance is map && data.performance.size() <= 8))
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
         && data.isActive is bool
@@ -1887,7 +1842,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     function isValidDriverVehicleMapping(data, mappingId) {
@@ -1936,11 +1891,11 @@ service cloud.firestore {
         && isValidId(data.driverId)
         && data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 120
         && isValidId(data.ownerVendorId)
-        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (data.get('parentVendorId', null) == null || isValidId(data.parentVendorId))
         && data.mappingType in ['DEFAULT_ASSIGNMENT', 'DAILY_DUTY_CHECKIN']
-        && (!('dutyDate' in data) || data.dutyDate == null || (data.dutyDate is string && data.dutyDate.size() <= 32))
+        && (data.get('dutyDate', null) == null || (data.dutyDate is string && data.dutyDate.size() <= 32))
         && data.assignedFrom is string && data.assignedFrom.size() >= 8 && data.assignedFrom.size() <= 64
-        && (!('assignedTo' in data) || data.assignedTo == null || (data.assignedTo is string && data.assignedTo.size() <= 64))
+        && (data.get('assignedTo', null) == null || (data.assignedTo is string && data.assignedTo.size() <= 64))
         && data.isCurrent is bool
         && (!('locationSource' in data) || data.locationSource in ['DRIVER_PHONE', 'GPS_DEVICE', 'MANUAL'])
         && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
@@ -1981,7 +1936,7 @@ service cloud.firestore {
               && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId))
         );
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     function isValidFleetAvailability(data, availId) {
@@ -2026,11 +1981,11 @@ service cloud.firestore {
         && isValidId(data.assetId)
         && data.assetLabel is string && data.assetLabel.size() >= 1 && data.assetLabel.size() <= 120
         && isValidId(data.ownerVendorId)
-        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (data.get('parentVendorId', null) == null || isValidId(data.parentVendorId))
         && data.startDate is string && data.startDate.size() >= 8 && data.startDate.size() <= 32
         && data.endDate is string && data.endDate.size() >= 8 && data.endDate.size() <= 32
         && data.reason in ['Maintenance', 'Leave', 'Breakdown', 'Compliance Hold', 'Training', 'Other']
-        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && (data.get('notes', null) == null || (data.notes is string && data.notes.size() <= 300))
         && data.status in ['Active', 'Cancelled']
         && data.isActive is bool
         && data.isDeleted is bool;
@@ -2057,7 +2012,7 @@ service cloud.firestore {
         && isUpdateAudit()
         && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId);
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     // -------------------------------------------------------------------------
@@ -2109,13 +2064,13 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
         && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 24
         && data.gender in ['Male', 'Female', 'Other']
-        && (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 1024))
+        && (data.get('photoUrl', null) == null || (data.photoUrl is string && data.photoUrl.size() <= 1024))
         && (!('idProofType' in data) || (data.idProofType is string && data.idProofType.size() <= 48))
         && (!('idProofNumber' in data) || (data.idProofNumber is string && data.idProofNumber.size() <= 64))
         && data.suppliedBy in ['Company', 'Vendor', 'Sub-vendor', 'Client']
         && isValidId(data.supplierId)
         && (!('supplierName' in data) || (data.supplierName is string && data.supplierName.size() <= 160))
-        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (data.get('parentVendorId', null) == null || isValidId(data.parentVendorId))
         && (!('assignedClientIds' in data) || (data.assignedClientIds is list && data.assignedClientIds.size() <= 100))
         && data.status in ['Active', 'Inactive']
         && data.complianceStatus in ['Compliant', 'Pending Compliance', 'Expired Docs', 'Non-Compliant']
@@ -2193,7 +2148,7 @@ service cloud.firestore {
         && incoming().id == existing().id
         && isUpdateAudit();
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     // -------------------------------------------------------------------------
@@ -2264,31 +2219,31 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
         && data.gender in ['Male', 'Female', 'Other']
         && data.phone is string && data.phone.size() <= 24
-        && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 160))
+        && (data.get('email', null) == null || (data.email is string && data.email.size() <= 160))
         && isValidId(data.clientId)
-        && (!('department' in data) || data.department == null || (data.department is string && data.department.size() <= 80))
+        && (data.get('department', null) == null || (data.department is string && data.department.size() <= 80))
         && isValidId(data.siteId)
         && data.homeAddress is string && data.homeAddress.size() <= 300
-        && (!('pincode' in data) || data.pincode == null || (data.pincode is string && data.pincode.size() <= 16))
-        && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
-        && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && (data.get('pincode', null) == null || (data.pincode is string && data.pincode.size() <= 16))
+        && (data.get('lat', null) == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (data.get('lng', null) == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
         && data.zoneId is string && data.zoneId.size() <= 128
         && data.defaultShiftId is string && data.defaultShiftId.size() <= 128
         && (data.defaultShiftId == '' || isValidId(data.defaultShiftId))
-        && (!('pickupPoint' in data) || data.pickupPoint == null || (data.pickupPoint is string && data.pickupPoint.size() <= 200))
-        && (!('preferredDropPoint' in data) || data.preferredDropPoint == null || (data.preferredDropPoint is string && data.preferredDropPoint.size() <= 200))
+        && (data.get('pickupPoint', null) == null || (data.pickupPoint is string && data.pickupPoint.size() <= 200))
+        && (data.get('preferredDropPoint', null) == null || (data.preferredDropPoint is string && data.preferredDropPoint.size() <= 200))
         && data.specialNeeds is bool
         && data.escortRequired is bool
-        && (!('preferredLanguage' in data) || data.preferredLanguage == null || data.preferredLanguage in ['en', 'hi'])
+        && (data.get('preferredLanguage', null) == null || data.preferredLanguage in ['en', 'hi'])
         && (!('doNotMessage' in data) || data.doNotMessage is bool)
-        && (!('source' in data) || data.source == null || data.source in ['MANUAL', 'BULK_UPLOAD', 'MASTER_UPLOAD'])
-        && (!('importBatchId' in data) || data.importBatchId == null || (data.importBatchId is string && data.importBatchId.size() <= 128))
-        && (!('dataQuality' in data) || data.dataQuality == null || (data.dataQuality is map && data.dataQuality.size() <= 6))
-        && (!('lastDirection' in data) || data.lastDirection == null || data.lastDirection in ['PICKUP', 'DROP'])
-        && (!('lastShiftTime' in data) || data.lastShiftTime == null || (data.lastShiftTime is string && data.lastShiftTime.size() <= 10))
+        && (data.get('source', null) == null || data.source in ['MANUAL', 'BULK_UPLOAD', 'MASTER_UPLOAD'])
+        && (data.get('importBatchId', null) == null || (data.importBatchId is string && data.importBatchId.size() <= 128))
+        && (data.get('dataQuality', null) == null || (data.dataQuality is map && data.dataQuality.size() <= 6))
+        && (data.get('lastDirection', null) == null || data.lastDirection in ['PICKUP', 'DROP'])
+        && (data.get('lastShiftTime', null) == null || (data.lastShiftTime is string && data.lastShiftTime.size() <= 10))
         && (!('archived' in data) || data.archived is bool)
-        && (!('archivedAt' in data) || data.archivedAt == null || (data.archivedAt is string && data.archivedAt.size() <= 40))
-        && (!('archivedReason' in data) || data.archivedReason == null || (data.archivedReason is string && data.archivedReason.size() <= 200))
+        && (data.get('archivedAt', null) == null || (data.archivedAt is string && data.archivedAt.size() <= 40))
+        && (data.get('archivedReason', null) == null || (data.archivedReason is string && data.archivedReason.size() <= 200))
         && data.status in ['Active', 'Inactive']
         && data.isActive is bool
         && data.isDeleted is bool;
@@ -2319,10 +2274,10 @@ service cloud.firestore {
         )
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && callerDoc().orgId == existing().clientId));
 
-      allow delete: if isPlatformAdmin()
+      allow delete: if isResetActive() || (isPlatformAdmin()
         && isValidId(empDocId)
         && 'source' in existing()
-        && existing().source == 'MASTER_UPLOAD';
+        && existing().source == 'MASTER_UPLOAD');
     }
 
     // -------------------------------------------------------------------------
@@ -2542,14 +2497,14 @@ service cloud.firestore {
         && isValidId(data.clientId)
         && isValidId(data.siteId)
         && isValidId(data.shiftId)
-        && (!('shiftMode' in data) || data.shiftMode == null || data.shiftMode in ['SINGLE', 'MULTI'])
+        && (data.get('shiftMode', null) == null || data.shiftMode in ['SINGLE', 'MULTI'])
         && (!('bands' in data) || (data.bands is list && data.bands.size() <= 100))
         && data.date is string && data.date.size() >= 8 && data.date.size() <= 32
         && data.direction in ['PICKUP', 'DROP']
-        && (!('title' in data) || data.title == null || (data.title is string && data.title.size() <= 160))
+        && (data.get('title', null) == null || (data.title is string && data.title.size() <= 160))
         && data.status in ['Draft', 'Routes Generated', 'Cabs Allocated', 'Published', 'Completed']
-        && (!('recurrenceGroupId' in data) || data.recurrenceGroupId == null || isValidId(data.recurrenceGroupId))
-        && (!('recurrenceRule' in data) || data.recurrenceRule == null || (data.recurrenceRule is map && data.recurrenceRule.size() <= 8))
+        && (data.get('recurrenceGroupId', null) == null || isValidId(data.recurrenceGroupId))
+        && (data.get('recurrenceRule', null) == null || (data.recurrenceRule is map && data.recurrenceRule.size() <= 8))
         && data.employeeSource in ['MASTER', 'EXCEL', 'MIXED']
         && (!('manualEmployeeIds' in data) || (data.manualEmployeeIds is list && data.manualEmployeeIds.size() <= 500))
         && (!('removedEmployeeIds' in data) || (data.removedEmployeeIds is list && data.removedEmployeeIds.size() <= 500))
@@ -2558,14 +2513,14 @@ service cloud.firestore {
         && data.routes is list && data.routes.size() <= 250
         && data.assignedVendorIds is list && data.assignedVendorIds.size() <= 200
         && (!('clubHistory' in data) || (data.clubHistory is list && data.clubHistory.size() <= 40))
-        && (!('shortfallSummary' in data) || data.shortfallSummary == null || (data.shortfallSummary is map && data.shortfallSummary.size() <= 10))
-        && (!('guardSummary' in data) || data.guardSummary == null || (data.guardSummary is map && data.guardSummary.size() <= 12))
-        && (!('publishedAt' in data) || data.publishedAt == null || (data.publishedAt is string && data.publishedAt.size() <= 64))
-        && (!('publishedBy' in data) || data.publishedBy == null || (data.publishedBy is string && data.publishedBy.size() <= 128))
+        && (data.get('shortfallSummary', null) == null || (data.shortfallSummary is map && data.shortfallSummary.size() <= 10))
+        && (data.get('guardSummary', null) == null || (data.guardSummary is map && data.guardSummary.size() <= 12))
+        && (data.get('publishedAt', null) == null || (data.publishedAt is string && data.publishedAt.size() <= 64))
+        && (data.get('publishedBy', null) == null || (data.publishedBy is string && data.publishedBy.size() <= 128))
         && (!('controlledEditCount' in data) || (data.controlledEditCount is number && data.controlledEditCount >= 0))
-        && (!('lastControlledEditReason' in data) || data.lastControlledEditReason == null || (data.lastControlledEditReason is string && data.lastControlledEditReason.size() <= 300))
-        && (!('lastControlledEditAt' in data) || data.lastControlledEditAt == null || (data.lastControlledEditAt is string && data.lastControlledEditAt.size() <= 64))
-        && (!('lastControlledEditBy' in data) || data.lastControlledEditBy == null || (data.lastControlledEditBy is string && data.lastControlledEditBy.size() <= 128))
+        && (data.get('lastControlledEditReason', null) == null || (data.lastControlledEditReason is string && data.lastControlledEditReason.size() <= 300))
+        && (data.get('lastControlledEditAt', null) == null || (data.lastControlledEditAt is string && data.lastControlledEditAt.size() <= 64))
+        && (data.get('lastControlledEditBy', null) == null || (data.lastControlledEditBy is string && data.lastControlledEditBy.size() <= 128))
         && data.isActive is bool
         && data.isDeleted is bool;
     }
@@ -2614,12 +2569,12 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isCallerActive()
+      allow delete: if (isResetActive() && existing().status != 'Completed') || (isCallerActive()
         && isValidId(rosterId)
         && hasPerm('roster', 'delete')
         && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && existing().clientId == callerDoc().orgId))
         && existing().status != 'Completed'
-        && existing().status in ['Draft', 'Routes Generated', 'Cabs Allocated', 'Published'];
+        && existing().status in ['Draft', 'Routes Generated', 'Cabs Allocated', 'Published']);
     }
 
     // -------------------------------------------------------------------------
@@ -2765,16 +2720,16 @@ service cloud.firestore {
         && data.date is string && data.date.size() >= 8 && data.date.size() <= 32
         && data.direction in ['PICKUP', 'DROP']
         && isValidId(data.vehicleTypeId)
-        && (!('vendorId' in data) || data.vendorId == null || isValidId(data.vendorId))
-        && (!('subVendorId' in data) || data.subVendorId == null || isValidId(data.subVendorId))
-        && (!('vehicleId' in data) || data.vehicleId == null || isValidId(data.vehicleId))
-        && (!('driverId' in data) || data.driverId == null || isValidId(data.driverId))
-        && (!('guardId' in data) || data.guardId == null || isValidId(data.guardId))
-        && (!('guard' in data) || data.guard == null || (data.guard is map && data.guard.size() <= 32))
-        && (!('taxiDetails' in data) || data.taxiDetails == null || (data.taxiDetails is map && data.taxiDetails.size() <= 30))
+        && (data.get('vendorId', null) == null || isValidId(data.vendorId))
+        && (data.get('subVendorId', null) == null || isValidId(data.subVendorId))
+        && (data.get('vehicleId', null) == null || isValidId(data.vehicleId))
+        && (data.get('driverId', null) == null || isValidId(data.driverId))
+        && (data.get('guardId', null) == null || isValidId(data.guardId))
+        && (data.get('guard', null) == null || (data.guard is map && data.guard.size() <= 32))
+        && (data.get('taxiDetails', null) == null || (data.taxiDetails is map && data.taxiDetails.size() <= 30))
         && data.stops is list && data.stops.size() <= 80
         && data.employeeIds is list && data.employeeIds.size() <= 80
-        && (!('actualKm' in data) || data.actualKm == null || (data.actualKm is number && data.actualKm >= 0 && data.actualKm <= 5000))
+        && (data.get('actualKm', null) == null || (data.actualKm is number && data.actualKm >= 0 && data.actualKm <= 5000))
         && data.status in [
           'Planned',
           'Vendor Assigned',
@@ -2793,22 +2748,22 @@ service cloud.firestore {
         && (!('dispatchStatus' in data) || data.dispatchStatus in ['PENDING_VENDOR', 'PENDING_ALLOCATION', 'PUSHED_TO_DRIVER', 'ACTIVE', 'COMPLETED'])
         && (!('billingStatus' in data) || data.billingStatus in ['Pending', 'Billable', 'Billed', 'Disputed', 'Rate Missing'])
         && (!('rateLocked' in data) || data.rateLocked is bool)
-        && (!('rateSnapshot' in data) || data.rateSnapshot == null || (data.rateSnapshot is map && data.rateSnapshot.size() <= 55))
+        && (data.get('rateSnapshot', null) == null || (data.rateSnapshot is map && data.rateSnapshot.size() <= 55))
         && (!('disputed' in data) || data.disputed is bool)
         && (!('disputeStatus' in data) || data.disputeStatus in ['None', 'Open', 'Under Review', 'Resolved'])
         && (!('driverAppStatus' in data) || data.driverAppStatus in ['OFFLINE', 'ON_DUTY', 'EN_ROUTE', 'AT_STOP', 'IN_PROGRESS', 'COMPLETED'])
-        && (!('gpsKm' in data) || data.gpsKm == null || (data.gpsKm is number && data.gpsKm >= 0 && data.gpsKm <= 5000))
+        && (data.get('gpsKm', null) == null || (data.gpsKm is number && data.gpsKm >= 0 && data.gpsKm <= 5000))
         && (!('gpsStatus' in data) || data.gpsStatus in ['PENDING', 'AVAILABLE', 'PARTIAL', 'GPS_NOT_AVAILABLE'])
-        && (!('activeShareToken' in data) || data.activeShareToken == null || isValidId(data.activeShareToken))
-        && (!('freeCabEventId' in data) || data.freeCabEventId == null || isValidId(data.freeCabEventId))
-        && (!('originalVehicleId' in data) || data.originalVehicleId == null || isValidId(data.originalVehicleId))
-        && (!('originalDriverId' in data) || data.originalDriverId == null || isValidId(data.originalDriverId))
-        && (!('originalVendorId' in data) || data.originalVendorId == null || isValidId(data.originalVendorId))
-        && (!('originalSubVendorId' in data) || data.originalSubVendorId == null || isValidId(data.originalSubVendorId))
+        && (data.get('activeShareToken', null) == null || isValidId(data.activeShareToken))
+        && (data.get('freeCabEventId', null) == null || isValidId(data.freeCabEventId))
+        && (data.get('originalVehicleId', null) == null || isValidId(data.originalVehicleId))
+        && (data.get('originalDriverId', null) == null || isValidId(data.originalDriverId))
+        && (data.get('originalVendorId', null) == null || isValidId(data.originalVendorId))
+        && (data.get('originalSubVendorId', null) == null || isValidId(data.originalSubVendorId))
         && (!('gpsExempt' in data) || data.gpsExempt is bool)
-        && (!('originalTripPayableMode' in data) || data.originalTripPayableMode == null || data.originalTripPayableMode in ['NOT_PAYABLE', 'PAYABLE', 'PARTIAL'])
-        && (!('originalTripPayableAmount' in data) || data.originalTripPayableAmount == null || (data.originalTripPayableAmount is number && data.originalTripPayableAmount >= 0 && data.originalTripPayableAmount <= 1000000))
-        && (!('billingOverride' in data) || data.billingOverride == null || (data.billingOverride is map && data.billingOverride.size() <= 10))
+        && (data.get('originalTripPayableMode', null) == null || data.originalTripPayableMode in ['NOT_PAYABLE', 'PAYABLE', 'PARTIAL'])
+        && (data.get('originalTripPayableAmount', null) == null || (data.originalTripPayableAmount is number && data.originalTripPayableAmount >= 0 && data.originalTripPayableAmount <= 1000000))
+        && (data.get('billingOverride', null) == null || (data.billingOverride is map && data.billingOverride.size() <= 10))
         && data.isActive is bool
         && data.isDeleted is bool;
     }
@@ -2955,24 +2910,22 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isCallerActive()
-        && isValidId(tripId)
-        && hasPerm('roster', 'delete')
-        && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && existing().clientId == callerDoc().orgId))
-        && existing().rosterId is string
-        && isValidId(existing().rosterId)
-        && exists(/databases/$(database)/documents/rosters/$(existing().rosterId))
-        && get(/databases/$(database)/documents/rosters/$(existing().rosterId)).data.status != 'Completed'
-        && get(/databases/$(database)/documents/rosters/$(existing().rosterId)).data.clientId == existing().clientId
-        && existing().status in ['Planned', 'Vendor Assigned', 'Sub-vendor Assigned', 'Vehicle & Driver Assigned', 'Dispatched']
-        && existing().get('billingStatus', '') != 'Billed'
-        && existing().get('billedClientInvoiceId', null) == null
-        && existing().get('billedVendorInvoiceId', null) == null
-        && existing().get('billedSubVendorInvoiceId', null) == null
-        && existing().get('taxiDetails', null) == null
-        && existing().get('escortVerified', false) != true
-        && (existing().get('guard', null) == null || existing().guard.get('boarded', false) != true)
-        && (existing().get('closure', null) == null || !(existing().closure.get('closureStatus', '') in ['Approved', 'Pending Approval']));
+      allow delete: if (isResetActive() && isUnbilledRecord(existing()) && existing().status in ['Planned', 'Vendor Assigned', 'Sub-vendor Assigned', 'Vehicle & Driver Assigned', 'Dispatched'])
+        || (isCallerActive()
+          && isValidId(tripId)
+          && hasPerm('roster', 'delete')
+          && (callerDoc().orgType == 'platform' || (callerDoc().orgType == 'client' && existing().clientId == callerDoc().orgId))
+          && existing().rosterId is string
+          && isValidId(existing().rosterId)
+          && exists(/databases/$(database)/documents/rosters/$(existing().rosterId))
+          && get(/databases/$(database)/documents/rosters/$(existing().rosterId)).data.status != 'Completed'
+          && get(/databases/$(database)/documents/rosters/$(existing().rosterId)).data.clientId == existing().clientId
+          && existing().status in ['Planned', 'Vendor Assigned', 'Sub-vendor Assigned', 'Vehicle & Driver Assigned', 'Dispatched']
+          && isUnbilledRecord(existing())
+          && existing().get('taxiDetails', null) == null
+          && existing().get('escortVerified', false) != true
+          && (existing().get('guard', null) == null || existing().guard.get('boarded', false) != true)
+          && (existing().get('closure', null) == null || !(existing().closure.get('closureStatus', '') in ['Approved', 'Pending Approval'])));
 
       match /events/{eventId} {
         allow get, list: if isValidId(tripId) && isValidId(eventId) && (
@@ -3000,7 +2953,8 @@ service cloud.firestore {
               && (hasPerm('trips', 'edit') || hasPerm('trips', 'approve')))
           );
 
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isResetActive();
       }
     }
 
@@ -3045,17 +2999,17 @@ service cloud.firestore {
           'updatedAt'
         ])
         && data.id == alertId
-        && (!('clientId' in data) || data.clientId == null || isValidId(data.clientId))
-        && (!('vendorId' in data) || data.vendorId == null || isValidId(data.vendorId))
-        && (!('subVendorId' in data) || data.subVendorId == null || isValidId(data.subVendorId))
-        && (!('tripId' in data) || data.tripId == null || isValidId(data.tripId))
-        && (!('rosterId' in data) || data.rosterId == null || isValidId(data.rosterId))
+        && (data.get('clientId', null) == null || isValidId(data.clientId))
+        && (data.get('vendorId', null) == null || isValidId(data.vendorId))
+        && (data.get('subVendorId', null) == null || isValidId(data.subVendorId))
+        && (data.get('tripId', null) == null || isValidId(data.tripId))
+        && (data.get('rosterId', null) == null || isValidId(data.rosterId))
         && data.category is string && data.category.size() >= 2 && data.category.size() <= 64
         && (!('severity' in data) || data.severity in ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'])
         && data.message is string && data.message.size() >= 2 && data.message.size() <= 400
         && data.status in ['Open', 'Acknowledged', 'Resolved']
-        && (!('resolvedBy' in data) || data.resolvedBy == null || (data.resolvedBy is string && data.resolvedBy.size() <= 128))
-        && (!('resolvedAt' in data) || data.resolvedAt == null || (data.resolvedAt is string && data.resolvedAt.size() <= 64))
+        && (data.get('resolvedBy', null) == null || (data.resolvedBy is string && data.resolvedBy.size() <= 128))
+        && (data.get('resolvedAt', null) == null || (data.resolvedAt is string && data.resolvedAt.size() <= 64))
         && data.isActive is bool
         && data.isDeleted is bool;
     }
@@ -3093,7 +3047,7 @@ service cloud.firestore {
         && incoming().id == existing().id
         && isUpdateAudit();
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     // -------------------------------------------------------------------------
@@ -3174,7 +3128,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().updatedBy == request.auth.uid;
 
-      allow delete: if isCallerActive()
+      allow delete: if isResetActive() || (isCallerActive()
         && isValidId(notificationId)
         && hasPerm('roster', 'delete')
         && callerDoc().orgType in ['platform', 'client']
@@ -3182,7 +3136,7 @@ service cloud.firestore {
         && 'metadata' in existing()
         && existing().metadata is map
         && 'rosterId' in existing().metadata
-        && existing().metadata.rosterId is string;
+        && existing().metadata.rosterId is string);
     }
 
     // -------------------------------------------------------------------------
@@ -3246,7 +3200,7 @@ service cloud.firestore {
         && matchesCallerDriverDoc(get(/databases/$(database)/documents/drivers/$(incoming().driverId)).data)
         && incoming().updatedAt == request.time;
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     // -------------------------------------------------------------------------
@@ -3310,7 +3264,7 @@ service cloud.firestore {
               && canManageFleetAssetScope(existing().ownerVendorId, existing().parentVendorId))
         );
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     // -------------------------------------------------------------------------
@@ -3435,13 +3389,13 @@ service cloud.firestore {
         && isValidId(data.driverId)
         && isValidId(data.clientId)
         && isValidId(data.ownerVendorId)
-        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (data.get('parentVendorId', null) == null || isValidId(data.parentVendorId))
         && data.lat is number && data.lat >= -90 && data.lat <= 90
         && data.lng is number && data.lng >= -180 && data.lng <= 180
         && data.speedKmph is number && data.speedKmph >= 0 && data.speedKmph <= 300
         && data.heading is number && data.heading >= 0 && data.heading <= 360
         && data.accuracyM is number && data.accuracyM >= 0 && data.accuracyM <= 10000
-        && (!('batteryPct' in data) || data.batteryPct == null || (data.batteryPct is number && data.batteryPct >= 0 && data.batteryPct <= 100))
+        && (data.get('batteryPct', null) == null || (data.batteryPct is number && data.batteryPct >= 0 && data.batteryPct <= 100))
         && data.status in ['On time', 'Delayed', 'Not started', 'SOS', 'No signal']
         && data.activeTrip is bool
         && data.updatedAtEpochMs is number;
@@ -3541,7 +3495,7 @@ service cloud.firestore {
         && isValidId(data.driverId)
         && isValidId(data.clientId)
         && isValidId(data.ownerVendorId)
-        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (data.get('parentVendorId', null) == null || isValidId(data.parentVendorId))
         && data.seq is number && data.seq >= 0 && data.seq <= 10000
         && data.pointCount is number && data.pointCount >= 1 && data.pointCount <= 25
         && data.expiresAtMs is number
@@ -3582,8 +3536,8 @@ service cloud.firestore {
               && (hasPerm('trips', 'edit') || hasPerm('trips', 'approve') || isPlatformAdmin()))
         );
 
-      allow delete: if isCallerActive()
-        && (isPlatformAdmin() || hasPerm('settings', 'edit'));
+      allow delete: if isResetActive() || (isCallerActive()
+        && (isPlatformAdmin() || hasPerm('settings', 'edit')));
     }
 
     // -------------------------------------------------------------------------
@@ -3648,9 +3602,9 @@ service cloud.firestore {
         && data.vehicleRegNo is string && data.vehicleRegNo.size() <= 32
         && data.driverFirstName is string && data.driverFirstName.size() <= 60
         && data.status is string && data.status.size() <= 40
-        && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
-        && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
-        && (!('nextStopArea' in data) || data.nextStopArea == null || (data.nextStopArea is string && data.nextStopArea.size() <= 120))
+        && (data.get('lat', null) == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (data.get('lng', null) == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && (data.get('nextStopArea', null) == null || (data.nextStopArea is string && data.nextStopArea.size() <= 120))
         && data.expiresAtMs is number
         && data.active is bool
         && !('phone' in data)
@@ -3769,18 +3723,18 @@ service cloud.firestore {
         && data.regNo is string && data.regNo.size() >= 3 && data.regNo.size() <= 32
         && isValidId(data.vehicleTypeId)
         && data.status in ['OFF_DUTY', 'FREE', 'ALLOCATED', 'ON_TRIP', 'SOS', 'NO_SIGNAL']
-        && (!('driverId' in data) || data.driverId == null || isValidId(data.driverId))
-        && (!('driverName' in data) || data.driverName == null || (data.driverName is string && data.driverName.size() <= 120))
-        && (!('driverPhone' in data) || data.driverPhone == null || (data.driverPhone is string && data.driverPhone.size() <= 24))
-        && (!('tripId' in data) || data.tripId == null || isValidId(data.tripId))
-        && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
-        && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
-        && (!('address' in data) || data.address == null || (data.address is string && data.address.size() <= 240))
+        && (data.get('driverId', null) == null || isValidId(data.driverId))
+        && (data.get('driverName', null) == null || (data.driverName is string && data.driverName.size() <= 120))
+        && (data.get('driverPhone', null) == null || (data.driverPhone is string && data.driverPhone.size() <= 24))
+        && (data.get('tripId', null) == null || isValidId(data.tripId))
+        && (data.get('lat', null) == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (data.get('lng', null) == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && (data.get('address', null) == null || (data.address is string && data.address.size() <= 240))
         && data.lastUpdated is string && data.lastUpdated.size() <= 64
         && data.lastUpdatedMs is number
         && isValidId(data.vendorId)
-        && (!('subVendorId' in data) || data.subVendorId == null || isValidId(data.subVendorId))
-        && (!('supervisorDirective' in data) || data.supervisorDirective == null || data.supervisorDirective in ['NONE', 'STANDBY', 'RETURN_TO_BASE', 'RELEASE_OFF_DUTY'])
+        && (data.get('subVendorId', null) == null || isValidId(data.subVendorId))
+        && (data.get('supervisorDirective', null) == null || data.supervisorDirective in ['NONE', 'STANDBY', 'RETURN_TO_BASE', 'RELEASE_OFF_DUTY'])
         && data.isActive is bool
         && data.isDeleted is bool;
     }
@@ -3916,9 +3870,9 @@ service cloud.firestore {
         && isValidId(data.driverId)
         && data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 120
         && isValidId(data.vendorId)
-        && (!('subVendorId' in data) || data.subVendorId == null || isValidId(data.subVendorId))
-        && (!('lat' in data) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
-        && (!('lng' in data) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && (data.get('subVendorId', null) == null || isValidId(data.subVendorId))
+        && (data.get('lat', null) == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (data.get('lng', null) == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
         && data.address is string && data.address.size() <= 240
         && data.freeAt is string && data.freeAt.size() <= 64
         && data.freeAtMs is number
@@ -3969,7 +3923,7 @@ service cloud.firestore {
                   || isPlatformAdmin()))
         );
 
-      allow delete: if isCallerActive() && isPlatformAdmin();
+      allow delete: if isResetActive() || (isCallerActive() && isPlatformAdmin());
     }
 
     // -------------------------------------------------------------------------
@@ -4009,9 +3963,9 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
         && data.contactPerson is string && data.contactPerson.size() >= 1 && data.contactPerson.size() <= 100
         && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24
-        && (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 140))
-        && (!('defaultBaseRate' in data) || data.defaultBaseRate == null || (data.defaultBaseRate is number && data.defaultBaseRate >= 0 && data.defaultBaseRate <= 500000))
-        && (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 280))
+        && (data.get('email', null) == null || (data.email is string && data.email.size() <= 140))
+        && (data.get('defaultBaseRate', null) == null || (data.defaultBaseRate is number && data.defaultBaseRate >= 0 && data.defaultBaseRate <= 500000))
+        && (data.get('notes', null) == null || (data.notes is string && data.notes.size() <= 280))
         && data.status in ['active', 'inactive']
         && data.isActive is bool
         && data.isDeleted is bool;
@@ -4151,16 +4105,16 @@ service cloud.firestore {
         && (!('shiftId' in data) || isValidId(data.shiftId))
         && data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 48
         && (!('reasonLabel' in data) || (data.reasonLabel is string && data.reasonLabel.size() <= 80))
-        && (!('delayMinutes' in data) || data.delayMinutes == null || (data.delayMinutes is number && data.delayMinutes >= 0 && data.delayMinutes <= 1440))
-        && (!('originalVehicleId' in data) || data.originalVehicleId == null || isValidId(data.originalVehicleId))
-        && (!('originalVehicleRegNo' in data) || data.originalVehicleRegNo == null || (data.originalVehicleRegNo is string && data.originalVehicleRegNo.size() <= 32))
-        && (!('originalDriverId' in data) || data.originalDriverId == null || isValidId(data.originalDriverId))
-        && (!('originalDriverName' in data) || data.originalDriverName == null || (data.originalDriverName is string && data.originalDriverName.size() <= 120))
-        && (!('originalVendorId' in data) || data.originalVendorId == null || isValidId(data.originalVendorId))
-        && (!('originalSubVendorId' in data) || data.originalSubVendorId == null || isValidId(data.originalSubVendorId))
+        && (data.get('delayMinutes', null) == null || (data.delayMinutes is number && data.delayMinutes >= 0 && data.delayMinutes <= 1440))
+        && (data.get('originalVehicleId', null) == null || isValidId(data.originalVehicleId))
+        && (data.get('originalVehicleRegNo', null) == null || (data.originalVehicleRegNo is string && data.originalVehicleRegNo.size() <= 32))
+        && (data.get('originalDriverId', null) == null || isValidId(data.originalDriverId))
+        && (data.get('originalDriverName', null) == null || (data.originalDriverName is string && data.originalDriverName.size() <= 120))
+        && (data.get('originalVendorId', null) == null || isValidId(data.originalVendorId))
+        && (data.get('originalSubVendorId', null) == null || isValidId(data.originalSubVendorId))
         && (!('ownerPartyId' in data) || isValidId(data.ownerPartyId))
         && (!('ownerPartyLevel' in data) || data.ownerPartyLevel in ['vendor', 'subvendor', 'platform'])
-        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (data.get('parentVendorId', null) == null || isValidId(data.parentVendorId))
         && (!('employeeNames' in data) || (data.employeeNames is list && data.employeeNames.size() <= 80))
         && (!('employeeCount' in data) || (data.employeeCount is number && data.employeeCount >= 0 && data.employeeCount <= 200))
         && (!('supplierId' in data) || (data.supplierId is string && data.supplierId.size() <= 128))
@@ -4172,19 +4126,19 @@ service cloud.firestore {
         && (!('taxiVehicleTypeName' in data) || (data.taxiVehicleTypeName is string && data.taxiVehicleTypeName.size() <= 80))
         && data.taxiAmount is number && data.taxiAmount > 0 && data.taxiAmount <= 500000
         && data.deductionAmount is number && data.deductionAmount >= 0 && data.deductionAmount <= 500000
-        && (!('deductionDiffRemark' in data) || data.deductionDiffRemark == null || (data.deductionDiffRemark is string && data.deductionDiffRemark.size() <= 300))
+        && (data.get('deductionDiffRemark', null) == null || (data.deductionDiffRemark is string && data.deductionDiffRemark.size() <= 300))
         && data.remarks is string && data.remarks.size() >= 10 && data.remarks.size() <= 400
-        && (!('evidenceUrl' in data) || data.evidenceUrl == null || (data.evidenceUrl is string && data.evidenceUrl.size() <= 1024))
-        && (!('evidenceFileName' in data) || data.evidenceFileName == null || (data.evidenceFileName is string && data.evidenceFileName.size() <= 200))
+        && (data.get('evidenceUrl', null) == null || (data.evidenceUrl is string && data.evidenceUrl.size() <= 1024))
+        && (data.get('evidenceFileName', null) == null || (data.evidenceFileName is string && data.evidenceFileName.size() <= 200))
         && (!('originalTripPayableMode' in data) || data.originalTripPayableMode in ['NOT_PAYABLE', 'PAYABLE', 'PARTIAL'])
-        && (!('originalTripPayableAmount' in data) || data.originalTripPayableAmount == null || (data.originalTripPayableAmount is number && data.originalTripPayableAmount >= 0 && data.originalTripPayableAmount <= 500000))
-        && (!('deductionId' in data) || data.deductionId == null || isValidId(data.deductionId))
-        && (!('trackingToken' in data) || data.trackingToken == null || isValidId(data.trackingToken))
-        && (!('trackingUrl' in data) || data.trackingUrl == null || (data.trackingUrl is string && data.trackingUrl.size() <= 512))
+        && (data.get('originalTripPayableAmount', null) == null || (data.originalTripPayableAmount is number && data.originalTripPayableAmount >= 0 && data.originalTripPayableAmount <= 500000))
+        && (data.get('deductionId', null) == null || isValidId(data.deductionId))
+        && (data.get('trackingToken', null) == null || isValidId(data.trackingToken))
+        && (data.get('trackingUrl', null) == null || (data.trackingUrl is string && data.trackingUrl.size() <= 512))
         && (!('deployedBy' in data) || (data.deployedBy is string && data.deployedBy.size() <= 128))
         && (!('deployedByName' in data) || (data.deployedByName is string && data.deployedByName.size() <= 100))
         && (!('deployedAt' in data) || (data.deployedAt is string && data.deployedAt.size() <= 64))
-        && (!('triggerAlertId' in data) || data.triggerAlertId == null || isValidId(data.triggerAlertId))
+        && (data.get('triggerAlertId', null) == null || isValidId(data.triggerAlertId))
         && data.isActive is bool
         && data.isDeleted is bool;
     }
@@ -4213,7 +4167,7 @@ service cloud.firestore {
         && incoming().id == existing().id
         && isUpdateAudit();
 
-      allow delete: if false;
+      allow delete: if isResetActive() && isUnbilledRecord(existing());
     }
 
     // -------------------------------------------------------------------------
@@ -4303,15 +4257,15 @@ service cloud.firestore {
         && data.date is string && data.date.size() >= 8 && data.date.size() <= 32
         && data.billingMonth is string && data.billingMonth.size() >= 7 && data.billingMonth.size() <= 10
         && isValidId(data.clientId)
-        && (!('vehicleId' in data) || data.vehicleId == null || isValidId(data.vehicleId))
-        && (!('vehicleRegNo' in data) || data.vehicleRegNo == null || (data.vehicleRegNo is string && data.vehicleRegNo.size() <= 32))
-        && (!('driverId' in data) || data.driverId == null || isValidId(data.driverId))
-        && (!('driverName' in data) || data.driverName == null || (data.driverName is string && data.driverName.size() <= 120))
-        && (!('vendorId' in data) || data.vendorId == null || isValidId(data.vendorId))
-        && (!('subVendorId' in data) || data.subVendorId == null || isValidId(data.subVendorId))
+        && (data.get('vehicleId', null) == null || isValidId(data.vehicleId))
+        && (data.get('vehicleRegNo', null) == null || (data.vehicleRegNo is string && data.vehicleRegNo.size() <= 32))
+        && (data.get('driverId', null) == null || isValidId(data.driverId))
+        && (data.get('driverName', null) == null || (data.driverName is string && data.driverName.size() <= 120))
+        && (data.get('vendorId', null) == null || isValidId(data.vendorId))
+        && (data.get('subVendorId', null) == null || isValidId(data.subVendorId))
         && (!('ownerPartyId' in data) || isValidId(data.ownerPartyId))
         && (!('ownerPartyLevel' in data) || data.ownerPartyLevel in ['vendor', 'subvendor', 'platform'])
-        && (!('parentVendorId' in data) || data.parentVendorId == null || isValidId(data.parentVendorId))
+        && (data.get('parentVendorId', null) == null || isValidId(data.parentVendorId))
         && (!('supplierId' in data) || (data.supplierId is string && data.supplierId.size() <= 128))
         && (!('supplierName' in data) || (data.supplierName is string && data.supplierName.size() <= 120))
         && (!('taxiRegNo' in data) || (data.taxiRegNo is string && data.taxiRegNo.size() <= 32))
@@ -4321,16 +4275,16 @@ service cloud.firestore {
         && data.amount is number && data.amount >= 0 && data.amount <= 500000
         && (!('originalDeductionAmount' in data) || (data.originalDeductionAmount is number && data.originalDeductionAmount >= 0 && data.originalDeductionAmount <= 500000))
         && (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 400))
-        && (!('deductionDiffRemark' in data) || data.deductionDiffRemark == null || (data.deductionDiffRemark is string && data.deductionDiffRemark.size() <= 300))
-        && (!('evidenceUrl' in data) || data.evidenceUrl == null || (data.evidenceUrl is string && data.evidenceUrl.size() <= 1024))
+        && (data.get('deductionDiffRemark', null) == null || (data.deductionDiffRemark is string && data.deductionDiffRemark.size() <= 300))
+        && (data.get('evidenceUrl', null) == null || (data.evidenceUrl is string && data.evidenceUrl.size() <= 1024))
         && data.status in ['Pending Approval', 'Approved', 'Disputed', 'Waived', 'Applied']
         && (!('autoApproved' in data) || data.autoApproved is bool)
-        && (!('approvedBy' in data) || data.approvedBy == null || (data.approvedBy is string && data.approvedBy.size() <= 128))
-        && (!('approvedByName' in data) || data.approvedByName == null || (data.approvedByName is string && data.approvedByName.size() <= 120))
-        && (!('approvedAt' in data) || data.approvedAt == null || (data.approvedAt is string && data.approvedAt.size() <= 64))
-        && (!('appliedInvoiceId' in data) || data.appliedInvoiceId == null || isValidId(data.appliedInvoiceId))
-        && (!('appliedAt' in data) || data.appliedAt == null || (data.appliedAt is string && data.appliedAt.size() <= 64))
-        && (!('dispute' in data) || data.dispute == null || (data.dispute is map && data.dispute.size() <= 15))
+        && (data.get('approvedBy', null) == null || (data.approvedBy is string && data.approvedBy.size() <= 128))
+        && (data.get('approvedByName', null) == null || (data.approvedByName is string && data.approvedByName.size() <= 120))
+        && (data.get('approvedAt', null) == null || (data.approvedAt is string && data.approvedAt.size() <= 64))
+        && (data.get('appliedInvoiceId', null) == null || isValidId(data.appliedInvoiceId))
+        && (data.get('appliedAt', null) == null || (data.appliedAt is string && data.appliedAt.size() <= 64))
+        && (data.get('dispute', null) == null || (data.dispute is map && data.dispute.size() <= 15))
         && data.isActive is bool
         && data.isDeleted is bool;
     }
@@ -4374,7 +4328,7 @@ service cloud.firestore {
               && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dispute', 'updatedAt', 'updatedBy']))
         );
 
-      allow delete: if false;
+      allow delete: if isResetActive() && isUnbilledRecord(existing());
     }
 
     // -------------------------------------------------------------------------
@@ -4508,7 +4462,7 @@ service cloud.firestore {
             && incoming().updatedBy == request.auth.uid)
       );
 
-      allow delete: if false;
+      allow delete: if isResetActive();
     }
 
     // -------------------------------------------------------------------------
@@ -4677,7 +4631,7 @@ service cloud.firestore {
         && data.locked is bool
         && data.lockedAt is string && data.lockedAt.size() <= 64
         && data.lockedBy is string && data.lockedBy.size() <= 128
-        && (!('remarks' in data) || data.remarks == null || (data.remarks is string && data.remarks.size() <= 240))
+        && (data.get('remarks', null) == null || (data.remarks is string && data.remarks.size() <= 240))
         && data.isActive is bool
         && data.isDeleted is bool;
     }
@@ -4856,7 +4810,7 @@ service cloud.firestore {
         && incoming().siteId == existing().siteId
         && isUpdateAudit();
 
-      allow delete: if isPlatformAdmin() && isValidId(batchId);
+      allow delete: if isResetActive() || (isPlatformAdmin() && isValidId(batchId));
     }
 
     // -------------------------------------------------------------------------
@@ -4954,7 +4908,18 @@ service cloud.firestore {
         && incoming().clientId == existing().clientId
         && isUpdateAudit();
 
-      allow delete: if isPlatformAdmin() && isValidId(dutyId);
+      allow delete: if isResetActive() || (isPlatformAdmin() && isValidId(dutyId));
+    }
+
+    match /rosterArchives/{archiveId} {
+      allow get, list: if isPlatformAdmin() || isSuperAdmin();
+      allow create, update: if false;
+      allow delete: if isResetActive() && existing().get('status', '') != 'Completed' && existing().get('billed', false) != true;
+      match /chunks/{chunkId} {
+        allow get, list: if isPlatformAdmin() || isSuperAdmin();
+        allow create, update: if false;
+        allow delete: if isResetActive();
+      }
     }
   }
 }

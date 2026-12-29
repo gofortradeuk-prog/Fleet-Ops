@@ -91,6 +91,7 @@ export interface VehicleRecord extends AuditFields {
   lastPhoneLocation?: PhoneLocationSnapshot | null;
   complianceStatus: FleetComplianceStatus;
   allocatable: boolean;
+  manualCompliant?: boolean;
   notes?: string;
 }
 
@@ -128,6 +129,7 @@ export interface DriverRecord extends AuditFields {
   currentDutyDate: string | null;
   complianceStatus: FleetComplianceStatus;
   allocatable: boolean;
+  manualCompliant?: boolean;
   trackingConsentAt?: string | null;
   performance?: DriverPerformance;
   notes?: string;

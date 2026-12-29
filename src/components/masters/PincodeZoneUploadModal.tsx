@@ -727,6 +727,68 @@ export const PincodeZoneUploadModal: React.FC<PincodeZoneUploadModalProps> = ({
                 ))}
               </div>
 
+              {preview.duplicatePinRowCount > 0 && (
+                <div className="flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+                  <Info className="h-4 w-4 shrink-0 mt-0.5 text-sky-600" />
+                  <span>
+                    <strong>Why unique pincodes are fewer than rows:</strong> Your file has{' '}
+                    <strong>{preview.totalRows.toLocaleString()}</strong> rows, of which{' '}
+                    <strong>{preview.duplicatePinRowCount.toLocaleString()}</strong> row(s) share a
+                    6-digit pincode with another row (e.g. multiple post offices / localities under
+                    the same pincode). Every unique pincode <strong>and</strong> every unique area
+                    is saved — nothing is dropped.
+                  </span>
+                </div>
+              )}
+
+              {preview.zoneSummaries.length > 0 && (
+                <div className="overflow-hidden rounded-lg border border-slate-200">
+                  <div className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800">
+                    Per-zone breakdown ({preview.zoneSummaries.length} zone(s))
+                  </div>
+                  <div className="max-h-48 overflow-y-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 bg-white text-slate-500 border-b border-slate-200">
+                        <tr>
+                          <th className="px-3 py-1.5 font-medium">Zone</th>
+                          <th className="px-3 py-1.5 font-medium text-right">Rows read</th>
+                          <th className="px-3 py-1.5 font-medium text-right">Unique pincodes</th>
+                          <th className="px-3 py-1.5 font-medium text-right">Unique areas</th>
+                          <th className="px-3 py-1.5 font-medium text-right">Same-pin rows</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {preview.zoneSummaries.map((zs) => (
+                          <tr key={zs.code}>
+                            <td className="px-3 py-1.5 font-medium text-slate-900">
+                              <span className="font-mono text-teal-700">{zs.code}</span> · {zs.name}
+                            </td>
+                            <td className="px-3 py-1.5 text-right tabular-nums text-slate-700">
+                              {zs.rowsRead.toLocaleString()}
+                            </td>
+                            <td className="px-3 py-1.5 text-right tabular-nums text-slate-900">
+                              {zs.uniquePincodesTotal.toLocaleString()}{' '}
+                              <span className="text-[10px] text-emerald-700">
+                                (+{zs.uniquePincodesNew.toLocaleString()})
+                              </span>
+                            </td>
+                            <td className="px-3 py-1.5 text-right tabular-nums text-slate-900">
+                              {zs.uniqueAreasTotal.toLocaleString()}{' '}
+                              <span className="text-[10px] text-emerald-700">
+                                (+{zs.uniqueAreasNew.toLocaleString()})
+                              </span>
+                            </td>
+                            <td className="px-3 py-1.5 text-right tabular-nums text-slate-500">
+                              {zs.duplicatePinRows.toLocaleString()}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
               {preview.unchangedZones > 0 && (
                 <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
                   {preview.unchangedZones} existing zone(s) already contain these pincodes/areas and
@@ -837,37 +899,49 @@ export const PincodeZoneUploadModal: React.FC<PincodeZoneUploadModalProps> = ({
                 </div>
               )}
 
-              {/* Skip reasons + error report */}
+              {/* Skip reasons + inline sample + error report */}
               {preview.errorRows.length > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
-                  <div className="space-y-1">
-                    <p className="text-xs font-semibold text-slate-900">
-                      Skipped rows & issue breakdown
-                    </p>
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
-                      {nonZeroReasons(preview.reasonCounts).map((item) => (
-                        <span key={item.key}>
-                          {item.label}:{' '}
-                          <strong className="tabular-nums text-slate-900">
-                            {preview.reasonCounts[item.key].toLocaleString()}
-                          </strong>
-                        </span>
-                      ))}
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold text-slate-900">
+                        Skipped rows & issue breakdown
+                      </p>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                        {nonZeroReasons(preview.reasonCounts).map((item) => (
+                          <span key={item.key}>
+                            {item.label}:{' '}
+                            <strong className="tabular-nums text-slate-900">
+                              {preview.reasonCounts[item.key].toLocaleString()}
+                            </strong>
+                          </span>
+                        ))}
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadImportErrorReport(
+                          preview.errorRows,
+                          'pincode_zone_preview_issues'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download error report
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      downloadImportErrorReport(
-                        preview.errorRows,
-                        'pincode_zone_preview_issues'
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Download error report
-                  </button>
+                  <div className="max-h-36 overflow-y-auto rounded border border-slate-200 bg-white">
+                    <ul className="divide-y divide-slate-100 text-[11px]">
+                      {preview.errorRows.slice(0, 8).map((er, i) => (
+                        <li key={`${er.rowNumber}_${i}`} className="px-3 py-1.5 text-slate-700">
+                          <span className="font-mono text-slate-400">Row {er.rowNumber}:</span>{' '}
+                          {er.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 </div>
               )}
 

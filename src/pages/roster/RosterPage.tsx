@@ -17,7 +17,9 @@ import {
   MessageCircle,
   MessageSquare,
   Play,
+  Plus,
   RefreshCw,
+  Scissors,
   Send,
   Settings2,
   Shield,
@@ -57,6 +59,11 @@ import { writeAuditLog } from '../../lib/auditFields';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
 import { computeGoogleRouteMatrixLookup } from '../../lib/googleDistanceMatrix';
 import {
+  DETOUR_BILLING_ORIGIN,
+  calculateDetourDistanceKm,
+  calculateRouteBillingDistance,
+} from '../../lib/detourDistance';
+import {
   buildRosterRecreatePrefill,
   type RosterRecreatePrefill,
 } from '../../lib/rosterDelete';
@@ -70,7 +77,10 @@ import {
   getEligibleFleetForDate,
   getEligibleGuardsForDate,
   mergeGuardRules,
+  preserveRouteMeta,
+  resequenceRouteCodes,
   sequenceAndMetricsForEmployees,
+  shiftWithRouteTime,
 } from '../../lib/rosterEngine';
 import {
   downloadSingleRosterExcel,
@@ -238,6 +248,13 @@ export const RosterPage: React.FC = () => {
   } | null>(null);
   const [replaceGuardNewId, setReplaceGuardNewId] = useState('');
   const [replaceGuardReason, setReplaceGuardReason] = useState('');
+  const [extraRouteModalOpen, setExtraRouteModalOpen] = useState(false);
+  const [extraRouteVtId, setExtraRouteVtId] = useState('');
+  const [extraRouteBandId, setExtraRouteBandId] = useState('');
+  const [extraRouteEmpIds, setExtraRouteEmpIds] = useState<string[]>([]);
+  const [splitRouteModal, setSplitRouteModal] = useState<RosterRoute | null>(null);
+  const [splitMoveEmpIds, setSplitMoveEmpIds] = useState<string[]>([]);
+  const [splitNewVtId, setSplitNewVtId] = useState('');
 
   // Drag-and-drop & Manual Employee Add
   const [dragState, setDragState] = useState<{
@@ -673,6 +690,8 @@ export const RosterPage: React.FC = () => {
     }
 
     for (const trip of sameDateTrips) {
+      if (trip.isDeleted) continue;
+      if (trip.status === 'Cancelled' || trip.status === 'Completed') continue;
       if (trip.rosterId === activeRoster.id) continue;
       if (trip.shiftId === activeRoster.shiftId && trip.direction === activeRoster.direction) {
         if (trip.vehicleId) busyVeh.add(trip.vehicleId);
@@ -1015,6 +1034,7 @@ export const RosterPage: React.FC = () => {
         try {
           const points = [
             { lat: activeSite.lat, lng: activeSite.lng },
+            { lat: DETOUR_BILLING_ORIGIN.lat, lng: DETOUR_BILLING_ORIGIN.lng },
             ...eligibleRoutingEmployees
               .filter((e) => typeof e.lat === 'number' && typeof e.lng === 'number')
               .map((e) => ({ lat: e.lat as number, lng: e.lng as number })),
@@ -1142,12 +1162,12 @@ export const RosterPage: React.FC = () => {
       const emps = r.stops
         .map((s) => employeesByDocId.get(s.employeeDocId))
         .filter((e): e is EmployeeRecord => Boolean(e));
-      return sequenceAndMetricsForEmployees({
+      const rebuilt = sequenceAndMetricsForEmployees({
         routeId: r.id,
         routeCode: r.code,
         employees: emps,
         site: activeSite,
-        shift: activeShift,
+        shift: shiftWithRouteTime(r, activeShift, activeRoster.direction),
         direction: activeRoster.direction,
         vehicleType: vt,
         zonesById,
@@ -1160,6 +1180,7 @@ export const RosterPage: React.FC = () => {
         clubGroupId: r.clubGroupId,
         originalZoneIds: r.originalZoneIds,
       });
+      return preserveRouteMeta(r, rebuilt);
     });
     await commitRoutesChange(next);
   };
@@ -1579,56 +1600,286 @@ export const RosterPage: React.FC = () => {
     const updatedRoutes: RosterRoute[] = [];
     for (const r of activeRoster.routes) {
       if (r.id === sourceRouteId) {
-        if (srcEmps.length === 0) continue; // drop empty source route
+        if (srcEmps.length === 0) continue; // drop empty source route without renaming remaining routes
         const vt = vtMap.get(r.vehicleTypeId) ?? vehicleTypes[0];
-        updatedRoutes.push(
-          sequenceAndMetricsForEmployees({
-            routeId: r.id,
-            routeCode: r.code,
-            employees: srcEmps,
-            site: activeSite,
-            shift: activeShift,
-            direction: activeRoster.direction,
-            vehicleType: vt,
-            zonesById,
-            config: activeConfig,
-            existingAllocation: r,
-            existingGuard: r.guard,
-            uploadedRows: activeRoster.uploadedRosterRows,
-            isClubbed: r.isClubbed,
-            clubGroupId: r.clubGroupId,
-            originalZoneIds: r.originalZoneIds,
-          })
-        );
+        const nextSrcZones = Array.from(new Set(srcEmps.map((e) => e.zoneId).filter(Boolean)));
+        const rebuiltSrc = sequenceAndMetricsForEmployees({
+          routeId: r.id,
+          routeCode: r.code,
+          employees: srcEmps,
+          site: activeSite,
+          shift: shiftWithRouteTime(r, activeShift, activeRoster.direction),
+          direction: activeRoster.direction,
+          vehicleType: vt,
+          zonesById,
+          config: activeConfig,
+          existingAllocation: r,
+          existingGuard: r.guard,
+          uploadedRows: activeRoster.uploadedRosterRows,
+          isClubbed: r.isClubbed,
+          clubGroupId: r.clubGroupId,
+          originalZoneIds: nextSrcZones.length > 0 ? nextSrcZones : r.originalZoneIds,
+        });
+        updatedRoutes.push(preserveRouteMeta(r, rebuiltSrc));
       } else if (r.id === targetRouteId) {
         const vt = vtMap.get(r.vehicleTypeId) ?? vehicleTypes[0];
-        updatedRoutes.push(
-          sequenceAndMetricsForEmployees({
-            routeId: r.id,
-            routeCode: r.code,
-            employees: tgtEmps,
-            site: activeSite,
-            shift: activeShift,
-            direction: activeRoster.direction,
-            vehicleType: vt,
-            zonesById,
-            config: activeConfig,
-            existingAllocation: r,
-            existingGuard: r.guard,
-            uploadedRows: activeRoster.uploadedRosterRows,
-            isClubbed: r.isClubbed,
-            clubGroupId: r.clubGroupId,
-            originalZoneIds: r.originalZoneIds,
-          })
+        const nextTgtZones = Array.from(
+          new Set([...(r.originalZoneIds ?? r.zoneIds ?? []), empToMove.zoneId].filter(Boolean))
         );
+        const rebuiltTgt = sequenceAndMetricsForEmployees({
+          routeId: r.id,
+          routeCode: r.code,
+          employees: tgtEmps,
+          site: activeSite,
+          shift: shiftWithRouteTime(r, activeShift, activeRoster.direction),
+          direction: activeRoster.direction,
+          vehicleType: vt,
+          zonesById,
+          config: activeConfig,
+          existingAllocation: r,
+          existingGuard: r.guard,
+          uploadedRows: activeRoster.uploadedRosterRows,
+          isClubbed: r.isClubbed,
+          clubGroupId: r.clubGroupId,
+          originalZoneIds: nextTgtZones.length > 0 ? nextTgtZones : r.originalZoneIds,
+        });
+        updatedRoutes.push(preserveRouteMeta(r, rebuiltTgt));
       } else {
         updatedRoutes.push(r);
       }
     }
 
-    await commitRoutesChange(updatedRoutes);
+    const resequencedRoutes = resequenceRouteCodes(updatedRoutes);
+    const updatedTarget = resequencedRoutes.find((r) => r.id === targetRouteId);
+    await commitRoutesChange(resequencedRoutes);
     showToast({
-      title: `Moved ${empToMove.name} to ${tgt.code}`,
+      title: `Moved ${empToMove.name} to ${updatedTarget?.code ?? tgt.code}`,
+      variant: 'info',
+    });
+  };
+
+  const openExtraRouteModal = () => {
+    if (!activeRoster || !canMutateRoutes) return;
+    const defaultVt = [...vehicleTypes]
+      .filter((v) => v.status === 'active' && !v.isDeleted)
+      .sort((a, b) => a.usableSeats - b.usableSeats)[0] ?? vehicleTypes[0];
+    setExtraRouteVtId(defaultVt?.id ?? '');
+    setExtraRouteBandId(
+      selectedBandId || timeBands[0]?.bandId || activeRoster.bands?.[0]?.bandId || ''
+    );
+    setExtraRouteEmpIds([]);
+    setExtraRouteModalOpen(true);
+  };
+
+  const handleConfirmCreateExtraRoute = async () => {
+    if (!activeRoster || !activeSite || !activeShift || !canMutateRoutes) return;
+    const vt =
+      vehicleTypes.find((v) => v.id === extraRouteVtId) ??
+      [...vehicleTypes].sort((a, b) => a.usableSeats - b.usableSeats)[0];
+    if (!vt) return;
+
+    const chosenBand = timeBands.find((b) => b.bandId === extraRouteBandId);
+    const bandMeta: Pick<RosterRoute, 'bandId' | 'shiftTime' | 'shiftId' | 'nightShift'> =
+      chosenBand
+        ? {
+            bandId: chosenBand.bandId,
+            shiftTime: chosenBand.referenceTime,
+            shiftId: chosenBand.shiftId,
+            nightShift: chosenBand.nightFlag,
+          }
+        : { nightShift: Boolean(activeShift.nightFlag) };
+    const bandCodePrefix = chosenBand
+      ? `B${chosenBand.referenceTime.replace(':', '')}`
+      : isMultiTimeRoster && activeRoster.routes[0]?.code.match(/^B\d{4}-\d+/i)
+      ? activeRoster.routes[0].code.split('-')[0].toUpperCase()
+      : null;
+
+    const chosenEmps = extraRouteEmpIds
+      .map((id) => employeesByDocId.get(id))
+      .filter((e): e is EmployeeRecord => Boolean(e));
+
+    const zoneId = chosenEmps[0]?.zoneId ?? activeSite.zoneId;
+    const zoneCode = zonesById.get(zoneId)?.code ?? zoneId.slice(0, 4).toUpperCase();
+    const provisionalCode = bandCodePrefix
+      ? `${bandCodePrefix}-99`
+      : `${activeRoster.direction === 'PICKUP' ? 'PK' : 'DR'}-${zoneCode}-99`;
+    const newRouteId = `${chosenBand ? `${chosenBand.bandId}_` : ''}rt_extra_${Date.now().toString(36)}_${Math.random()
+      .toString(36)
+      .slice(2, 5)}`;
+
+    const built = sequenceAndMetricsForEmployees({
+      routeId: newRouteId,
+      routeCode: provisionalCode,
+      employees: chosenEmps,
+      site: activeSite,
+      shift: shiftWithRouteTime(bandMeta, activeShift, activeRoster.direction),
+      direction: activeRoster.direction,
+      vehicleType: vt,
+      zonesById,
+      config: activeConfig,
+      uploadedRows: activeRoster.uploadedRosterRows,
+      originalZoneIds: chosenEmps.length > 0 ? Array.from(new Set(chosenEmps.map((e) => e.zoneId).filter(Boolean))) : [zoneId],
+    });
+    const newRoute = preserveRouteMeta(bandMeta, built);
+
+    const nextRoutes = [...activeRoster.routes];
+    if (chosenBand) {
+      let lastIdx = -1;
+      for (let i = 0; i < nextRoutes.length; i++) {
+        if (nextRoutes[i].bandId === chosenBand.bandId) lastIdx = i;
+      }
+      if (lastIdx >= 0) nextRoutes.splice(lastIdx + 1, 0, newRoute);
+      else nextRoutes.push(newRoute);
+    } else {
+      nextRoutes.push(newRoute);
+    }
+
+    const resequenced = resequenceRouteCodes(nextRoutes);
+    const createdFinal = resequenced.find((r) => r.id === newRouteId);
+    await commitRoutesChange(resequenced);
+    setExtraRouteModalOpen(false);
+    showToast({
+      title: `Created extra route ${createdFinal?.code ?? newRoute.code}`,
+      description:
+        chosenEmps.length > 0
+          ? `Added ${chosenEmps.length} employee(s) and updated route sequence.`
+          : 'Empty route added — drag or move employees into it.',
+      variant: 'success',
+    });
+  };
+
+  const openSplitRouteModal = (route: RosterRoute) => {
+    if (!canMutateRoutes || route.locked || route.stops.length < 2) return;
+    const half = Math.ceil(route.stops.length / 2);
+    setSplitRouteModal(route);
+    setSplitMoveEmpIds(route.stops.slice(half).map((s) => s.employeeDocId));
+    setSplitNewVtId(route.vehicleTypeId);
+  };
+
+  const executeSplitRoute = async (
+    sourceRoute: RosterRoute,
+    moveEmpIds: string[],
+    newVehicleTypeId?: string
+  ) => {
+    if (!activeRoster || !activeSite || !activeShift || !canMutateRoutes || sourceRoute.locked) {
+      return;
+    }
+    const moveSet = new Set(moveEmpIds);
+    const stayEmps = sourceRoute.stops
+      .filter((s) => !moveSet.has(s.employeeDocId))
+      .map((s) => employeesByDocId.get(s.employeeDocId))
+      .filter((e): e is EmployeeRecord => Boolean(e));
+    const moveEmps = sourceRoute.stops
+      .filter((s) => moveSet.has(s.employeeDocId))
+      .map((s) => employeesByDocId.get(s.employeeDocId))
+      .filter((e): e is EmployeeRecord => Boolean(e));
+
+    if (stayEmps.length === 0 || moveEmps.length === 0) {
+      showToast({
+        title: 'Cannot split route',
+        description: 'Keep at least 1 employee on each route when splitting.',
+        variant: 'warning',
+      });
+      return;
+    }
+
+    const stayVt =
+      vehicleTypes.find((v) => v.id === sourceRoute.vehicleTypeId) ?? vehicleTypes[0];
+    const newVt =
+      vehicleTypes.find((v) => v.id === (newVehicleTypeId || sourceRoute.vehicleTypeId)) ?? stayVt;
+    const effectiveShift = shiftWithRouteTime(sourceRoute, activeShift, activeRoster.direction);
+
+    const stayZones = Array.from(new Set(stayEmps.map((e) => e.zoneId).filter(Boolean)));
+    const moveZones = Array.from(new Set(moveEmps.map((e) => e.zoneId).filter(Boolean)));
+
+    const rebuiltStay = preserveRouteMeta(
+      sourceRoute,
+      sequenceAndMetricsForEmployees({
+        routeId: sourceRoute.id,
+        routeCode: sourceRoute.code,
+        employees: stayEmps,
+        site: activeSite,
+        shift: effectiveShift,
+        direction: activeRoster.direction,
+        vehicleType: stayVt,
+        zonesById,
+        config: activeConfig,
+        existingAllocation: sourceRoute,
+        existingGuard: sourceRoute.guard,
+        uploadedRows: activeRoster.uploadedRosterRows,
+        isClubbed: stayZones.length > 1,
+        clubGroupId: stayZones.length > 1 ? sourceRoute.clubGroupId : null,
+        originalZoneIds: stayZones.length > 0 ? stayZones : sourceRoute.originalZoneIds,
+      })
+    );
+
+    const bandPrefixMatch = /^(B\d{4})-\d+/i.exec(sourceRoute.code);
+    const newZoneCode =
+      zonesById.get(moveZones[0] ?? activeSite.zoneId)?.code ??
+      (moveZones[0] ?? 'ZN').slice(0, 4).toUpperCase();
+    const provisionalCode = bandPrefixMatch
+      ? `${bandPrefixMatch[1].toUpperCase()}-99`
+      : `${activeRoster.direction === 'PICKUP' ? 'PK' : 'DR'}-${newZoneCode}-99`;
+    const splitId = `${sourceRoute.bandId ? `${sourceRoute.bandId}_` : ''}rt_split_${Date.now().toString(36)}_${Math.random()
+      .toString(36)
+      .slice(2, 5)}`;
+
+    const builtNew = preserveRouteMeta(
+      sourceRoute,
+      sequenceAndMetricsForEmployees({
+        routeId: splitId,
+        routeCode: provisionalCode,
+        employees: moveEmps,
+        site: activeSite,
+        shift: effectiveShift,
+        direction: activeRoster.direction,
+        vehicleType: newVt,
+        zonesById,
+        config: activeConfig,
+        uploadedRows: activeRoster.uploadedRosterRows,
+        isClubbed: false,
+        clubGroupId: null,
+        originalZoneIds: moveZones,
+      })
+    );
+
+    const nextRoutes: RosterRoute[] = [];
+    for (const r of activeRoster.routes) {
+      if (r.id === sourceRoute.id) {
+        nextRoutes.push(rebuiltStay, builtNew);
+      } else {
+        nextRoutes.push(r);
+      }
+    }
+
+    const resequenced = resequenceRouteCodes(nextRoutes);
+    const finalStay = resequenced.find((r) => r.id === sourceRoute.id);
+    const finalNew = resequenced.find((r) => r.id === splitId);
+    await commitRoutesChange(resequenced);
+    setSplitRouteModal(null);
+    showToast({
+      title: `Split into ${finalStay?.code ?? sourceRoute.code} & ${finalNew?.code ?? builtNew.code}`,
+      description: `${stayEmps.length} passenger(s) stayed · ${moveEmps.length} moved to new route.`,
+      variant: 'success',
+    });
+  };
+
+  const handleConfirmSplitRoute = async () => {
+    if (!splitRouteModal) return;
+    await executeSplitRoute(splitRouteModal, splitMoveEmpIds, splitNewVtId);
+  };
+
+  const handleDeleteEmptyRoute = async (routeId: string) => {
+    if (!activeRoster || !canMutateRoutes) return;
+    const target = activeRoster.routes.find((r) => r.id === routeId);
+    if (!target || target.locked || target.stops.length > 0) return;
+    const resequenced = resequenceRouteCodes(
+      activeRoster.routes.filter((r) => r.id !== routeId)
+    );
+    await commitRoutesChange(resequenced);
+    showToast({
+      title: `Removed empty route ${target.code}`,
+      description: 'Remaining routes re-sequenced automatically.',
       variant: 'info',
     });
   };
@@ -1715,8 +1966,9 @@ export const RosterPage: React.FC = () => {
     historyEntry: RosterClubHistoryEntry
   ) => {
     if (!activeRoster) return;
+    const resequenced = resequenceRouteCodes(nextRoutes);
     const nextHistory = [...(activeRoster.clubHistory ?? []), historyEntry].slice(-30);
-    await commitRoutesChange(nextRoutes, 'Routes Generated', {
+    await commitRoutesChange(resequenced, 'Routes Generated', {
       clubHistory: nextHistory,
     });
     patchLocalRoster(activeRoster.id, { clubHistory: nextHistory });
@@ -2078,6 +2330,7 @@ export const RosterPage: React.FC = () => {
                       siteName: activeSite?.name ?? activeRoster.siteId,
                       shiftName: activeShift?.name ?? activeRoster.shiftId,
                       vendorNamesById,
+                      zones,
                     })
                   }
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -2729,13 +2982,23 @@ export const RosterPage: React.FC = () => {
                   direction={activeRoster.direction}
                 />
               ) : activeRoster.routes.length === 0 ? (
-                <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-2">
+                <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-3">
                   <p className="text-sm font-medium text-slate-800">
                     No routes generated for this roster yet.
                   </p>
                   <p className="text-xs text-slate-500">
-                    Review the employee list or click &quot;Generate Routes&quot; to group by zone and sequence stops automatically.
+                    Review the employee list, click &quot;Generate Routes&quot;, or add an extra route manually.
                   </p>
+                  {!isVendorPortal && canMutateRoutes && (
+                    <button
+                      type="button"
+                      onClick={openExtraRouteModal}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Create Extra Route
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -2809,6 +3072,14 @@ export const RosterPage: React.FC = () => {
                               Clear Guard
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={openExtraRouteModal}
+                            className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Extra Route
+                          </button>
                         </div>
                       )}
                     </div>
@@ -3031,6 +3302,23 @@ export const RosterPage: React.FC = () => {
                             >
                               {route.seatsUsed}/{route.usableSeats} seats · {route.totalKm} km ·{' '}
                               {route.totalDurationMin} min
+                              {(() => {
+                                const detourSum = calculateRouteBillingDistance(
+                                  route.stops,
+                                  activeRoster.direction
+                                );
+                                if (detourSum.billingKm === null) return null;
+                                return (
+                                  <span
+                                    title={`Official billing basis (${
+                                      activeRoster.direction === 'DROP' ? 'from' : 'to'
+                                    } ${DETOUR_BILLING_ORIGIN.address})`}
+                                    className="ml-1.5 inline-flex items-center rounded bg-teal-50 px-1.5 py-0.5 text-[11px] font-semibold text-teal-800"
+                                  >
+                                    Billing: {detourSum.billingKm.toFixed(2)} km
+                                  </span>
+                                );
+                              })()}
                             </span>
                           </div>
 
@@ -3085,6 +3373,30 @@ export const RosterPage: React.FC = () => {
                                     </option>
                                   ))}
                                 </select>
+
+                                {!route.locked && route.stops.length >= 2 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openSplitRouteModal(route)}
+                                    title="Split this route into two routes"
+                                    className="inline-flex items-center gap-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-1 text-xs font-medium text-indigo-800 hover:bg-indigo-100"
+                                  >
+                                    <Scissors className="h-3.5 w-3.5" />
+                                    Split
+                                  </button>
+                                )}
+
+                                {!route.locked && route.stops.length === 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteEmptyRoute(route.id)}
+                                    title="Remove empty route"
+                                    className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-100"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    Remove
+                                  </button>
+                                )}
 
                                 <button
                                   type="button"
@@ -3357,6 +3669,14 @@ export const RosterPage: React.FC = () => {
                                 <th className="py-2 pr-3">Gender</th>
                                 <th className="py-2 pr-3">Zone</th>
                                 <th className="py-2 pr-3">Pickup / Drop Point</th>
+                                <th
+                                  className="py-2 pr-3"
+                                  title={`Distance ${
+                                    activeRoster.direction === 'DROP' ? 'from' : 'to'
+                                  } ${DETOUR_BILLING_ORIGIN.address} (official billing basis)`}
+                                >
+                                  Distance (km)
+                                </th>
                                 <th className="py-2 pr-3">Detour</th>
                                 {canMutateRoutes && !route.locked && (
                                   <th className="py-2 pr-4 text-right">Move Route</th>
@@ -3390,6 +3710,7 @@ export const RosterPage: React.FC = () => {
                                   <td className="py-2 pr-3 text-emerald-900 max-w-xs truncate">
                                     {route.guard?.pickupPoint || '—'}
                                   </td>
+                                  <td className="py-2 pr-3 text-emerald-700">—</td>
                                   <td className="py-2 pr-3 text-emerald-700">
                                     {route.guard?.chargeable === false ? 'Non-billable' : '1 seat'}
                                   </td>
@@ -3472,6 +3793,42 @@ export const RosterPage: React.FC = () => {
                                   <td className="py-2 pr-3 text-slate-600 max-w-xs truncate">
                                     {stop.address}
                                   </td>
+                                  <td className="py-2 pr-3 whitespace-nowrap">
+                                    {(() => {
+                                      const distRes =
+                                        typeof stop.detourOriginKm === 'number' &&
+                                        Number.isFinite(stop.detourOriginKm)
+                                          ? {
+                                              km: stop.detourOriginKm,
+                                              method: stop.distanceMethod ?? 'HAVERSINE_ROAD',
+                                            }
+                                          : calculateDetourDistanceKm(stop, activeRoster.direction);
+                                      if (distRes.km === null) {
+                                        return (
+                                          <span
+                                            title="Missing GPS coordinates for stop"
+                                            className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800"
+                                          >
+                                            No GPS
+                                          </span>
+                                        );
+                                      }
+                                      return (
+                                        <span
+                                          title={`${distRes.km.toFixed(2)} km ${
+                                            activeRoster.direction === 'DROP' ? 'from' : 'to'
+                                          } ${DETOUR_BILLING_ORIGIN.address} (${
+                                            distRes.method === 'GOOGLE_MATRIX'
+                                              ? 'Google Route Matrix'
+                                              : 'Haversine × 1.28'
+                                          })`}
+                                          className="font-mono font-semibold text-teal-800"
+                                        >
+                                          {distRes.km.toFixed(2)} km
+                                        </span>
+                                      );
+                                    })()}
+                                  </td>
                                   <td className="py-2 pr-3">
                                     <span
                                       className={
@@ -3488,7 +3845,9 @@ export const RosterPage: React.FC = () => {
                                       <select
                                         value=""
                                         onChange={(e) => {
-                                          if (e.target.value) {
+                                          if (e.target.value === '__NEW_ROUTE__') {
+                                            void executeSplitRoute(route, [stop.employeeDocId]);
+                                          } else if (e.target.value) {
                                             handleMoveEmployeeBetweenRoutes(
                                               stop.employeeDocId,
                                               route.id,
@@ -3499,6 +3858,9 @@ export const RosterPage: React.FC = () => {
                                         className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700"
                                       >
                                         <option value="">Move to...</option>
+                                        {route.stops.length >= 2 && (
+                                          <option value="__NEW_ROUTE__">+ Split to new route</option>
+                                        )}
                                         {activeRoster.routes
                                           .filter((r2) => r2.id !== route.id && !r2.locked)
                                           .map((r2) => (
@@ -3530,7 +3892,13 @@ export const RosterPage: React.FC = () => {
               fleetGap={fleetGap}
               vendors={vendors}
               eligibleVehicles={eligibleVehicles}
+              allVehicles={vehicles}
+              vehicleTypes={vehicleTypes}
+              busyVehicleIds={busyVehicleIds}
               eligibleDrivers={eligibleDrivers}
+              allDrivers={drivers}
+              zones={zones}
+              direction={activeRoster.direction}
               canEditAllocation={
                 isVendorPortal
                   ? canEdit || canApprove
@@ -4079,6 +4447,238 @@ export const RosterPage: React.FC = () => {
             })
           }
         />
+      )}
+
+      {extraRouteModalOpen && activeRoster && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[1px]">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">Create Extra Route</h3>
+                <p className="text-xs text-slate-500">
+                  Adds a new route to this roster and updates route sequence numbers automatically.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExtraRouteModalOpen(false)}
+                className="rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-100"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="text-xs font-medium text-slate-700 space-y-1">
+                <span>Vehicle Type</span>
+                <select
+                  value={extraRouteVtId}
+                  onChange={(e) => setExtraRouteVtId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+                >
+                  {vehicleTypes
+                    .filter((vt) => vt.status === 'active' && !vt.isDeleted)
+                    .map((vt) => (
+                      <option key={vt.id} value={vt.id}>
+                        {vt.name} ({vt.usableSeats} seats)
+                      </option>
+                    ))}
+                </select>
+              </label>
+
+              {isMultiTimeRoster && timeBands.length > 0 && (
+                <label className="text-xs font-medium text-slate-700 space-y-1">
+                  <span>Shift Time Band</span>
+                  <select
+                    value={extraRouteBandId}
+                    onChange={(e) => setExtraRouteBandId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+                  >
+                    {timeBands.map((b) => (
+                      <option key={b.bandId} value={b.bandId}>
+                        {b.referenceTime} ({b.employeeCount} emp)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+
+            {unroutedEmployees.length > 0 ? (
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-slate-700">
+                  Add unrouted employees (optional)
+                </p>
+                <div className="max-h-48 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
+                  {unroutedEmployees.map((emp) => {
+                    const checked = extraRouteEmpIds.includes(emp.id);
+                    return (
+                      <label
+                        key={emp.id}
+                        className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-xs hover:bg-slate-50"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setExtraRouteEmpIds((prev) =>
+                              e.target.checked
+                                ? [...prev, emp.id]
+                                : prev.filter((id) => id !== emp.id)
+                            )
+                          }
+                          className="h-3.5 w-3.5 rounded border-slate-300"
+                        />
+                        <span className="font-medium text-slate-900">{emp.name}</span>
+                        <span className="text-slate-500">
+                          {emp.employeeId} · {zonesById.get(emp.zoneId)?.name ?? emp.zoneId}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <p className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                No unrouted employees right now. An empty route will be created so you can move or drag staff into it immediately.
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setExtraRouteModalOpen(false)}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmCreateExtraRoute()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Create Route
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {splitRouteModal && activeRoster && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[1px]">
+          <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  Split Route {splitRouteModal.code}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Tick the employees to move into a new route. Both routes will re-sequence stops and route numbers automatically.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSplitRouteModal(null)}
+                className="rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-100"
+              >
+                Close
+              </button>
+            </div>
+
+            <label className="block text-xs font-medium text-slate-700 space-y-1">
+              <span>Vehicle Type for New Route</span>
+              <select
+                value={splitNewVtId}
+                onChange={(e) => setSplitNewVtId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+              >
+                {vehicleTypes
+                  .filter((vt) => vt.status === 'active' && !vt.isDeleted)
+                  .map((vt) => (
+                    <option key={vt.id} value={vt.id}>
+                      {vt.name} ({vt.usableSeats} seats)
+                    </option>
+                  ))}
+              </select>
+            </label>
+
+            <div className="max-h-64 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
+              {splitRouteModal.stops.map((stop) => {
+                const moveChecked = splitMoveEmpIds.includes(stop.employeeDocId);
+                return (
+                  <label
+                    key={stop.employeeDocId}
+                    className={`flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-xs ${
+                      moveChecked ? 'bg-indigo-50/70' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={moveChecked}
+                        onChange={(e) =>
+                          setSplitMoveEmpIds((prev) =>
+                            e.target.checked
+                              ? [...prev, stop.employeeDocId]
+                              : prev.filter((id) => id !== stop.employeeDocId)
+                          )
+                        }
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600"
+                      />
+                      <div>
+                        <p className="font-medium text-slate-900">
+                          {stop.employeeName}{' '}
+                          <span className="font-normal text-slate-500">({stop.employeeId})</span>
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {stop.plannedTime} · {stop.zoneName} · {stop.address}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-semibold ${
+                        moveChecked
+                          ? 'bg-indigo-100 text-indigo-800'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {moveChecked ? 'New Route' : `Stay on ${splitRouteModal.code}`}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between text-xs text-slate-600">
+              <span>
+                Staying: <strong>{splitRouteModal.stops.length - splitMoveEmpIds.length}</strong> · Moving to new route:{' '}
+                <strong>{splitMoveEmpIds.length}</strong>
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSplitRouteModal(null)}
+                  className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    splitMoveEmpIds.length === 0 ||
+                    splitMoveEmpIds.length >= splitRouteModal.stops.length
+                  }
+                  onClick={() => void handleConfirmSplitRoute()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-40"
+                >
+                  <Scissors className="h-3.5 w-3.5" />
+                  Split Route
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

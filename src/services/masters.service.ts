@@ -17,6 +17,7 @@ import { handleFirestoreError, OperationType } from '../lib/firestoreError';
 import {
   cleanCellText,
   cleanPincode,
+  extractPincodesFromCell,
   yieldToBrowser,
   type ParsedExcelRow,
 } from '../lib/excel';
@@ -1436,6 +1437,19 @@ export interface PlannedZoneMutation {
   hasChanges: boolean;
 }
 
+export interface ZoneImportSummary {
+  code: string;
+  name: string;
+  rowsRead: number;
+  uniquePincodesExisting: number;
+  uniquePincodesNew: number;
+  uniquePincodesTotal: number;
+  uniqueAreasExisting: number;
+  uniqueAreasNew: number;
+  uniqueAreasTotal: number;
+  duplicatePinRows: number;
+}
+
 export interface PincodeZonePreview {
   mode: PincodeMappingMode;
   groupBy: PincodeGroupBy;
@@ -1446,6 +1460,8 @@ export interface PincodeZonePreview {
   unchangedZones: number;
   pincodesToAdd: number;
   areasToAdd: number;
+  duplicatePinRowCount: number;
+  zoneSummaries: ZoneImportSummary[];
   skippedCount: number;
   reasonCounts: BulkImportReasonCounts;
   errorRows: BulkImportErrorRow[];
@@ -1515,6 +1531,8 @@ export async function planPincodeZoneMapping(params: {
       existingAreas: Set<string>;
       newPincodes: Set<string>;
       newAreas: Set<string>;
+      rowsRead: number;
+      duplicatePinRows: number;
     }
   >();
 
@@ -1544,6 +1562,8 @@ export async function planPincodeZoneMapping(params: {
         existingAreas: new Set(existing?.areas ?? []),
         newPincodes: new Set(),
         newAreas: new Set(),
+        rowsRead: 0,
+        duplicatePinRows: 0,
       });
     } else if (city && !plannedMeta.get(key)!.city) {
       plannedMeta.get(key)!.city = city.slice(0, 80);
@@ -1576,29 +1596,20 @@ export async function planPincodeZoneMapping(params: {
     const rawArea = cleanCellText(getFieldVal(raw, columnMap.area, ['Area', 'area']));
     const rawPin = getFieldVal(raw, columnMap.pincode, ['Pincode', 'pincode']);
 
-    // Resolve standard Delhi NCR zone aliases (DEL, GGN/Gurgaon/Gurugram, FBD, NOD/Noida, GNOD/Greater Noida)
-    const matchedNcrSpec =
-      resolveNcrStandardZone(rawZoneCodeInput) ||
-      resolveNcrStandardZone(rawZoneName) ||
-      resolveNcrStandardZone(rawCity);
-    const normalizedZoneCode = rawZoneCode
-      ? resolveNcrStandardZone(rawZoneCodeInput)?.code ?? rawZoneCode
-      : matchedNcrSpec?.code ?? '';
-
-    const pinResult = cleanPincode(rawPin);
+    const extractedPins = extractPincodesFromCell(rawPin);
     const hasPinInput = cleanCellText(rawPin) !== '';
-    if (hasPinInput && !pinResult.valid) {
+    if (hasPinInput && extractedPins.validPins.length === 0) {
       reasonCounts.invalidPincode++;
       errorRows.push({
         rowNumber,
-        reason: pinResult.reason || 'Invalid pincode (must be 6 digits)',
+        reason: `Invalid pincode "${cleanCellText(rawPin)}" (must be 6 digits)`,
         raw,
       });
       continue;
     }
 
-    const validPin = pinResult.valid ? pinResult.value : '';
-    if (!validPin && !rawArea) {
+    const validPins = extractedPins.validPins;
+    if (validPins.length === 0 && !rawArea) {
       reasonCounts.missingRequired++;
       errorRows.push({
         rowNumber,
@@ -1608,6 +1619,31 @@ export async function planPincodeZoneMapping(params: {
       continue;
     }
 
+    const primaryPin = validPins[0] ?? '';
+    // If zone/city columns are blank, safely infer uniquely identifiable NCR prefixes (110=DEL, 122=GGN, 121=FBD).
+    // Do NOT guess 201xxx since Noida (NOD) and Greater Noida (GNOD) share it.
+    const prefixNcrSpec =
+      !rawZoneCodeInput && !rawZoneName && !rawCity
+        ? primaryPin.startsWith('110')
+          ? resolveNcrStandardZone('DEL')
+          : primaryPin.startsWith('122')
+          ? resolveNcrStandardZone('GGN')
+          : primaryPin.startsWith('121')
+          ? resolveNcrStandardZone('FBD')
+          : null
+        : null;
+
+    // Resolve standard Delhi NCR zone aliases (DEL, GGN/Gurgaon/Gurugram, FBD, NOD/Noida, GNOD/Greater Noida)
+    const matchedNcrSpec =
+      resolveNcrStandardZone(rawZoneCodeInput) ||
+      resolveNcrStandardZone(rawZoneName) ||
+      resolveNcrStandardZone(rawCity) ||
+      prefixNcrSpec;
+    const normalizedZoneCode = rawZoneCode
+      ? resolveNcrStandardZone(rawZoneCodeInput)?.code ?? rawZoneCode
+      : matchedNcrSpec?.code ?? '';
+
+    const validPin = primaryPin;
     // Track non-blocking Delhi NCR check
     const ncrWarning = checkOutsideDelhiNcr({
       city: rawCity || rawState,
@@ -1761,20 +1797,25 @@ export async function planPincodeZoneMapping(params: {
 
     const fallbackCityLabel = matchedNcrSpec?.city || rawCity || getDefaultLocation(client.city).label;
     const targetKey = ensureBucket(client, existingZone, targetCode, targetName, fallbackCityLabel);
+    plannedMeta.get(targetKey)!.rowsRead++;
 
-    entries.push({
-      rowNumber,
-      raw,
-      client,
-      targetKey,
-      isNew: !existingZone,
-      zoneId: plannedMeta.get(targetKey)!.zoneId,
-      zoneCode: targetCode,
-      zoneName: targetName,
-      city: fallbackCityLabel,
-      pincode: validPin,
-      area: rawArea,
-    });
+    // Push one entry per valid pincode extracted from the cell (or one area-only entry if no pincode).
+    const pinsToPush = validPins.length > 0 ? validPins : [''];
+    for (const pin of pinsToPush) {
+      entries.push({
+        rowNumber,
+        raw,
+        client,
+        targetKey,
+        isNew: !existingZone,
+        zoneId: plannedMeta.get(targetKey)!.zoneId,
+        zoneCode: targetCode,
+        zoneName: targetName,
+        city: fallbackCityLabel,
+        pincode: pin,
+        area: rawArea,
+      });
+    }
   }
 
   // Pass 2: detect pincodes mapped to multiple zones within the same client
@@ -1842,8 +1883,12 @@ export async function planPincodeZoneMapping(params: {
       }
     }
 
-    if (addPin && !bucket.existingPincodes.has(e.pincode)) {
-      bucket.newPincodes.add(e.pincode);
+    if (addPin) {
+      if (bucket.existingPincodes.has(e.pincode) || bucket.newPincodes.has(e.pincode)) {
+        bucket.duplicatePinRows++;
+      } else {
+        bucket.newPincodes.add(e.pincode);
+      }
     }
     if (e.area && !bucket.existingAreas.has(e.area)) {
       bucket.newAreas.add(e.area);
@@ -1947,6 +1992,28 @@ export async function planPincodeZoneMapping(params: {
     });
   }
 
+  const zoneSummaries: ZoneImportSummary[] = Array.from(plannedMeta.values()).map((bucket) => {
+    const uniquePincodesExisting = bucket.existingPincodes.size;
+    const uniquePincodesTotal = Math.min(MAX_ZONE_PINCODES, uniquePincodesExisting + bucket.newPincodes.size);
+    const uniquePincodesNew = Math.max(0, uniquePincodesTotal - uniquePincodesExisting);
+    const uniqueAreasExisting = bucket.existingAreas.size;
+    const uniqueAreasTotal = Math.min(MAX_ZONE_AREAS, uniqueAreasExisting + bucket.newAreas.size);
+    const uniqueAreasNew = Math.max(0, uniqueAreasTotal - uniqueAreasExisting);
+    return {
+      code: bucket.code,
+      name: bucket.name,
+      rowsRead: bucket.rowsRead,
+      uniquePincodesExisting,
+      uniquePincodesNew,
+      uniquePincodesTotal,
+      uniqueAreasExisting,
+      uniqueAreasNew,
+      uniqueAreasTotal,
+      duplicatePinRows: bucket.duplicatePinRows,
+    };
+  });
+  const duplicatePinRowCount = zoneSummaries.reduce((sum, z) => sum + z.duplicatePinRows, 0);
+
   return {
     mode,
     groupBy,
@@ -1957,6 +2024,8 @@ export async function planPincodeZoneMapping(params: {
     unchangedZones,
     pincodesToAdd,
     areasToAdd,
+    duplicatePinRowCount,
+    zoneSummaries,
     skippedCount: errorRows.length,
     reasonCounts,
     errorRows,

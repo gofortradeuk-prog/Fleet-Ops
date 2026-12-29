@@ -8,10 +8,16 @@ import {
   PhoneForwarded,
   ShieldAlert,
 } from 'lucide-react';
+import {
+  DETOUR_BILLING_ORIGIN,
+  calculateRouteBillingDistance,
+} from '../../lib/detourDistance';
+import { resolveLinkedDriverForVehicle } from '../../lib/rosterEngine';
 import type { UserRecord, VendorRecord } from '../../types/auth';
 import type { DriverRecord, VehicleRecord } from '../../types/fleet';
 import type { GuardMode } from '../../types/guard';
-import type { FleetGapSummary, RosterRoute } from '../../types/roster';
+import type { ZoneRecord, VehicleTypeRecord } from '../../types/masters';
+import type { FleetGapSummary, RosterDirection, RosterRoute } from '../../types/roster';
 
 interface RosterAllocationPanelProps {
   currentUser: UserRecord;
@@ -19,7 +25,13 @@ interface RosterAllocationPanelProps {
   fleetGap: FleetGapSummary;
   vendors: VendorRecord[];
   eligibleVehicles: VehicleRecord[];
+  allVehicles?: VehicleRecord[];
+  vehicleTypes?: VehicleTypeRecord[];
+  busyVehicleIds?: Set<string>;
   eligibleDrivers: DriverRecord[];
+  allDrivers?: DriverRecord[];
+  zones?: ZoneRecord[];
+  direction?: RosterDirection;
   canEditAllocation: boolean;
   onUpdateRouteAllocation: (
     routeId: string,
@@ -51,7 +63,13 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
   fleetGap,
   vendors,
   eligibleVehicles,
+  allVehicles,
+  vehicleTypes,
+  busyVehicleIds,
   eligibleDrivers,
+  allDrivers,
+  zones,
+  direction = 'DROP',
   canEditAllocation,
   onUpdateRouteAllocation,
   onOpenClubbing,
@@ -76,6 +94,40 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
   const usedDriverIds = new Set(
     routes.map((r) => r.driverId).filter((id): id is string => Boolean(id))
   );
+
+  const zoneNameById = new Map<string, string>();
+  for (const z of zones ?? []) {
+    if (z.name?.trim()) zoneNameById.set(z.id, z.name.trim());
+  }
+
+  const getRouteZoneLabel = (route: RosterRoute): { display: string; full: string } => {
+    const seen = new Set<string>();
+    const names: string[] = [];
+    const push = (raw?: string | null) => {
+      const clean = (raw ?? '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      names.push(clean);
+    };
+
+    if (route.primaryZoneId) push(zoneNameById.get(route.primaryZoneId));
+    for (const stop of route.stops ?? []) {
+      push(stop.zoneName || (stop.zoneId ? zoneNameById.get(stop.zoneId) : ''));
+    }
+    for (const zid of route.zoneIds ?? []) {
+      push(zoneNameById.get(zid));
+    }
+
+    if (names.length === 0) {
+      return { display: route.code, full: route.code };
+    }
+    const full = names.join(' + ');
+    const display =
+      names.length <= 2 ? full : `${names.slice(0, 2).join(' + ')} +${names.length - 2}`;
+    return { display, full };
+  };
 
   return (
     <div className="space-y-6">
@@ -226,7 +278,7 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead>
               <tr className="text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <th className="py-2 pr-3">Route</th>
+                <th className="py-2 pr-3">Zone / Route</th>
                 <th className="py-2 pr-3">Status</th>
                 <th className="py-2 pr-3">Primary Vendor</th>
                 <th className="py-2 pr-3">Sub-vendor</th>
@@ -241,21 +293,126 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
                   (sv) => !route.vendorId || sv.parentVendorId === route.vendorId
                 );
 
-                const activeOwnerScope = route.subVendorId || route.vendorId;
-                const matchingVehicles = eligibleVehicles.filter((v) => {
-                  const isOwnSelected = v.id === route.vehicleId;
-                  if (!isOwnSelected && usedVehicleIds.has(v.id)) return false;
-                  if (v.vehicleTypeId !== route.vehicleTypeId) return false;
-                  if (!activeOwnerScope) return true;
+                const vehicleTypeNameById = new Map<string, string>();
+                for (const vt of vehicleTypes ?? []) {
+                  vehicleTypeNameById.set(vt.id, vt.name);
+                }
+
+                const matchesVendorScope = (v: VehicleRecord): boolean => {
+                  if (!route.vendorId && !route.subVendorId) return true;
+                  if (route.subVendorId) {
+                    return v.ownerVendorId === route.subVendorId;
+                  }
                   return (
-                    v.ownerVendorId === activeOwnerScope ||
+                    v.ownerVendorId === route.vendorId ||
                     v.parentVendorId === route.vendorId
                   );
+                };
+
+                const freeEligibleForRoute = eligibleVehicles.filter(
+                  (v) => v.id === route.vehicleId || !usedVehicleIds.has(v.id)
+                );
+
+                // 1) Exact match: same vehicle type + selected vendor/sub-vendor
+                const matchingVehicles = freeEligibleForRoute.filter(
+                  (v) => v.vehicleTypeId === route.vehicleTypeId && matchesVendorScope(v)
+                );
+                const matchingIds = new Set(matchingVehicles.map((v) => v.id));
+
+                // 2) Fallback when a sub-vendor is picked: primary vendor's own cabs (same type)
+                const primaryFleetFallbackVehicles = route.subVendorId
+                  ? freeEligibleForRoute.filter(
+                      (v) =>
+                        !matchingIds.has(v.id) &&
+                        v.vehicleTypeId === route.vehicleTypeId &&
+                        (v.ownerVendorId === route.vendorId ||
+                          v.parentVendorId === route.vendorId)
+                    )
+                  : [];
+                for (const v of primaryFleetFallbackVehicles) matchingIds.add(v.id);
+
+                // 3) Other vehicle types inside the same vendor scope (or all free eligible if no vendor set)
+                const otherTypeVehicles = freeEligibleForRoute.filter(
+                  (v) =>
+                    !matchingIds.has(v.id) &&
+                    (matchesVendorScope(v) ||
+                      (Boolean(route.vendorId) &&
+                        (v.ownerVendorId === route.vendorId ||
+                          v.parentVendorId === route.vendorId)))
+                );
+
+                // Preserve an already-assigned vehicle even if it is no longer in eligibleVehicles
+                const currentAssignedNotListed =
+                  route.vehicleId &&
+                  !matchingVehicles.some((v) => v.id === route.vehicleId) &&
+                  !primaryFleetFallbackVehicles.some((v) => v.id === route.vehicleId) &&
+                  !otherTypeVehicles.some((v) => v.id === route.vehicleId)
+                    ? (allVehicles ?? []).find((v) => v.id === route.vehicleId) ?? null
+                    : null;
+
+                const totalShownCabs =
+                  matchingVehicles.length +
+                  primaryFleetFallbackVehicles.length +
+                  otherTypeVehicles.length +
+                  (currentAssignedNotListed ? 1 : 0);
+
+                // Diagnostic reason when zero cabs appear
+                let emptyCabHint = '';
+                if (totalShownCabs === 0) {
+                  const pool = allVehicles ?? [];
+                  if (pool.length === 0 && eligibleVehicles.length === 0) {
+                    emptyCabHint = 'No vehicles found in fleet.';
+                  } else {
+                    const nonCompliantCount = pool.filter(
+                      (v) =>
+                        !v.isDeleted &&
+                        v.manualCompliant !== true &&
+                        (v.manualCompliant === false ||
+                          !v.allocatable ||
+                          v.complianceStatus !== 'Compliant')
+                    ).length;
+                    const inactiveCount = pool.filter(
+                      (v) => !v.isDeleted && (v.status || '').toLowerCase() !== 'active'
+                    ).length;
+                    const busyOtherCount = pool.filter(
+                      (v) =>
+                        !v.isDeleted &&
+                        (usedVehicleIds.has(v.id) || busyVehicleIds?.has(v.id))
+                    ).length;
+                    const parts: string[] = [];
+                    if (route.vendorId || route.subVendorId) {
+                      parts.push('none under selected vendor');
+                    }
+                    if (busyOtherCount > 0) parts.push(`${busyOtherCount} busy`);
+                    if (nonCompliantCount > 0) parts.push(`${nonCompliantCount} non-compliant`);
+                    if (inactiveCount > 0) parts.push(`${inactiveCount} inactive`);
+                    emptyCabHint =
+                      parts.length > 0
+                        ? `No cabs available (${parts.join(', ')}).`
+                        : 'No free compliant cabs.';
+                  }
+                }
+
+                const selectedVehicle = route.vehicleId
+                  ? eligibleVehicles.find((v) => v.id === route.vehicleId) ??
+                    (allVehicles ?? []).find((v) => v.id === route.vehicleId) ??
+                    null
+                  : null;
+                const linkedResolution = resolveLinkedDriverForVehicle({
+                  vehicle: selectedVehicle,
+                  eligibleDrivers,
+                  allDrivers,
+                  usedDriverIds,
+                  currentRouteDriverId: route.driverId,
                 });
 
+                const activeOwnerScope = route.subVendorId || route.vendorId;
                 const matchingDrivers = eligibleDrivers.filter((d) => {
                   const isOwnSelected = d.id === route.driverId;
-                  if (!isOwnSelected && usedDriverIds.has(d.id)) return false;
+                  const isLinkedToSelectedCab =
+                    Boolean(linkedResolution.driver && d.id === linkedResolution.driver.id);
+                  if (isOwnSelected || isLinkedToSelectedCab) return true;
+                  if (usedDriverIds.has(d.id)) return false;
                   if (!activeOwnerScope) return true;
                   return (
                     d.ownerVendorId === activeOwnerScope ||
@@ -270,12 +427,23 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
                     ? 'bg-amber-50 text-amber-700'
                     : 'bg-red-50 text-red-700';
 
+                const zoneLabel = getRouteZoneLabel(route);
+                const billingDist = calculateRouteBillingDistance(route.stops, direction);
+
                 return (
                   <tr key={route.id}>
-                    <td className="py-2.5 pr-3">
-                      <span className="font-semibold text-slate-900">{route.code}</span>
+                    <td className="py-2.5 pr-3 min-w-[160px]" title={`${zoneLabel.full} (${route.code})`}>
+                      <span className="font-semibold text-slate-900">{zoneLabel.display}</span>
                       <span className="block text-xs text-slate-500">
-                        {route.vehicleTypeName} · {route.seatsUsed}/{route.usableSeats} seats
+                        {route.code} · {route.vehicleTypeName} · {route.seatsUsed}/{route.usableSeats} seats
+                        {billingDist.billingKm !== null && (
+                          <span
+                            title={`Official billing basis (${direction === 'DROP' ? 'from' : 'to'} ${DETOUR_BILLING_ORIGIN.address})`}
+                            className="ml-1 font-mono font-medium text-teal-700"
+                          >
+                            · {billingDist.billingKm.toFixed(2)} km
+                          </span>
+                        )}
                       </span>
                     </td>
                     <td className="py-2.5 pr-3">
@@ -346,20 +514,52 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
                         value={route.vehicleId ?? ''}
                         onChange={(e) => {
                           const vehId = e.target.value || null;
-                          const veh = eligibleVehicles.find((v) => v.id === vehId);
-                          const defDrv = veh?.defaultDriverId
-                            ? eligibleDrivers.find(
-                                (d) =>
-                                  d.id === veh.defaultDriverId &&
-                                  (!usedDriverIds.has(d.id) || d.id === route.driverId)
-                              )
-                            : undefined;
-                          const nextDriverId = defDrv?.id ?? route.driverId ?? null;
-                          const nextDriver = nextDriverId
-                            ? eligibleDrivers.find((d) => d.id === nextDriverId)
-                            : undefined;
+                          if (!vehId) {
+                            onUpdateRouteAllocation(route.id, {
+                              vehicleId: null,
+                              vehicleRegNo: null,
+                              driverId: null,
+                              driverName: null,
+                              driverPhone: null,
+                              allocationStatus: route.vendorId ? 'Vendor to assign' : 'Unallocated',
+                            });
+                            return;
+                          }
+
+                          const veh = eligibleVehicles.find((v) => v.id === vehId) ?? null;
+                          const resolution = resolveLinkedDriverForVehicle({
+                            vehicle: veh,
+                            eligibleDrivers,
+                            allDrivers,
+                            usedDriverIds,
+                            currentRouteDriverId: route.driverId,
+                          });
+
+                          // Prefer the cab's linked/duty driver automatically.
+                          // If the cab has no available linked driver, clear a previous cab's linked driver
+                          // rather than leaving the wrong driver attached.
+                          let nextDriver: DriverRecord | null = resolution.driver;
+                          if (!nextDriver && route.driverId) {
+                            const prevDriver = eligibleDrivers.find((d) => d.id === route.driverId) ?? null;
+                            const prevDriverBelongedToOldCab =
+                              Boolean(prevDriver?.defaultVehicleId && prevDriver.defaultVehicleId !== vehId) ||
+                              Boolean(selectedVehicle?.defaultDriverId && selectedVehicle.defaultDriverId === route.driverId) ||
+                              Boolean(selectedVehicle?.currentDutyDriverId && selectedVehicle.currentDutyDriverId === route.driverId);
+                            if (prevDriver && !prevDriverBelongedToOldCab) {
+                              nextDriver = prevDriver;
+                            }
+                          }
+
+                          const resolvedVendorId = route.vendorId ?? veh?.parentVendorId ?? veh?.ownerVendorId ?? null;
+                          const isSubVendorOwner = Boolean(veh?.parentVendorId);
 
                           onUpdateRouteAllocation(route.id, {
+                            ...(route.vendorId
+                              ? {}
+                              : {
+                                  vendorId: resolvedVendorId,
+                                  subVendorId: isSubVendorOwner ? veh?.ownerVendorId ?? null : null,
+                                }),
                             vehicleId: vehId,
                             vehicleRegNo: veh?.regNo ?? null,
                             driverId: nextDriver?.id ?? null,
@@ -368,7 +568,7 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
                             allocationStatus:
                               vehId && nextDriver
                                 ? 'Allocated'
-                                : route.vendorId
+                                : resolvedVendorId
                                 ? 'Vendor to assign'
                                 : 'Unallocated',
                           });
@@ -376,12 +576,49 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
                         className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs disabled:bg-slate-50"
                       >
                         <option value="">— Select Cab —</option>
+                        {currentAssignedNotListed && (
+                          <option value={currentAssignedNotListed.id}>
+                            {currentAssignedNotListed.regNo} (Currently assigned)
+                          </option>
+                        )}
+                        {!currentAssignedNotListed &&
+                          route.vehicleId &&
+                          !matchingVehicles.some((v) => v.id === route.vehicleId) &&
+                          !primaryFleetFallbackVehicles.some((v) => v.id === route.vehicleId) &&
+                          !otherTypeVehicles.some((v) => v.id === route.vehicleId) && (
+                            <option value={route.vehicleId}>
+                              {route.vehicleRegNo || route.vehicleId} (Assigned)
+                            </option>
+                          )}
                         {matchingVehicles.map((v) => (
                           <option key={v.id} value={v.id}>
                             {v.regNo} ({v.model || v.fuelType})
                           </option>
                         ))}
+                        {primaryFleetFallbackVehicles.length > 0 && (
+                          <optgroup label="Primary Vendor Fleet">
+                            {primaryFleetFallbackVehicles.map((v) => (
+                              <option key={v.id} value={v.id}>
+                                {v.regNo} ({v.model || v.fuelType})
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {otherTypeVehicles.length > 0 && (
+                          <optgroup label="Other Vehicle Types">
+                            {otherTypeVehicles.map((v) => (
+                              <option key={v.id} value={v.id}>
+                                {v.regNo} ({vehicleTypeNameById.get(v.vehicleTypeId) || v.model || v.fuelType})
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
                       </select>
+                      {emptyCabHint && (
+                        <p className="mt-1 text-[10px] font-medium text-amber-700 leading-tight">
+                          {emptyCabHint}
+                        </p>
+                      )}
                     </td>
                     <td className="py-2.5 pr-3 min-w-[170px]">
                       <select
@@ -411,6 +648,33 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
                           </option>
                         ))}
                       </select>
+                      {!route.driverId && selectedVehicle && linkedResolution.driver && canEditAllocation && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const drv = linkedResolution.driver!;
+                            void onUpdateRouteAllocation(route.id, {
+                              driverId: drv.id,
+                              driverName: drv.name,
+                              driverPhone: drv.phone,
+                              allocationStatus: 'Allocated',
+                            });
+                          }}
+                          className="mt-1 text-[11px] font-medium text-teal-700 hover:text-teal-900 underline"
+                        >
+                          Use linked: {linkedResolution.driver.name}
+                        </button>
+                      )}
+                      {!route.driverId && selectedVehicle && linkedResolution.reason === 'ASSIGNED_ELSEWHERE' && linkedResolution.unavailableDriver && (
+                        <p className="mt-1 text-[10px] text-amber-700">
+                          Linked driver {linkedResolution.unavailableDriver.name} is already assigned
+                        </p>
+                      )}
+                      {!route.driverId && selectedVehicle && linkedResolution.reason === 'NOT_ELIGIBLE' && linkedResolution.unavailableDriver && (
+                        <p className="mt-1 text-[10px] text-amber-700">
+                          Linked driver {linkedResolution.unavailableDriver.name} is not compliant/active
+                        </p>
+                      )}
                     </td>
                     <td className="py-2.5 min-w-[180px]">
                       {(() => {

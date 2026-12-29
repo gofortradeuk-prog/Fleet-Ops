@@ -16,6 +16,8 @@ import {
   computeRouteStatsSummary,
   evaluateClubMerge,
   findClubCandidates,
+  replaceMergedRoutesInPlace,
+  resequenceRouteCodes,
 } from '../../lib/rosterEngine';
 import type { OrgType } from '../../types/auth';
 import type { EmployeeRecord } from '../../types/employee';
@@ -162,10 +164,11 @@ export const RosterClubbingModal: React.FC<RosterClubbingModalProps> = ({
       c.routeIds.forEach((id) => usedIds.add(id));
       accepted.push(c);
     }
-    const next = routes
-      .filter((r) => !usedIds.has(r.id))
-      .concat(accepted.map((a) => a.mergedRoutePreview));
-    return { simulatedRoutes: next, appliedPreviewCount: accepted.length };
+    let next = [...routes];
+    for (const a of accepted) {
+      next = replaceMergedRoutesInPlace(next, a.routeIds, a.mergedRoutePreview);
+    }
+    return { simulatedRoutes: resequenceRouteCodes(next), appliedPreviewCount: accepted.length };
   }, [candidates, selectedCandidateIds, routes]);
 
   const afterStats = useMemo(
@@ -275,11 +278,12 @@ export const RosterClubbingModal: React.FC<RosterClubbingModalProps> = ({
       accepted.push(c);
     }
     if (accepted.length === 0) return;
-    const next = routes
-      .filter((r) => !usedIds.has(r.id))
-      .concat(accepted.map((a) => a.mergedRoutePreview));
+    let next = [...routes];
+    for (const a of accepted) {
+      next = replaceMergedRoutesInPlace(next, a.routeIds, a.mergedRoutePreview);
+    }
     await commitMergeSet(
-      next,
+      resequenceRouteCodes(next),
       'ACCEPT_SELECTED',
       `Accepted ${accepted.length} valid route clubbing merge(s)`,
       accepted.map((a) => a.mergedRoutePreview.id)
@@ -298,9 +302,13 @@ export const RosterClubbingModal: React.FC<RosterClubbingModalProps> = ({
 
   const handleManualClub = async () => {
     if (!manualPreview) return;
-    const next = routes
-      .filter((r) => !manualPreview.routeIds.includes(r.id))
-      .concat(manualPreview.mergedRoutePreview);
+    const next = resequenceRouteCodes(
+      replaceMergedRoutesInPlace(
+        routes,
+        manualPreview.routeIds,
+        manualPreview.mergedRoutePreview
+      )
+    );
     await commitMergeSet(
       next,
       'MANUAL_CLUB',

@@ -1,6 +1,10 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { RosterRecord } from '../types/roster';
+import {
+  calculateDetourDistanceKm,
+  calculateRouteBillingDistance,
+} from './detourDistance';
 import { maskPhoneNumber } from '../services/employees.service';
 import {
   buildDailyRosterWorkbook,
@@ -35,6 +39,7 @@ export async function exportRosterToExcel(params: {
     'Vehicle Type': r.vehicleTypeName,
     'Seats Used': `${r.seatsUsed}/${r.usableSeats}`,
     'Total Km': r.totalKm,
+    'Billing Km (Academy)': calculateRouteBillingDistance(r.stops, roster.direction).billingKm ?? '',
     'Duration (min)': r.totalDurationMin,
     'Night Shift': r.nightShift ? 'Yes' : 'No',
     'Guard Required': r.guard?.required || r.escortNeeded ? 'Yes' : 'No',
@@ -75,6 +80,10 @@ export async function exportRosterToExcel(params: {
       'Phone': maskEmployeePhones ? maskPhoneNumber(s.phone) : s.phone,
       'Zone': s.zoneName,
       'Pickup / Drop Point': s.address,
+      'Distance from/to Academy (km)':
+        typeof s.detourOriginKm === 'number' && Number.isFinite(s.detourOriginKm)
+          ? s.detourOriginKm
+          : calculateDetourDistanceKm(s, roster.direction).km ?? '',
       'Detour (km)': s.detourKm,
       'Detour (min)': s.detourMin,
       'Guard Required': s.escortRequired || r.guard?.required || r.escortNeeded ? 'Yes' : 'No',
@@ -105,6 +114,7 @@ export async function exportRosterToExcel(params: {
         'Phone': r.guard?.guardPhone ?? '—',
         'Zone': 'Guard Stop',
         'Pickup / Drop Point': r.guard?.pickupPoint || '—',
+        'Distance from/to Academy (km)': '',
         'Detour (km)': 0,
         'Detour (min)': 0,
         'Guard Required': 'Yes',
@@ -135,14 +145,67 @@ export async function exportRosterToExcel(params: {
   XLSX.writeFile(wb, filename);
 }
 
+export function resolveRouteZoneCode(
+  route: RosterRecord['routes'][number],
+  zones?: Array<{ id: string; code?: string; name?: string }>
+): string {
+  const zoneById = new Map<string, { code?: string; name?: string }>();
+  for (const z of zones ?? []) {
+    if (z?.id) zoneById.set(z.id, z);
+  }
+
+  const seen = new Set<string>();
+  const codes: string[] = [];
+  const pushCode = (raw?: string | null) => {
+    const clean = (raw ?? '').trim();
+    if (!clean) return;
+    const key = clean.toUpperCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    codes.push(clean);
+  };
+
+  for (const stop of route.stops ?? []) {
+    const z = stop.zoneId ? zoneById.get(stop.zoneId) : undefined;
+    pushCode(z?.code || z?.name || stop.zoneId || stop.zoneName);
+  }
+
+  if (codes.length === 0) {
+    for (const zid of [...(route.zoneIds ?? []), ...(route.originalZoneIds ?? [])]) {
+      const z = zoneById.get(zid);
+      pushCode(z?.code || z?.name || zid);
+    }
+  }
+
+  if (codes.length === 0) {
+    const primary = route.primaryZoneId ? zoneById.get(route.primaryZoneId) : undefined;
+    pushCode(primary?.code || primary?.name || route.primaryZoneId || route.code);
+  }
+
+  return codes.join(' / ');
+}
+
+export function formatDriverNameAndPhone(route: {
+  driverName?: string | null;
+  driverPhone?: string | null;
+}): string {
+  const name = (route.driverName ?? '').trim();
+  const phone = (route.driverPhone ?? '').trim();
+  if (name && phone) return `${name}\n${phone}`;
+  if (name) return name;
+  if (phone) return phone;
+  return 'Unassigned';
+}
+
 export function exportRosterToPdf(params: {
   roster: RosterRecord;
   clientName: string;
   siteName: string;
   shiftName: string;
-  vendorNamesById: Record<string, string>;
+  vendorNamesById?: Record<string, string>;
+  zones?: Array<{ id: string; code?: string; name?: string }>;
 }): void {
-  const { roster, clientName, siteName, shiftName, vendorNamesById } = params;
+  const { roster, clientName, siteName, shiftName, zones } = params;
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
 
   doc.setFontSize(15);
@@ -169,10 +232,10 @@ export function exportRosterToPdf(params: {
 
   const bodyRows: string[][] = [];
   for (const r of roster.routes) {
-    const vendorLabel = r.vendorId ? vendorNamesById[r.vendorId] ?? r.vendorId : 'Unassigned';
-    const cabLabel = r.vehicleRegNo
-      ? `${r.vehicleRegNo} (${r.driverName ?? 'No Driver'})`
-      : r.allocationStatus;
+    const zoneCode = resolveRouteZoneCode(r, zones);
+    const routeZoneLabel = `${zoneCode}${r.isClubbed ? ' (Clubbed)' : ''}`;
+    const cabRegLabel = r.vehicleRegNo || r.allocationStatus;
+    const driverLabel = formatDriverNameAndPhone(r);
     const guardRequired = Boolean(r.guard?.required || r.escortNeeded);
     const guardLabel = !guardRequired
       ? 'No'
@@ -186,10 +249,10 @@ export function exportRosterToPdf(params: {
 
     if (r.stops.length === 0) {
       bodyRows.push([
-        r.code,
+        routeZoneLabel,
         r.vehicleTypeName,
-        cabLabel,
-        vendorLabel,
+        cabRegLabel,
+        driverLabel,
         guardLabel,
         '—',
         '—',
@@ -202,10 +265,10 @@ export function exportRosterToPdf(params: {
 
     if (guardRequired) {
       bodyRows.push([
-        `${r.code}${r.isClubbed ? ' (Clubbed)' : ''}`,
+        routeZoneLabel,
         `${r.vehicleTypeName} (${r.seatsUsed}/${r.usableSeats})`,
-        cabLabel,
-        vendorLabel,
+        cabRegLabel,
+        driverLabel,
         guardLabel,
         'G',
         r.guard?.pickupTime || '—',
@@ -221,10 +284,10 @@ export function exportRosterToPdf(params: {
     r.stops.forEach((s, idx) => {
       const firstRow = idx === 0 && !guardRequired;
       bodyRows.push([
-        firstRow ? `${r.code}${r.isClubbed ? ' (Clubbed)' : ''}` : '',
+        firstRow ? routeZoneLabel : '',
         firstRow ? `${r.vehicleTypeName} (${r.seatsUsed}/${r.usableSeats})` : '',
-        firstRow ? cabLabel : '',
-        firstRow ? vendorLabel : '',
+        firstRow ? cabRegLabel : '',
+        firstRow ? driverLabel : '',
         firstRow ? guardLabel : '',
         String(s.sequence),
         s.plannedTime,
@@ -241,8 +304,8 @@ export function exportRosterToPdf(params: {
       [
         'Route',
         'Vehicle Type',
-        'Cab & Driver',
-        'Vendor',
+        'Cab Reg No',
+        'Driver Name & No.',
         'Guard',
         '#',
         'Time',
@@ -266,16 +329,16 @@ export function exportRosterToPdf(params: {
       fillColor: [248, 250, 252],
     },
     columnStyles: {
-      0: { cellWidth: 62, fontStyle: 'bold' },
-      1: { cellWidth: 72 },
-      2: { cellWidth: 85 },
-      3: { cellWidth: 68 },
-      4: { cellWidth: 68 },
-      5: { cellWidth: 22, halign: 'center' },
-      6: { cellWidth: 38, halign: 'center' },
+      0: { cellWidth: 72, fontStyle: 'bold' },
+      1: { cellWidth: 68 },
+      2: { cellWidth: 70 },
+      3: { cellWidth: 95 },
+      4: { cellWidth: 52 },
+      5: { cellWidth: 20, halign: 'center' },
+      6: { cellWidth: 36, halign: 'center' },
       7: { cellWidth: 105 },
       8: { cellWidth: 42 },
-      9: { cellWidth: 188 },
+      9: { cellWidth: 190 },
     },
   });
 

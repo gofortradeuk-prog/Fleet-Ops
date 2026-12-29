@@ -1,4 +1,5 @@
 import { evaluateTripThreeWay, isTripGuardEligibleForCharge } from './billingMath';
+import { resolveOfficialTripBillingKm } from './detourDistance';
 import type { ClientRecord, VendorRecord } from '../types/auth';
 import type {
   CabBillingPortfolioResult,
@@ -780,7 +781,7 @@ export function buildCabWiseBillingPortfolio(
       zoneName: getZoneDisplayName(trip, zoneMap),
       employeesCarried: trip.seatsUsed ?? activeEmployees.length,
       employeeNames: activeEmployees.map((s) => s.employeeName),
-      plannedKm: round2(Number(trip.totalKm ?? 0)),
+      plannedKm: round2(resolveOfficialTripBillingKm(trip).km),
       gpsKm:
         trip.gpsKm != null
           ? round2(Number(trip.gpsKm))

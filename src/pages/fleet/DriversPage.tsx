@@ -2,12 +2,15 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
   Calendar,
+  CheckSquare,
   Download,
   Edit3,
   Eye,
+  Loader2,
   Plus,
   Search,
   Smartphone,
+  Square,
   Star,
   Upload,
   Users,
@@ -21,9 +24,11 @@ import { FleetBulkImportModal } from '../../components/fleet/FleetBulkImportModa
 import { FleetDashboardCards } from '../../components/fleet/FleetDashboardCards';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { usePermission } from '../../hooks/usePermission';
 import { exportToExcel } from '../../lib/excel';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
 import {
+  bulkSetDriverCompliance,
   evaluateDriverCompliance,
   getTodayIso,
   isAssetAvailableOnDate,
@@ -76,6 +81,14 @@ export const DriversPage: React.FC = () => {
   const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [calendarPreselectId, setCalendarPreselectId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [updatingComplianceIds, setUpdatingComplianceIds] = useState<Set<string>>(new Set());
+  const [bulkUpdatingCompliance, setBulkUpdatingCompliance] = useState(false);
+
+  const canEditDrv = usePermission('drivers', 'edit');
+  const canEditComp = usePermission('compliance', 'edit');
+  const canApproveComp = usePermission('compliance', 'approve');
+  const canToggleCompliance = canEditDrv || canEditComp || canApproveComp;
 
   const todayIso = getTodayIso();
 
@@ -203,6 +216,128 @@ export const DriversPage: React.FC = () => {
       'Drivers',
       'FleetOps_Drivers.xlsx'
     );
+  };
+
+  const allPageSelected =
+    paginated.length > 0 && paginated.every((d) => selectedIds.has(d.id));
+
+  const toggleSelectRow = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectPage = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        for (const d of paginated) next.delete(d.id);
+      } else {
+        for (const d of paginated) next.add(d.id);
+      }
+      return next;
+    });
+  };
+
+  const selectAllFiltered = () => {
+    setSelectedIds(new Set(filtered.map((d) => d.id)));
+  };
+
+  const handleToggleSingleCompliance = async (driver: DriverRecord, nextCompliant: boolean) => {
+    if (!userProfile?.uid || !canToggleCompliance) return;
+    setUpdatingComplianceIds((prev) => new Set(prev).add(driver.id));
+    try {
+      await bulkSetDriverCompliance(userProfile.uid, [driver], nextCompliant);
+      setDrivers((prev) =>
+        prev.map((item) => {
+          if (item.id !== driver.id) return item;
+          if (nextCompliant) {
+            const nextStatus: DriverStatus =
+              item.status === 'Pending Compliance' ? 'Active' : item.status;
+            return {
+              ...item,
+              manualCompliant: true,
+              complianceStatus: 'Compliant',
+              status: nextStatus,
+              isActive: nextStatus === 'Active',
+              allocatable: nextStatus === 'Active',
+            };
+          }
+          return {
+            ...item,
+            manualCompliant: false,
+            complianceStatus: 'Non-Compliant',
+            allocatable: false,
+          };
+        })
+      );
+      showToast({
+        variant: 'success',
+        title: `${driver.name}: ${nextCompliant ? 'Compliance Completed' : 'Marked Non-Compliant'}`,
+      });
+    } catch (err) {
+      showToast({
+        variant: 'error',
+        title: 'Could not update driver compliance',
+        description: extractFriendlyErrorMessage(err),
+      });
+    } finally {
+      setUpdatingComplianceIds((prev) => {
+        const next = new Set(prev);
+        next.delete(driver.id);
+        return next;
+      });
+    }
+  };
+
+  const handleBulkCompliance = async (nextCompliant: boolean) => {
+    if (!userProfile?.uid || !canToggleCompliance || selectedIds.size === 0) return;
+    const targets = drivers.filter((d) => !d.isDeleted && selectedIds.has(d.id));
+    if (targets.length === 0) return;
+    setBulkUpdatingCompliance(true);
+    try {
+      const count = await bulkSetDriverCompliance(userProfile.uid, targets, nextCompliant);
+      const targetSet = new Set(targets.map((t) => t.id));
+      setDrivers((prev) =>
+        prev.map((item) => {
+          if (!targetSet.has(item.id)) return item;
+          if (nextCompliant) {
+            const nextStatus: DriverStatus =
+              item.status === 'Pending Compliance' ? 'Active' : item.status;
+            return {
+              ...item,
+              manualCompliant: true,
+              complianceStatus: 'Compliant',
+              status: nextStatus,
+              isActive: nextStatus === 'Active',
+              allocatable: nextStatus === 'Active',
+            };
+          }
+          return {
+            ...item,
+            manualCompliant: false,
+            complianceStatus: 'Non-Compliant',
+            allocatable: false,
+          };
+        })
+      );
+      setSelectedIds(new Set());
+      showToast({
+        variant: 'success',
+        title: `${count} driver(s) marked ${nextCompliant ? 'Compliant' : 'Non-Compliant'}`,
+      });
+    } catch (err) {
+      showToast({
+        variant: 'error',
+        title: 'Bulk compliance update failed',
+        description: extractFriendlyErrorMessage(err),
+      });
+    } finally {
+      setBulkUpdatingCompliance(false);
+    }
   };
 
   if (!userProfile) return null;
@@ -364,12 +499,75 @@ export const DriversPage: React.FC = () => {
             </select>
           </div>
 
+          {/* Bulk Compliance Action Bar */}
+          {canToggleCompliance && selectedIds.size > 0 && (
+            <div className="rounded-xl border border-slate-300 bg-slate-900 px-4 py-3 text-white flex flex-wrap items-center justify-between gap-3 shadow-xs">
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <span className="font-semibold tabular-nums">
+                  {selectedIds.size} driver{selectedIds.size === 1 ? '' : 's'} selected
+                </span>
+                {selectedIds.size < filtered.length && (
+                  <button
+                    type="button"
+                    onClick={selectAllFiltered}
+                    className="underline text-teal-300 hover:text-teal-200 font-medium"
+                  >
+                    Select all {filtered.length} filtered
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={bulkUpdatingCompliance}
+                  onClick={() => void handleBulkCompliance(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  {bulkUpdatingCompliance ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckSquare className="h-3.5 w-3.5" />
+                  )}
+                  Mark Compliant (Check)
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkUpdatingCompliance}
+                  onClick={() => void handleBulkCompliance(false)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                  Mark Non-Compliant (Uncheck)
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkUpdatingCompliance}
+                  onClick={() => setSelectedIds(new Set())}
+                  className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Table */}
           <div className="rounded-xl border border-slate-200 bg-white shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                    {canToggleCompliance && (
+                      <th className="w-10 px-3 py-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={allPageSelected}
+                          onChange={toggleSelectPage}
+                          aria-label="Select all drivers on this page"
+                          className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer"
+                        />
+                      </th>
+                    )}
                     <th className="px-4 py-3 font-semibold">
                       <button
                         type="button"
@@ -408,7 +606,7 @@ export const DriversPage: React.FC = () => {
                         onClick={() => handleSort('complianceStatus')}
                         className="inline-flex items-center gap-1 hover:text-slate-900"
                       >
-                        Allocation Gate
+                        Compliance & Allocation
                         <ArrowUpDown className="h-3 w-3" />
                       </button>
                     </th>
@@ -418,13 +616,13 @@ export const DriversPage: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                      <td colSpan={canToggleCompliance ? 8 : 7} className="px-4 py-10 text-center text-slate-400">
                         Loading drivers…
                       </td>
                     </tr>
                   ) : paginated.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                      <td colSpan={canToggleCompliance ? 8 : 7} className="px-4 py-10 text-center text-slate-400">
                         No drivers match your filters.
                       </td>
                     </tr>
@@ -434,6 +632,8 @@ export const DriversPage: React.FC = () => {
                       const defVeh = vehicles.find((v) => v.id === d.defaultVehicleId);
                       const dutyVeh = vehicles.find((v) => v.id === d.currentDutyVehicleId);
                       const evalRes = complianceByDriver.get(d.id);
+                      const isCompliantChecked = evalRes?.complianceStatus === 'Compliant';
+                      const isRowUpdating = updatingComplianceIds.has(d.id) || bulkUpdatingCompliance;
                       const perf = performances[d.id] ?? d.performance;
                       const unavailableToday = isAssetAvailableOnDate(
                         availability,
@@ -441,10 +641,21 @@ export const DriversPage: React.FC = () => {
                         d.id,
                         todayIso
                       );
-                      const licenceExpired = d.licenceExpiry < todayIso;
+                      const licenceExpired = Boolean(d.licenceExpiry && d.licenceExpiry < todayIso);
 
                       return (
-                        <tr key={d.id} className="hover:bg-slate-50/70">
+                        <tr key={d.id} className={selectedIds.has(d.id) ? 'bg-slate-50' : 'hover:bg-slate-50/70'}>
+                          {canToggleCompliance && (
+                            <td className="w-10 px-3 py-3 text-center">
+                              <input
+                                type="checkbox"
+                                checked={selectedIds.has(d.id)}
+                                onChange={() => toggleSelectRow(d.id)}
+                                aria-label={`Select driver ${d.name}`}
+                                className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer"
+                              />
+                            </td>
+                          )}
                           <td className="px-4 py-3">
                             <div className="flex items-center gap-2.5">
                               {d.photoUrl ? (
@@ -529,16 +740,38 @@ export const DriversPage: React.FC = () => {
                           </td>
 
                           <td className="px-4 py-3">
-                            <span
-                              className={`inline-flex rounded px-2 py-0.5 text-[11px] font-semibold ${
-                                evalRes?.allocatable
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                  : 'bg-rose-50 text-rose-700 border border-rose-200'
-                              }`}
+                            <label
+                              className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-semibold ${
+                                isCompliantChecked
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200'
+                              } ${canToggleCompliance && !isRowUpdating ? 'cursor-pointer' : 'opacity-70'}`}
+                              title={
+                                canToggleCompliance
+                                  ? 'Tick to mark compliance completed, untick to mark non-compliant'
+                                  : 'Insufficient permission to change compliance'
+                              }
                             >
-                              {evalRes?.allocatable ? 'Allocatable' : 'Not Allocatable'}
-                            </span>
+                              {isRowUpdating ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <input
+                                  type="checkbox"
+                                  checked={isCompliantChecked}
+                                  disabled={!canToggleCompliance || isRowUpdating}
+                                  onChange={(e) =>
+                                    void handleToggleSingleCompliance(d, e.target.checked)
+                                  }
+                                  className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600 cursor-pointer disabled:cursor-not-allowed"
+                                />
+                              )}
+                              <span>
+                                {isCompliantChecked ? 'Compliant' : 'Non-Compliant'}
+                                {evalRes?.allocatable ? ' • Allocatable' : ''}
+                              </span>
+                            </label>
                             <p className="mt-1 text-[10px] text-slate-500">
+                              {typeof d.manualCompliant === 'boolean' ? 'Manual • ' : ''}
                               PV: {d.policeVerificationStatus} • BGV: {d.backgroundCheckStatus}
                             </p>
                           </td>

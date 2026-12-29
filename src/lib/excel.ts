@@ -243,7 +243,7 @@ export function cleanPincode(value: unknown): {
   if (!cleaned) {
     return { value: '', valid: false, reason: 'Empty pincode' };
   }
-  const compact = cleaned.replace(/[\s\-_]+/g, '');
+  const compact = cleaned.replace(/[\s\-_,]+/g, '');
   // Handle Excel numeric representations such as "110075.0" or "1.10075e+5"
   let normalized = compact;
   if (/^\d+\.0+$/.test(compact)) {
@@ -262,6 +262,51 @@ export function cleanPincode(value: unknown): {
     };
   }
   return { value: normalized, valid: true };
+}
+
+/**
+ * Extracts one or more pincodes from a single Excel/CSV cell.
+ * Handles comma/semicolon/slash/pipe/newline-separated lists while keeping single comma-formatted numbers like "110,075" intact.
+ */
+export function extractPincodesFromCell(value: unknown): {
+  validPins: string[];
+  invalidValues: string[];
+} {
+  if (value === null || value === undefined) return { validPins: [], invalidValues: [] };
+  const raw = typeof value === 'number' ? String(value) : String(value);
+  const trimmedRaw = raw.replace(/^['`]+/, '').trim();
+  if (!trimmedRaw) return { validPins: [], invalidValues: [] };
+
+  // Treat "110,075" (Indian/US thousands separator) as a single pincode, not two tokens.
+  if (/^\d{3},\d{3}$/.test(trimmedRaw)) {
+    const single = cleanPincode(trimmedRaw);
+    return single.valid
+      ? { validPins: [single.value], invalidValues: [] }
+      : { validPins: [], invalidValues: [trimmedRaw] };
+  }
+
+  // Split multi-pincode cells on newlines/delimiters BEFORE cleanCellText collapses whitespace.
+  const parts = trimmedRaw
+    .split(/[,;|/\n\r]+/)
+    .map((s) => cleanCellText(s).replace(/^['`]+/, '').trim())
+    .filter(Boolean);
+
+  const validPins: string[] = [];
+  const invalidValues: string[] = [];
+  const seen = new Set<string>();
+
+  for (const part of parts.length > 0 ? parts : [trimmedRaw]) {
+    const check = cleanPincode(part);
+    if (check.valid) {
+      if (!seen.has(check.value)) {
+        seen.add(check.value);
+        validPins.push(check.value);
+      }
+    } else {
+      invalidValues.push(part);
+    }
+  }
+  return { validPins, invalidValues };
 }
 
 /**
@@ -455,6 +500,30 @@ export async function readExcelWorkbook(file: File): Promise<LoadedWorkbook> {
       defval: '',
       raw: true,
     });
+    // Expand Excel merged cells so grouped Zone/City cells apply to every row in the merge range.
+    const merges = (ws['!merges'] as Array<{ s: { r: number; c: number }; e: { r: number; c: number } }>) ?? [];
+    if (merges.length > 0 && matrix.length > 0) {
+      const range = ws['!ref'] ? XLSX.utils.decode_range(ws['!ref']) : { s: { r: 0, c: 0 } };
+      for (const m of merges) {
+        const sr = m.s.r - range.s.r;
+        const sc = m.s.c - range.s.c;
+        const er = Math.min(m.e.r - range.s.r, matrix.length - 1);
+        const ec = m.e.c - range.s.c;
+        if (sr < 0 || sc < 0 || sr >= matrix.length) continue;
+        const fillVal = matrix[sr]?.[sc] ?? '';
+        if (cleanCellText(fillVal) === '') continue;
+        for (let r = sr; r <= er; r++) {
+          const row = matrix[r];
+          if (!row) continue;
+          for (let c = sc; c <= ec; c++) {
+            if (r === sr && c === sc) continue;
+            if (cleanCellText(row[c]) === '') {
+              row[c] = fillVal;
+            }
+          }
+        }
+      }
+    }
     cache.set(target, matrix);
     return matrix;
   };

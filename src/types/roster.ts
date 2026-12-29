@@ -171,6 +171,8 @@ export interface RosterStop {
   detourMin: number;
   directKmToSite: number;
   directMinToSite: number;
+  detourOriginKm?: number | null;
+  distanceMethod?: 'GOOGLE_MATRIX' | 'HAVERSINE_ROAD' | 'MISSING_COORDS';
   escortRequired: boolean;
   specialNeeds: boolean;
   boardingStatus?: 'Pending' | 'Boarded' | 'Dropped' | 'No-show' | 'Cancelled';

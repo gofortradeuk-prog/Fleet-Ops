@@ -1,3 +1,4 @@
+import { resolveOfficialTripBillingKm } from './detourDistance';
 import { hasOnlyExpiredRateCard, resolvePartyTripRateWithClubbing } from './rateResolver';
 import { buildTripRateSnapshot } from '../services/trips.service';
 import type {
@@ -291,7 +292,7 @@ export function evaluateTripThreeWay(params: {
   lockedBy: string;
 }): TripThreeWayRatingResult {
   const { trip, rateCards, shift, config, guardRules, lockedBy } = params;
-  const actualKm = Number(trip.closure?.actualKm ?? trip.actualKm ?? trip.totalKm ?? 0);
+  const actualKm = resolveOfficialTripBillingKm(trip).km;
   const waitingMinutes = Number(trip.closure?.waitingMinutes ?? 0);
   const tollAmount = Number(trip.closure?.tollAmount ?? 0);
   const parkingAmount = Number(trip.closure?.parkingAmount ?? 0);
@@ -721,7 +722,7 @@ export function buildInvoiceLinesAndAnnexure(params: {
     const vtObj = vehicleTypeMap.get(amts.vehicleTypeId);
     const vtName = vtObj?.name || amts.vehicleTypeName || 'Cab';
     const tripExGuard = Number((amts.total - amts.guard).toFixed(2));
-    const km = Number(trip.closure?.actualKm ?? trip.actualKm ?? trip.totalKm ?? 0);
+    const km = resolveOfficialTripBillingKm(trip).km;
     totalKm += km;
 
     const grpKey = `${amts.zoneId}__${amts.vehicleTypeId}__${trip.direction}`;

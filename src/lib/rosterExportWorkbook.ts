@@ -1,4 +1,8 @@
 import type ExcelJS from 'exceljs';
+import {
+  calculateDetourDistanceKm,
+  calculateRouteBillingDistance,
+} from './detourDistance';
 import type { RosterDirection, RosterRecord, RosterRoute } from '../types/roster';
 
 export interface RosterExportUserScope {
@@ -84,6 +88,7 @@ const ROSTER_HEADERS = [
   'Employees in Route',
   'Route Status',
   'Remarks',
+  'Distance (km) — AI Academy',
 ] as const;
 
 const ROUTE_SUMMARY_HEADERS = [
@@ -103,6 +108,7 @@ const ROUTE_SUMMARY_HEADERS = [
   'Guard Name',
   'Planned km',
   'Clubbed',
+  'Billing km (AI Academy)',
 ] as const;
 
 const CLIENT_FORMAT_HEADERS = [
@@ -123,11 +129,11 @@ const CLIENT_FORMAT_HEADERS = [
 ] as const;
 
 const ROSTER_COL_WIDTHS = [
-  7, 13, 10, 14, 11, 20, 14, 24, 10, 18, 34, 16, 8, 20, 18, 15, 20, 18, 20, 16, 16, 14, 28,
+  7, 13, 10, 14, 11, 20, 14, 24, 10, 18, 34, 16, 8, 20, 18, 15, 20, 18, 20, 16, 16, 14, 28, 20,
 ];
 
 const ROUTE_SUMMARY_COL_WIDTHS = [
-  14, 13, 11, 26, 12, 12, 16, 18, 20, 18, 20, 16, 8, 20, 12, 10,
+  14, 13, 11, 26, 12, 12, 16, 18, 20, 18, 20, 16, 8, 20, 12, 10, 18,
 ];
 
 const CLIENT_FORMAT_COL_WIDTHS = [
@@ -374,6 +380,7 @@ function buildRowsFromSnapshots(params: {
       guardInfo.name,
       Number((r.totalKm ?? 0).toFixed(2)),
       r.isClubbed ? 'Yes' : 'No',
+      calculateRouteBillingDistance(r.stops ?? [], item.direction).billingKm ?? '',
     ]);
 
     const sortedStops = [...(r.stops ?? [])].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
@@ -409,6 +416,9 @@ function buildRowsFromSnapshots(params: {
         sortedStops.length,
         routeStatusLabel,
         remarks,
+        typeof stop.detourOriginKm === 'number' && Number.isFinite(stop.detourOriginKm)
+          ? stop.detourOriginKm
+          : calculateDetourDistanceKm(stop, item.direction).km ?? '',
       ]);
 
       clientFormatRows.push([

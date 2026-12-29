@@ -5,6 +5,7 @@ import {
   cleanCellText,
   cleanPincode,
   detectHeaderRow,
+  extractPincodesFromCell,
   extractRowsFromMatrix,
   normalizeHeaderKey,
   PINCODE_ZONE_HEADER_FIELDS,
@@ -144,3 +145,61 @@ test('planPincodeZoneMapping auto-maps city-only Delhi NCR pincode sheet into DE
   );
   assert.equal(preview.outsideNcrCount, 0);
 });
+
+test('extractPincodesFromCell parses comma-formatted and multi-pincode cells cleanly', () => {
+  assert.deepEqual(extractPincodesFromCell('110,075').validPins, ['110075']);
+  assert.deepEqual(extractPincodesFromCell('110075, 110076').validPins, ['110075', '110076']);
+  assert.deepEqual(extractPincodesFromCell('110075 / 110076; 110077').validPins, ['110075', '110076', '110077']);
+  assert.deepEqual(extractPincodesFromCell('110075,110076').validPins, ['110075', '110076']);
+  assert.deepEqual(extractPincodesFromCell('110075\n110078').validPins, ['110075', '110078']);
+  assert.deepEqual(extractPincodesFromCell('110075.0').validPins, ['110075']);
+  assert.deepEqual(extractPincodesFromCell('').validPins, []);
+});
+
+test('planPincodeZoneMapping handles 411 Delhi post-office rows across 53 unique pincodes and preserves all areas', async () => {
+  const client = {
+    id: 'cli_1',
+    name: 'Test Client',
+    code: 'TECH01',
+    status: 'active',
+    isActive: true,
+    isDeleted: false,
+  } as never;
+
+  // Simulate an India Post Delhi sheet: 411 rows sharing 53 unique 6-digit pincodes,
+  // with blank City/Zone columns inferred via unique NCR prefix 110 -> DEL.
+  const rows = Array.from({ length: 411 }, (_, idx) => {
+    const pin = String(110001 + (idx % 53));
+    return {
+      rowNumber: idx + 2,
+      values: {
+        Pincode: pin,
+        'Office Name': `Delhi Post Office ${idx + 1}`,
+      },
+    };
+  });
+
+  const preview = await planPincodeZoneMapping({
+    rows,
+    columnMap: { pincode: 'Pincode', area: 'Office Name' },
+    mode: 'MIXED',
+    groupBy: 'city',
+    conflictStrategy: 'KEEP_FIRST',
+    fallbackClientId: 'cli_1',
+    clients: [client],
+    existingZones: [],
+  });
+
+  assert.equal(preview.skippedCount, 0);
+  assert.equal(preview.pincodesToAdd, 53);
+  assert.equal(preview.areasToAdd, 411);
+  assert.equal(preview.duplicatePinRowCount, 411 - 53);
+  assert.equal(preview.mutations.length, 1);
+  assert.equal(preview.mutations[0].code, 'DEL');
+  assert.equal(preview.zoneSummaries.length, 1);
+  assert.equal(preview.zoneSummaries[0].rowsRead, 411);
+  assert.equal(preview.zoneSummaries[0].uniquePincodesTotal, 53);
+  assert.equal(preview.zoneSummaries[0].uniqueAreasTotal, 411);
+  assert.equal(preview.zoneSummaries[0].duplicatePinRows, 358);
+});
+

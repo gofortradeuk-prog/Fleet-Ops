@@ -17,6 +17,7 @@ import type {
   VehicleTypeRecord,
   ZoneRecord,
 } from '../types/masters';
+import { calculateDetourDistanceKm } from './detourDistance';
 import {
   DEFAULT_CAB_BILLING_RULES,
   type ClubCandidate,
@@ -727,6 +728,10 @@ export function sequenceAndMetricsForEmployees(params: {
         routeMinToSite += segmentPrevMin[k] + config.maxWaitMinAtPickup;
       }
       const direct = getSegmentTravel(emp.lat, emp.lng, site.lat, site.lng, avgSpeed, matrix);
+      const detourOrigin = calculateDetourDistanceKm(emp, 'PICKUP', {
+        avgCitySpeedKmph: avgSpeed,
+        matrix,
+      });
       const detourKm = Math.max(0, Math.round((routeKmToSite - direct.km) * 10) / 10);
       const detourMin = Math.max(0, Math.round(routeMinToSite - direct.min));
       const zone = zonesById.get(emp.zoneId);
@@ -750,6 +755,8 @@ export function sequenceAndMetricsForEmployees(params: {
         detourMin,
         directKmToSite: direct.km,
         directMinToSite: direct.min,
+        detourOriginKm: detourOrigin.km,
+        distanceMethod: detourOrigin.method,
         escortRequired: emp.escortRequired,
         specialNeeds: emp.specialNeeds,
       };
@@ -876,6 +883,10 @@ export function sequenceAndMetricsForEmployees(params: {
       routeMinFromSite += segmentPrevMin[idx] + (idx > 0 ? config.maxWaitMinAtPickup : 0);
 
       const direct = getSegmentTravel(site.lat, site.lng, emp.lat, emp.lng, avgSpeed, matrix);
+      const detourOrigin = calculateDetourDistanceKm(emp, 'DROP', {
+        avgCitySpeedKmph: avgSpeed,
+        matrix,
+      });
       const detourKm = Math.max(0, Math.round((routeKmFromSite - direct.km) * 10) / 10);
       const detourMin = Math.max(0, Math.round(routeMinFromSite - direct.min));
       const zone = zonesById.get(emp.zoneId);
@@ -899,6 +910,8 @@ export function sequenceAndMetricsForEmployees(params: {
         detourMin,
         directKmToSite: direct.km,
         directMinToSite: direct.min,
+        detourOriginKm: detourOrigin.km,
+        distanceMethod: detourOrigin.method,
         escortRequired: emp.escortRequired,
         specialNeeds: emp.specialNeeds,
       };
@@ -1287,14 +1300,23 @@ export function getEligibleFleetForDate(params: {
 
   const activeVendorIds = new Set(
     vendors
-      .filter((v) => !v.isDeleted && (v.status === 'Active' || v.status === 'active'))
+      .filter((v) => !v.isDeleted && (v.status || '').toLowerCase() === 'active')
       .map((v) => v.id)
   );
+  const enforceVendorActive = vendors.length > 0;
 
   const eligibleVehicles = vehicles.filter((v) => {
-    if (v.isDeleted || v.status !== 'Active') return false;
-    if (!v.allocatable || v.complianceStatus !== 'Compliant') return false;
-    if (!activeVendorIds.has(v.ownerVendorId)) return false;
+    if (v.isDeleted || (v.status || '').toLowerCase() !== 'active') return false;
+    if (v.manualCompliant === false) return false;
+    if (
+      v.manualCompliant !== true &&
+      (!v.allocatable || v.complianceStatus !== 'Compliant')
+    ) {
+      return false;
+    }
+    if (enforceVendorActive && v.ownerVendorId && !activeVendorIds.has(v.ownerVendorId)) {
+      return false;
+    }
     if (
       Array.isArray(v.assignedClientIds) &&
       v.assignedClientIds.length > 0 &&
@@ -1307,14 +1329,111 @@ export function getEligibleFleetForDate(params: {
   });
 
   const eligibleDrivers = drivers.filter((d) => {
-    if (d.isDeleted || d.status !== 'Active') return false;
-    if (!d.allocatable || d.complianceStatus !== 'Compliant') return false;
-    if (!activeVendorIds.has(d.ownerVendorId)) return false;
+    if (d.isDeleted || (d.status || '').toLowerCase() !== 'active') return false;
+    if (d.manualCompliant === false) return false;
+    if (
+      d.manualCompliant !== true &&
+      (!d.allocatable || d.complianceStatus !== 'Compliant')
+    ) {
+      return false;
+    }
+    if (enforceVendorActive && d.ownerVendorId && !activeVendorIds.has(d.ownerVendorId)) {
+      return false;
+    }
     if (busyDriverIds.has(d.id)) return false;
     return isAssetAvailableOnDate('driver', d.id, date, availability);
   });
 
   return { eligibleVehicles, eligibleDrivers };
+}
+
+export interface LinkedDriverResolution {
+  driver: DriverRecord | null;
+  reason: 'SELECTED' | 'NO_LINKED_DRIVER' | 'ASSIGNED_ELSEWHERE' | 'NOT_ELIGIBLE';
+  unavailableDriver?: DriverRecord | null;
+}
+
+/**
+ * Resolves the driver linked to a cab in priority order:
+ * 1) currentDutyDriverId on vehicle
+ * 2) defaultDriverId on vehicle
+ * 3) reverse currentDutyVehicleId === vehicle.id on driver
+ * 4) reverse defaultVehicleId === vehicle.id on driver
+ */
+export function resolveLinkedDriverForVehicle(params: {
+  vehicle: VehicleRecord | null | undefined;
+  eligibleDrivers: DriverRecord[];
+  allDrivers?: DriverRecord[];
+  usedDriverIds: Set<string>;
+  currentRouteDriverId?: string | null;
+}): LinkedDriverResolution {
+  const { vehicle, eligibleDrivers, allDrivers, usedDriverIds, currentRouteDriverId } = params;
+  if (!vehicle) {
+    return { driver: null, reason: 'NO_LINKED_DRIVER', unavailableDriver: null };
+  }
+
+  const isAvailableForRoute = (d: DriverRecord) =>
+    !usedDriverIds.has(d.id) || (Boolean(currentRouteDriverId) && d.id === currentRouteDriverId);
+
+  const candidateIds: string[] = [];
+  if (vehicle.currentDutyDriverId) candidateIds.push(vehicle.currentDutyDriverId);
+  if (vehicle.defaultDriverId && !candidateIds.includes(vehicle.defaultDriverId)) {
+    candidateIds.push(vehicle.defaultDriverId);
+  }
+
+  // First try direct links on the vehicle
+  for (const id of candidateIds) {
+    const elig = eligibleDrivers.find((d) => d.id === id);
+    if (elig && isAvailableForRoute(elig)) {
+      return { driver: elig, reason: 'SELECTED', unavailableDriver: null };
+    }
+  }
+
+  // Next try reverse links on eligible drivers (in case only driver.defaultVehicleId was saved)
+  const reverseDuty = eligibleDrivers.find(
+    (d) => d.currentDutyVehicleId === vehicle.id && isAvailableForRoute(d)
+  );
+  if (reverseDuty) {
+    return { driver: reverseDuty, reason: 'SELECTED', unavailableDriver: null };
+  }
+  const reverseDefault = eligibleDrivers.find(
+    (d) => d.defaultVehicleId === vehicle.id && isAvailableForRoute(d)
+  );
+  if (reverseDefault) {
+    return { driver: reverseDefault, reason: 'SELECTED', unavailableDriver: null };
+  }
+
+  // Explain why a linked driver wasn't auto-selected
+  for (const id of candidateIds) {
+    const elig = eligibleDrivers.find((d) => d.id === id);
+    if (elig && !isAvailableForRoute(elig)) {
+      return { driver: null, reason: 'ASSIGNED_ELSEWHERE', unavailableDriver: elig };
+    }
+  }
+  const busyReverse = eligibleDrivers.find(
+    (d) =>
+      (d.currentDutyVehicleId === vehicle.id || d.defaultVehicleId === vehicle.id) &&
+      !isAvailableForRoute(d)
+  );
+  if (busyReverse) {
+    return { driver: null, reason: 'ASSIGNED_ELSEWHERE', unavailableDriver: busyReverse };
+  }
+
+  const pool = allDrivers ?? [];
+  const ineligible =
+    candidateIds.map((id) => pool.find((d) => !d.isDeleted && d.id === id)).find(Boolean) ??
+    pool.find(
+      (d) =>
+        !d.isDeleted &&
+        (d.currentDutyVehicleId === vehicle.id || d.defaultVehicleId === vehicle.id)
+    ) ??
+    null;
+
+  if (ineligible) {
+    return { driver: null, reason: 'NOT_ELIGIBLE', unavailableDriver: ineligible };
+  }
+
+  return { driver: null, reason: 'NO_LINKED_DRIVER', unavailableDriver: null };
 }
 
 export function getEligibleGuardsForDate(params: {
@@ -1881,12 +2000,13 @@ export function evaluateClubMerge(params: {
     .toString(36)
     .slice(2, 5)}`;
 
-  const mergedRoute = sequenceAndMetricsForEmployees({
+  const effectiveShift = shiftWithRouteTime(selectedRoutes[0], shift, direction);
+  const rawMergedRoute = sequenceAndMetricsForEmployees({
     routeId: selectedRoutes[0].id,
-    routeCode: `${selectedRoutes[0].code}-C`,
+    routeCode: selectedRoutes[0].code,
     employees: combinedEmployees,
     site,
-    shift,
+    shift: effectiveShift,
     direction,
     vehicleType: targetVt,
     zonesById,
@@ -1900,6 +2020,7 @@ export function evaluateClubMerge(params: {
     clubGroupId,
     originalZoneIds: mergedZones,
   });
+  const mergedRoute = preserveRouteMeta(selectedRoutes[0], rawMergedRoute);
 
   const kmBefore = Math.round(
     selectedRoutes.reduce((sum, r) => sum + r.totalKm, 0) * 10
@@ -2125,10 +2246,108 @@ export function autoClubRoutesToFitFleet(params: {
 
     const best = candidates[0];
     appliedCandidates.push(best);
-    workingRoutes = workingRoutes
-      .filter((r) => !best.routeIds.includes(r.id))
-      .concat(best.mergedRoutePreview);
+    workingRoutes = resequenceRouteCodes(
+      replaceMergedRoutesInPlace(workingRoutes, best.routeIds, best.mergedRoutePreview)
+    );
   }
 
   return { resultingRoutes: workingRoutes, appliedCandidates };
+}
+
+/**
+ * Automatically re-sequences route codes in order so there are no gaps after
+ * merging, moving, emptying, creating, or splitting routes (e.g., B0900-11 -> B0900-10).
+ * Strips any legacy trailing `-C` clubbing suffixes.
+ *  - Banded routes (`B0900-01`, `B0900-02`, ...): numbered sequentially per band prefix.
+ *  - Single-shift routes (`PK-ZONE-01`, `DR-ZONE-02`, ...): preserves zone prefix with global sequence.
+ */
+export function resequenceRouteCodes(routes: RosterRoute[]): RosterRoute[] {
+  const bandCounters = new Map<string, number>();
+  let singleCounter = 0;
+
+  return routes.map((route) => {
+    const cleanCode = (route.code || '').replace(/(?:-C)+$/i, '');
+
+    const bandMatch = /^(B\d{4})-\d+$/i.exec(cleanCode);
+    if (bandMatch) {
+      const prefix = bandMatch[1].toUpperCase();
+      const nextNum = (bandCounters.get(prefix) ?? 0) + 1;
+      bandCounters.set(prefix, nextNum);
+      const nextCode = `${prefix}-${String(nextNum).padStart(2, '0')}`;
+      return route.code === nextCode ? route : { ...route, code: nextCode };
+    }
+
+    const singleMatch = /^((?:PK|DR)-[A-Za-z0-9_]+)-\d+$/i.exec(cleanCode);
+    if (singleMatch) {
+      singleCounter += 1;
+      const prefix = singleMatch[1];
+      const nextCode = `${prefix}-${String(singleCounter).padStart(2, '0')}`;
+      return route.code === nextCode ? route : { ...route, code: nextCode };
+    }
+
+    return cleanCode !== route.code ? { ...route, code: cleanCode } : route;
+  });
+}
+
+/**
+ * Preserves multi-time band identity & shift metadata when rebuilding a route.
+ */
+export function preserveRouteMeta(
+  original: Pick<RosterRoute, 'bandId' | 'shiftTime' | 'shiftId' | 'nightShift'>,
+  rebuilt: RosterRoute
+): RosterRoute {
+  return {
+    ...rebuilt,
+    ...(original.bandId !== undefined ? { bandId: original.bandId } : {}),
+    ...(original.shiftTime !== undefined ? { shiftTime: original.shiftTime } : {}),
+    ...(original.shiftId !== undefined ? { shiftId: original.shiftId } : {}),
+    ...(typeof original.nightShift === 'boolean' ? { nightShift: original.nightShift } : {}),
+  };
+}
+
+/**
+ * Returns a shift object aligned with a route's own shiftTime (for multi-time rosters)
+ * so automatic stop re-sequencing calculates plannedTimes from the correct time.
+ */
+export function shiftWithRouteTime(
+  route: Pick<RosterRoute, 'shiftTime' | 'nightShift'>,
+  fallbackShift: ShiftRecord,
+  direction: RosterDirection
+): ShiftRecord {
+  const cleanTime = (route.shiftTime ?? '').trim();
+  if (!/^\d{2}:\d{2}$/.test(cleanTime)) {
+    return fallbackShift;
+  }
+  return {
+    ...fallbackShift,
+    loginTime: direction === 'PICKUP' ? cleanTime : fallbackShift.loginTime,
+    logoutTime: direction === 'DROP' ? cleanTime : fallbackShift.logoutTime,
+    nightFlag: typeof route.nightShift === 'boolean' ? route.nightShift : fallbackShift.nightFlag,
+  };
+}
+
+/**
+ * Replaces the first matched route slot with the merged route and drops the other
+ * merged route IDs in place, preserving surrounding route numbering & order.
+ */
+export function replaceMergedRoutesInPlace(
+  routes: RosterRoute[],
+  mergedRouteIds: string[],
+  mergedRoute: RosterRoute
+): RosterRoute[] {
+  const idSet = new Set(mergedRouteIds);
+  let inserted = false;
+  const out: RosterRoute[] = [];
+  for (const r of routes) {
+    if (idSet.has(r.id)) {
+      if (!inserted) {
+        out.push(mergedRoute);
+        inserted = true;
+      }
+      continue;
+    }
+    out.push(r);
+  }
+  if (!inserted) out.push(mergedRoute);
+  return out;
 }

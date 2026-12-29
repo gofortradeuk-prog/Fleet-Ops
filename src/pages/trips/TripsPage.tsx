@@ -43,6 +43,10 @@ import { TripSheetModal } from '../../components/trips/TripSheetModal';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { usePermission } from '../../hooks/usePermission';
+import {
+  DETOUR_BILLING_ORIGIN,
+  resolveOfficialTripBillingKm,
+} from '../../lib/detourDistance';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
 import { getEligibleGuardsForDate, mergeGuardRules } from '../../lib/rosterEngine';
 import {
@@ -1410,8 +1414,18 @@ export const TripsPage: React.FC = () => {
                         <div className="text-xs text-slate-500 mt-0.5">
                           {siteName}
                           {zoneLabel ? ` · ${zoneLabel}` : ''} · {trip.stops.length} stops ·{' '}
-                          <span className="font-mono tabular-nums">
-                            {trip.actualKm ?? trip.totalKm ?? 0} km
+                          <span
+                            className="font-mono tabular-nums"
+                            title={(() => {
+                              const resolved = resolveOfficialTripBillingKm(trip);
+                              return resolved.source === 'DETOUR_ORIGIN'
+                                ? `Official billing basis: ${
+                                    trip.direction === 'DROP' ? 'from' : 'to'
+                                  } ${DETOUR_BILLING_ORIGIN.address}`
+                                : 'Fallback stored trip KM (no stop GPS coordinates)';
+                            })()}
+                          >
+                            {resolveOfficialTripBillingKm(trip).km.toFixed(2)} km
                           </span>
                         </div>
                       </td>
