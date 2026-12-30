@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Bell,
@@ -34,6 +34,7 @@ import {
   buildSamplePreviewBundle,
   computeDueMessages,
   DEFAULT_TEMPLATES,
+  ensureEmployeeGreetingBody,
   listMessageTemplates,
   listScopedMessages,
   MESSAGE_TYPE_META,
@@ -78,8 +79,13 @@ export const MessagingPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [preparing, setPreparing] = useState(false);
 
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialDateParam = searchParams.get('date');
+
   // Filters
-  const [dateFilter, setDateFilter] = useState<string>(() => getTodayIso());
+  const [dateFilter, setDateFilter] = useState<string>(() =>
+    initialDateParam !== null ? initialDateParam : getTodayIso()
+  );
   const [clientFilter, setClientFilter] = useState('ALL');
   const [siteFilter, setSiteFilter] = useState('ALL');
   const [shiftFilter, setShiftFilter] = useState('ALL');
@@ -118,13 +124,30 @@ export const MessagingPage: React.FC = () => {
   const [testType, setTestType] = useState<MessageType>('EMP_BOOKING');
   const [testLang, setTestLang] = useState<MessageLanguage>('en');
 
+  const loadMessagesForFilter = useCallback(
+    async (targetDate: string) => {
+      if (!userProfile) return [] as MessageRecord[];
+      try {
+        return await listScopedMessages(userProfile, targetDate || undefined);
+      } catch (err) {
+        showToast({
+          title: 'Could not load queued messages',
+          description: extractFriendlyErrorMessage(err),
+          variant: 'error',
+        });
+        return [] as MessageRecord[];
+      }
+    },
+    [userProfile, showToast]
+  );
+
   const loadData = useCallback(async () => {
     if (!userProfile) return;
     setLoading(true);
     try {
       const [tripRows, msgRows, tplRows, vendorRows] = await Promise.all([
         listScopedTrips(userProfile),
-        listScopedMessages(userProfile).catch(() => [] as MessageRecord[]),
+        loadMessagesForFilter(dateFilter),
         listMessageTemplates(userProfile).catch(() => [] as MessageTemplateRecord[]),
         listScopedVendors(userProfile).catch(() => [] as VendorRecord[]),
       ]);
@@ -180,11 +203,45 @@ export const MessagingPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [userProfile, isVendorScoped, canEditTemplates, showToast]);
+  }, [userProfile, isVendorScoped, canEditTemplates, showToast, loadMessagesForFilter, dateFilter]);
 
   useEffect(() => {
     void loadData();
-  }, [loadData]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userProfile, isVendorScoped, canEditTemplates]);
+
+  const initialDateLoadedRef = useRef(true);
+  useEffect(() => {
+    if (initialDateLoadedRef.current) {
+      initialDateLoadedRef.current = false;
+      return;
+    }
+    if (!userProfile) return;
+    let cancelled = false;
+    void loadMessagesForFilter(dateFilter).then((rows) => {
+      if (!cancelled) setMessages(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [dateFilter, userProfile, loadMessagesForFilter]);
+
+  const otherTripDates = useMemo(() => {
+    if (!dateFilter) return [] as Array<{ date: string; count: number }>;
+    const counts = new Map<string, number>();
+    for (const t of trips) {
+      if (t.isDeleted || !t.date || t.date === dateFilter) continue;
+      if (clientFilter !== 'ALL' && t.clientId !== clientFilter) continue;
+      if (siteFilter !== 'ALL' && t.siteId !== siteFilter) continue;
+      if (shiftFilter !== 'ALL' && t.shiftId !== shiftFilter) continue;
+      if (vendorFilter !== 'ALL' && t.vendorId !== vendorFilter && t.subVendorId !== vendorFilter) continue;
+      counts.set(t.date, (counts.get(t.date) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([date, count]) => ({ date, count }))
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 5);
+  }, [trips, dateFilter, clientFilter, siteFilter, shiftFilter, vendorFilter]);
 
   useEffect(() => {
     if (!userProfile) return;
@@ -315,14 +372,22 @@ export const MessagingPage: React.FC = () => {
         return Array.from(map.values());
       });
 
-      showToast({
-        title: `Prepared ${res.driverCount} driver & ${res.employeeCount} employee messages`,
-        description:
-          res.skippedOptOutCount > 0 || res.invalidPhoneCount > 0
-            ? `${res.skippedOptOutCount} opted-out skipped · ${res.invalidPhoneCount} invalid phones highlighted.`
-            : 'Ready in Fast Send Queue.',
-        variant: 'success',
-      });
+      if (res.persistError) {
+        showToast({
+          title: `Prepared ${res.driverCount} driver & ${res.employeeCount} employee messages (not saved)`,
+          description: res.persistError,
+          variant: 'warning',
+        });
+      } else {
+        showToast({
+          title: `Prepared ${res.driverCount} driver & ${res.employeeCount} employee messages`,
+          description:
+            res.skippedOptOutCount > 0 || res.invalidPhoneCount > 0
+              ? `${res.skippedOptOutCount} opted-out skipped · ${res.invalidPhoneCount} invalid phones highlighted.`
+              : 'Ready in Fast Send Queue.',
+          variant: 'success',
+        });
+      }
     } catch (err) {
       showToast({
         title: 'Could not prepare messages',
@@ -417,8 +482,9 @@ export const MessagingPage: React.FC = () => {
       includeDriverPhone: cfg?.includeDriverPhoneInEmpMsg !== false,
       etaMin: 8,
       delayMin: 15,
+      language: tplLang,
     });
-    return renderTemplateString(tplBody, vars);
+    return renderTemplateString(ensureEmployeeGreetingBody(tplBody), vars);
   }, [filteredTrips, trips, templates, tplClientId, tplType, tplLang, tplBody, sitesById, shiftsById, configsMap]);
 
   const handleSaveTemplate = async () => {
@@ -573,11 +639,48 @@ export const MessagingPage: React.FC = () => {
       <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5 text-xs">
           <label className="block font-medium text-slate-700">
-            Trip Date
+            <span className="flex items-center justify-between gap-2">
+              <span>Trip Date</span>
+              {dateFilter ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDateFilter('');
+                    const next = new URLSearchParams(searchParams);
+                    next.delete('date');
+                    setSearchParams(next, { replace: true });
+                  }}
+                  className="text-[11px] font-medium text-teal-700 hover:underline"
+                >
+                  All Dates
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const today = getTodayIso();
+                    setDateFilter(today);
+                    const next = new URLSearchParams(searchParams);
+                    next.set('date', today);
+                    setSearchParams(next, { replace: true });
+                  }}
+                  className="text-[11px] font-medium text-teal-700 hover:underline"
+                >
+                  Today
+                </button>
+              )}
+            </span>
             <input
               type="date"
               value={dateFilter}
-              onChange={(e) => setDateFilter(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setDateFilter(val);
+                const next = new URLSearchParams(searchParams);
+                if (val) next.set('date', val);
+                else next.delete('date');
+                setSearchParams(next, { replace: true });
+              }}
               className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-mono"
             />
           </label>
@@ -691,27 +794,76 @@ export const MessagingPage: React.FC = () => {
 
       {/* TAB 1: SEND QUEUE */}
       {activeTab === 'queue' && userProfile && (
-        <SendQueuePanel
-          messages={filteredMessages}
-          currentUser={userProfile}
-          tripsForCoverage={trips}
-          countryCode={activeCountryCode}
-          onMessagesChange={(updater) =>
-            setMessages((prev) => {
-              const filteredIds = new Set(filteredMessages.map((m) => m.id));
-              const updatedFiltered = updater(filteredMessages);
-              const updatedMap = new Map(updatedFiltered.map((m) => [m.id, m]));
-              const next = prev.map((m) =>
-                filteredIds.has(m.id) ? updatedMap.get(m.id) ?? m : m
-              );
-              for (const m of updatedFiltered) {
-                if (!next.some((x) => x.id === m.id)) next.unshift(m);
-              }
-              return next;
-            })
-          }
-          title={`Send Queue · ${dateFilter || 'All Dates'}`}
-        />
+        <div className="space-y-3">
+          {!loading && filteredMessages.length === 0 && (filteredTrips.length > 0 || otherTripDates.length > 0) && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                {filteredTrips.length > 0 ? (
+                  <p className="font-medium">
+                    {filteredTrips.length} published trip{filteredTrips.length === 1 ? '' : 's'} found for{' '}
+                    <span className="font-mono font-semibold">{dateFilter || 'all dates'}</span>, with no messages queued yet.
+                  </p>
+                ) : (
+                  <p className="font-medium">
+                    No messages found for <span className="font-mono font-semibold">{dateFilter}</span>. Published trips exist on other dates:
+                  </p>
+                )}
+                {otherTripDates.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-amber-800">Switch date:</span>
+                    {otherTripDates.map((d) => (
+                      <button
+                        key={d.date}
+                        type="button"
+                        onClick={() => {
+                          setDateFilter(d.date);
+                          const next = new URLSearchParams(searchParams);
+                          next.set('date', d.date);
+                          setSearchParams(next, { replace: true });
+                        }}
+                        className="rounded border border-amber-300 bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                      >
+                        {d.date} ({d.count} trip{d.count === 1 ? '' : 's'})
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {canSend && filteredTrips.length > 0 && (
+                <button
+                  type="button"
+                  disabled={preparing}
+                  onClick={() => void handlePrepareFilteredTrips()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {preparing ? 'Preparing...' : 'Prepare Queue Now'}
+                </button>
+              )}
+            </div>
+          )}
+          <SendQueuePanel
+            messages={filteredMessages}
+            currentUser={userProfile}
+            tripsForCoverage={trips}
+            countryCode={activeCountryCode}
+            onMessagesChange={(updater) =>
+              setMessages((prev) => {
+                const filteredIds = new Set(filteredMessages.map((m) => m.id));
+                const updatedFiltered = updater(filteredMessages);
+                const updatedMap = new Map(updatedFiltered.map((m) => [m.id, m]));
+                const next = prev.map((m) =>
+                  filteredIds.has(m.id) ? updatedMap.get(m.id) ?? m : m
+                );
+                for (const m of updatedFiltered) {
+                  if (!next.some((x) => x.id === m.id)) next.unshift(m);
+                }
+                return next;
+              })
+            }
+            title={`Send Queue · ${dateFilter || 'All Dates'}`}
+          />
+        </div>
       )}
 
       {/* TAB 2: DUE NOW */}

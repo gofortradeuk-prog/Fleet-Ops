@@ -25,6 +25,7 @@ import { auth, db, googleProvider, storage } from '../config/firebase';
 import { buildCreateAuditFields, buildUpdateAuditFields, writeAuditLog } from '../lib/auditFields';
 import { buildDefaultRosterConfig } from '../lib/rosterEngine';
 import { evaluateDriverCompliance } from './fleet.service';
+import { buildWhatsAppChatUrl } from './messaging.service';
 import {
   closeActiveFreeCabEventsForVehicle,
   executeDriverDutyComplete,
@@ -188,10 +189,7 @@ export function buildDriverWhatsAppTripUrl(
     `Open Driver App: ${driverAppLink}`,
   ].filter(Boolean);
 
-  const encoded = encodeURIComponent(lines.join('\n'));
-  return withCountry
-    ? `https://wa.me/${withCountry}?text=${encoded}`
-    : `https://wa.me/?text=${encoded}`;
+  return buildWhatsAppChatUrl(withCountry, lines.join('\n'));
 }
 
 export function buildGoogleMapsTripUrl(trip: TripRecord, nextStop?: RosterStop | null): string {

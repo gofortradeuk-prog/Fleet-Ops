@@ -34,7 +34,7 @@ import {
 } from './notifications.service';
 import type { UserRecord } from '../types/auth';
 import type { EmployeeRecord } from '../types/employee';
-import { DEFAULT_GUARD_RULES, type GuardRulesConfig } from '../types/guard';
+import { DEFAULT_GUARD_RULES, type GuardRecord, type GuardRulesConfig } from '../types/guard';
 import type { ShiftRecord, SiteRecord, VehicleTypeRecord } from '../types/masters';
 import {
   DEFAULT_CAB_BILLING_RULES,
@@ -987,8 +987,16 @@ export async function publishRoster(params: {
   site: SiteRecord;
   shift: ShiftRecord;
   vehicleTypes: VehicleTypeRecord[];
-}): Promise<{ tripCount: number; preparedDriverCount: number; preparedEmployeeCount: number }> {
-  const { actorUid, currentUser, roster, site, shift, vehicleTypes } = params;
+  employeesById?: Map<string, EmployeeRecord>;
+  guardsById?: Map<string, GuardRecord>;
+}): Promise<{
+  tripCount: number;
+  preparedDriverCount: number;
+  preparedEmployeeCount: number;
+  persistedMessageCount: number;
+  messagePersistError: string | null;
+}> {
+  const { actorUid, currentUser, roster, site, shift, vehicleTypes, employeesById, guardsById } = params;
   const vtMap = new Map(vehicleTypes.map((vt) => [vt.id, vt]));
   const assignedVendorIds = extractAssignedVendorIds(roster.routes);
   const nowIso = new Date().toISOString();
@@ -1056,6 +1064,8 @@ export async function publishRoster(params: {
 
     let preparedDriverCount = 0;
     let preparedEmployeeCount = 0;
+    let persistedMessageCount = 0;
+    let messagePersistError: string | null = null;
     if (autoPrepareOnPublish && currentUser && createdTrips.length > 0) {
       try {
         const res = await prepareMessagesForTrips({
@@ -1068,11 +1078,17 @@ export async function publishRoster(params: {
           trigger: 'ROSTER_PUBLISH',
           sitesById: new Map([[site.id, site]]),
           shiftsById: new Map([[shift.id, shift]]),
+          employeesById,
+          guardsById,
           configByClientId: cfgLoaded ? new Map([[roster.clientId, cfgLoaded]]) : undefined,
         });
         preparedDriverCount = res.driverCount;
         preparedEmployeeCount = res.employeeCount;
+        persistedMessageCount = res.persistedCount;
+        messagePersistError = res.persistError;
       } catch (prepErr) {
+        messagePersistError =
+          prepErr instanceof Error ? prepErr.message : 'Could not prepare messages automatically.';
         console.warn('Auto-prepare messages on publish warning:', prepErr);
       }
     }
@@ -1081,6 +1097,8 @@ export async function publishRoster(params: {
       tripCount: roster.routes.length,
       preparedDriverCount,
       preparedEmployeeCount,
+      persistedMessageCount,
+      messagePersistError,
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `rosters/${roster.id}`);

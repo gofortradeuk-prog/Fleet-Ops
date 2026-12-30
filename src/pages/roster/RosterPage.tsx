@@ -2274,7 +2274,7 @@ export const RosterPage: React.FC = () => {
           guardsById: new Map(guards.map((g) => [g.id, g])),
           configByClientId: new Map([[activeRoster.clientId, activeConfig]]),
           onlyEmployeeDocIds: opts.onlyEmployeeDocIds,
-          persistToFirestore: hasPersistedTrips,
+          persistToFirestore: activeRoster.status === 'Published' || hasPersistedTrips,
         });
 
         if (opts.quickSingleWhatsApp && res.messages.length === 1) {
@@ -2347,6 +2347,8 @@ export const RosterPage: React.FC = () => {
         site: activeSite,
         shift: activeShift,
         vehicleTypes,
+        employeesById: employeesByDocId,
+        guardsById: new Map(guards.map((g) => [g.id, g])),
       });
       patchLocalRoster(activeRoster.id, {
         status: 'Published',
@@ -2354,23 +2356,31 @@ export const RosterPage: React.FC = () => {
         publishedBy: userProfile.uid,
       });
       setPublishConfirmOpen(false);
-      setPublishMsgReady({
-        rosterId: activeRoster.id,
-        driverCount:
-          res.preparedDriverCount ??
-          activeRoster.routes.filter((r) => Boolean(r.driverId || r.driverName)).length,
-        employeeCount:
-          res.preparedEmployeeCount ??
-          activeRoster.routes.reduce((sum, r) => sum + (r.stops?.length ?? 0), 0),
-      });
+      if (res.messagePersistError) {
+        setPublishMsgReady(null);
+        showToast({
+          title: `Roster published (${res.tripCount} trip(s)) — messages not queued yet`,
+          description: `${res.messagePersistError} Open Messaging Centre to click Prepare Queue.`,
+          variant: 'warning',
+        });
+      } else {
+        setPublishMsgReady({
+          rosterId: activeRoster.id,
+          driverCount: res.preparedDriverCount,
+          employeeCount: res.preparedEmployeeCount,
+        });
+        showToast({
+          title: `Roster published & ${res.tripCount} trip(s) created`,
+          description:
+            res.preparedDriverCount > 0 || res.preparedEmployeeCount > 0
+              ? `Ready in Messaging Centre: ${res.preparedDriverCount} driver & ${res.preparedEmployeeCount} employee message(s).`
+              : 'Trips created. Open Messaging Centre or click Prepare Queue to generate messages.',
+          variant: 'success',
+        });
+      }
       void listTripsForDate(userProfile, activeRoster.date)
         .then(setSameDateTrips)
         .catch(() => undefined);
-      showToast({
-        title: `Roster published & ${res.tripCount} trip(s) created`,
-        description: 'Messages prepared for drivers & employees. Use Send Messages banner below.',
-        variant: 'success',
-      });
     } catch (err) {
       showToast({
         title: 'Publish failed',
@@ -3107,6 +3117,12 @@ export const RosterPage: React.FC = () => {
                   <Send className="h-3.5 w-3.5" />
                   SEND MESSAGES
                 </button>
+                <Link
+                  to={`/messaging?date=${encodeURIComponent(activeRoster.date)}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                >
+                  Open Messaging Centre
+                </Link>
                 <button
                   type="button"
                   onClick={() => setPublishMsgReady(null)}

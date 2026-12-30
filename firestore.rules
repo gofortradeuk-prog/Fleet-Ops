@@ -4423,7 +4423,7 @@ service cloud.firestore {
         && data.id == msgId
         && isValidId(data.clientId)
         && data.recipientType in ['DRIVER', 'EMPLOYEE']
-        && data.language in ['en', 'hi']
+        && data.language in ['en', 'hi', 'hi_devanagari']
         && data.channel in ['whatsapp', 'sms', 'copy', 'share', 'email', 'inApp']
         && data.status in ['Prepared', 'Opened', 'Sent', 'Skipped']
         && data.finalText is string && data.finalText.size() <= 2000

@@ -18,7 +18,7 @@ import {
   buildUpdateAuditFields,
   writeAuditLog,
 } from '../lib/auditFields';
-import { handleFirestoreError, OperationType } from '../lib/firestoreError';
+import { extractFriendlyErrorMessage, handleFirestoreError, OperationType } from '../lib/firestoreError';
 import { buildDefaultRosterConfig, haversineKm } from '../lib/rosterEngine';
 import { maskPhoneNumber } from './employees.service';
 import { createOrGetTripShareLink } from './tracking.service';
@@ -112,6 +112,7 @@ export const TEMPLATE_PLACEHOLDERS: Array<{ key: string; label: string; scope: '
   { key: '{employee_count}', label: 'Employee Count', scope: 'DRIVER' },
   { key: '{stops_list}', label: 'Ordered Stops List', scope: 'DRIVER' },
   { key: '{driver_app_link}', label: 'Driver App Link', scope: 'DRIVER' },
+  { key: '{greeting}', label: 'Time-Based Greeting (Morning / Afternoon / Evening)', scope: 'EMPLOYEE' },
   { key: '{employee_name}', label: 'Employee Name', scope: 'EMPLOYEE' },
   { key: '{pickup_time}', label: 'Pickup Time', scope: 'EMPLOYEE' },
   { key: '{pickup_point}', label: 'Pickup Point', scope: 'EMPLOYEE' },
@@ -197,105 +198,105 @@ export const DEFAULT_TEMPLATES: Array<{
     messageType: 'EMP_BOOKING',
     language: 'en',
     name: 'Employee Booking Confirmation (English)',
-    body: 'Hi {employee_name}, your {date} {shift} {direction} cab is {cab_no} ({vehicle_type}). Driver: {driver_name}{driver_phone_paren}. Pickup at {pickup_time} from {pickup_point}.{guard_line} Track cab: {tracking_link}',
+    body: '{greeting} {employee_name}, your {date} {shift} {direction} cab is {cab_no} ({vehicle_type}). Driver: {driver_name}{driver_phone_paren}. Pickup at {pickup_time} from {pickup_point}.{guard_line} Track cab: {tracking_link}',
   },
   {
     id: 'default_EMP_BOOKING_hi',
     messageType: 'EMP_BOOKING',
     language: 'hi',
     name: 'Employee Booking Confirmation (Hindi - Roman)',
-    body: 'Namaste {employee_name}, {date} {shift} {direction} ke liye aapki cab {cab_no} ({vehicle_type}) hai. Driver: {driver_name}{driver_phone_paren}. Pickup samay {pickup_time}, sthan {pickup_point}.{guard_line} Live track: {tracking_link}',
+    body: '{greeting} {employee_name}, {date} {shift} {direction} ke liye aapki cab {cab_no} ({vehicle_type}) hai. Driver: {driver_name}{driver_phone_paren}. Pickup samay {pickup_time}, sthan {pickup_point}.{guard_line} Live track: {tracking_link}',
   },
   {
     id: 'default_EMP_BOOKING_hi_devanagari',
     messageType: 'EMP_BOOKING',
     language: 'hi_devanagari',
     name: 'Employee Booking Confirmation (हिन्दी - देवनागरी)',
-    body: 'नमस्ते {employee_name}, {date} {shift} {direction} के लिए आपकी कैब {cab_no} ({vehicle_type}) है। ड्राइवर: {driver_name}{driver_phone_paren}। पिकअप समय {pickup_time}, स्थान {pickup_point}।{guard_line} लाइव ट्रैक: {tracking_link}',
+    body: '{greeting} {employee_name}, {date} {shift} {direction} के लिए आपकी कैब {cab_no} ({vehicle_type}) है। ड्राइवर: {driver_name}{driver_phone_paren}। पिकअप समय {pickup_time}, स्थान {pickup_point}।{guard_line} लाइव ट्रैक: {tracking_link}',
   },
   {
     id: 'default_EMP_ARRIVING_en',
     messageType: 'EMP_ARRIVING',
     language: 'en',
     name: 'Employee Cab Arriving Soon (English)',
-    body: 'Cab {cab_no} is {eta_minutes} min away from {pickup_point}. Driver {driver_name}{driver_phone_paren}. Please be ready.',
+    body: '{greeting} {employee_name}, cab {cab_no} is {eta_minutes} min away from {pickup_point}. Driver {driver_name}{driver_phone_paren}. Please be ready.',
   },
   {
     id: 'default_EMP_ARRIVING_hi',
     messageType: 'EMP_ARRIVING',
     language: 'hi',
     name: 'Employee Cab Arriving Soon (Hindi - Roman)',
-    body: 'Cab {cab_no} aapke pickup sthan {pickup_point} se {eta_minutes} minute door hai. Driver {driver_name}{driver_phone_paren}. Kripya taiyar rahein.',
+    body: '{greeting} {employee_name}, cab {cab_no} aapke pickup sthan {pickup_point} se {eta_minutes} minute door hai. Driver {driver_name}{driver_phone_paren}. Kripya taiyar rahein.',
   },
   {
     id: 'default_EMP_ARRIVING_hi_devanagari',
     messageType: 'EMP_ARRIVING',
     language: 'hi_devanagari',
     name: 'Employee Cab Arriving Soon (हिन्दी - देवनागरी)',
-    body: 'कैब {cab_no} आपके पिकअप स्थान {pickup_point} से {eta_minutes} मिनट दूर है। ड्राइवर {driver_name}{driver_phone_paren}। कृपया तैयार रहें।',
+    body: '{greeting} {employee_name}, कैब {cab_no} आपके पिकअप स्थान {pickup_point} से {eta_minutes} मिनट दूर है। ड्राइवर {driver_name}{driver_phone_paren}। कृपया तैयार रहें।',
   },
   {
     id: 'default_EMP_DELAY_en',
     messageType: 'EMP_DELAY',
     language: 'en',
     name: 'Employee Delay Alert (English)',
-    body: 'Update: Your cab {cab_no} is running {delay_minutes} min late. New ETA: {new_eta}. Track: {tracking_link}',
+    body: '{greeting} {employee_name}, update: Your cab {cab_no} is running {delay_minutes} min late. New ETA: {new_eta}. Track: {tracking_link}',
   },
   {
     id: 'default_EMP_DELAY_hi',
     messageType: 'EMP_DELAY',
     language: 'hi',
     name: 'Employee Delay Alert (Hindi - Roman)',
-    body: 'Update: Aapki cab {cab_no} {delay_minutes} minute late chal rahi hai. Naya samay: {new_eta}. Live track: {tracking_link}',
+    body: '{greeting} {employee_name}, update: Aapki cab {cab_no} {delay_minutes} minute late chal rahi hai. Naya samay: {new_eta}. Live track: {tracking_link}',
   },
   {
     id: 'default_EMP_DELAY_hi_devanagari',
     messageType: 'EMP_DELAY',
     language: 'hi_devanagari',
     name: 'Employee Delay Alert (हिन्दी - देवनागरी)',
-    body: 'अपडेट: आपकी कैब {cab_no} {delay_minutes} मिनट देरी से चल रही है। नया समय: {new_eta}। लाइव ट्रैक: {tracking_link}',
+    body: '{greeting} {employee_name}, अपडेट: आपकी कैब {cab_no} {delay_minutes} मिनट देरी से चल रही है। नया समय: {new_eta}। लाइव ट्रैक: {tracking_link}',
   },
   {
     id: 'default_EMP_CAB_CHANGE_en',
     messageType: 'EMP_CAB_CHANGE',
     language: 'en',
     name: 'Employee Cab / Driver Changed (English)',
-    body: 'Cab change for {date} {shift}: New cab {cab_no} ({vehicle_type}), Driver {driver_name}{driver_phone_paren}. Pickup stays {pickup_time} at {pickup_point}. Track: {tracking_link}',
+    body: '{greeting} {employee_name}, cab change for {date} {shift}: New cab {cab_no} ({vehicle_type}), Driver {driver_name}{driver_phone_paren}. Pickup stays {pickup_time} at {pickup_point}. Track: {tracking_link}',
   },
   {
     id: 'default_EMP_CAB_CHANGE_hi',
     messageType: 'EMP_CAB_CHANGE',
     language: 'hi',
     name: 'Employee Cab / Driver Changed (Hindi - Roman)',
-    body: '{date} {shift} ke liye cab badli hai: Nayi cab {cab_no} ({vehicle_type}), Driver {driver_name}{driver_phone_paren}. Pickup {pickup_time} par {pickup_point} rahega. Track: {tracking_link}',
+    body: '{greeting} {employee_name}, {date} {shift} ke liye cab badli hai: Nayi cab {cab_no} ({vehicle_type}), Driver {driver_name}{driver_phone_paren}. Pickup {pickup_time} par {pickup_point} rahega. Track: {tracking_link}',
   },
   {
     id: 'default_EMP_CAB_CHANGE_hi_devanagari',
     messageType: 'EMP_CAB_CHANGE',
     language: 'hi_devanagari',
     name: 'Employee Cab / Driver Changed (हिन्दी - देवनागरी)',
-    body: '{date} {shift} के लिए कैब बदली गई है: नई कैब {cab_no} ({vehicle_type}), ड्राइवर {driver_name}{driver_phone_paren}। पिकअप {pickup_time} बजे {pickup_point} पर ही रहेगा। ट्रैक: {tracking_link}',
+    body: '{greeting} {employee_name}, {date} {shift} के लिए कैब बदली गई है: नई कैब {cab_no} ({vehicle_type}), ड्राइवर {driver_name}{driver_phone_paren}। पिकअप {pickup_time} बजे {pickup_point} पर ही रहेगा। ट्रैक: {tracking_link}',
   },
   {
     id: 'default_EMP_CANCELLED_en',
     messageType: 'EMP_CANCELLED',
     language: 'en',
     name: 'Employee Trip Cancelled (English)',
-    body: 'Notice: Your {date} {shift} {direction} cab trip ({trip_id}) has been cancelled. Contact your transport desk for assistance.',
+    body: '{greeting} {employee_name}, notice: Your {date} {shift} {direction} cab trip ({trip_id}) has been cancelled. Contact your transport desk for assistance.',
   },
   {
     id: 'default_EMP_CANCELLED_hi',
     messageType: 'EMP_CANCELLED',
     language: 'hi',
     name: 'Employee Trip Cancelled (Hindi - Roman)',
-    body: 'Suchna: Aapki {date} {shift} {direction} cab trip ({trip_id}) radd kar di gayi hai. Jankari ke liye transport desk se sampark karein.',
+    body: '{greeting} {employee_name}, suchna: Aapki {date} {shift} {direction} cab trip ({trip_id}) radd kar di gayi hai. Jankari ke liye transport desk se sampark karein.',
   },
   {
     id: 'default_EMP_CANCELLED_hi_devanagari',
     messageType: 'EMP_CANCELLED',
     language: 'hi_devanagari',
     name: 'Employee Trip Cancelled (हिन्दी - देवनागरी)',
-    body: 'सूचना: आपकी {date} {shift} {direction} कैब ट्रिप ({trip_id}) रद्द कर दी गई है। जानकारी के लिए ट्रांसपोर्ट डेस्क से संपर्क करें।',
+    body: '{greeting} {employee_name}, सूचना: आपकी {date} {shift} {direction} कैब ट्रिप ({trip_id}) रद्द कर दी गई है। जानकारी के लिए ट्रांसपोर्ट डेस्क से संपर्क करें।',
   },
 ];
 
@@ -433,11 +434,37 @@ export function isInsideQuietHours(cfg?: Partial<RosterConfigRecord> | null, now
   return nowMin >= startMin || nowMin < endMin;
 }
 
+export function isMobileWhatsAppClient(userAgent?: string): boolean {
+  const ua =
+    userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '');
+  return /Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(ua);
+}
+
+export function buildWhatsAppChatUrl(
+  waDigits: string,
+  text: string,
+  mode: 'auto' | 'web' | 'app' = 'auto',
+  userAgent?: string
+): string {
+  const encodedText = encodeURIComponent(text);
+  const useWeb =
+    mode === 'web' || (mode === 'auto' && !isMobileWhatsAppClient(userAgent));
+  if (useWeb) {
+    return waDigits
+      ? `https://web.whatsapp.com/send?phone=${waDigits}&text=${encodedText}`
+      : `https://web.whatsapp.com/send?text=${encodedText}`;
+  }
+  return waDigits
+    ? `https://wa.me/${waDigits}?text=${encodedText}`
+    : `https://wa.me/?text=${encodedText}`;
+}
+
 export function buildWhatsAppUrls(
   waDigits: string,
-  text: string
+  text: string,
+  mode: 'auto' | 'web' | 'app' = 'auto'
 ): { primaryUrl: string; parts: string[]; truncated: boolean } {
-  const full = `https://wa.me/${waDigits}?text=${encodeURIComponent(text)}`;
+  const full = buildWhatsAppChatUrl(waDigits, text, mode);
   if (full.length <= MAX_WHATSAPP_URL_CHARS) {
     return { primaryUrl: full, parts: [full], truncated: false };
   }
@@ -448,8 +475,8 @@ export function buildWhatsAppUrls(
   if (splitIdx < mid * 0.4) splitIdx = mid;
   const part1 = `${text.slice(0, splitIdx).trim()} (1/2)`;
   const part2 = `(2/2) ${text.slice(splitIdx).trim()}`;
-  const url1 = `https://wa.me/${waDigits}?text=${encodeURIComponent(part1)}`;
-  const url2 = `https://wa.me/${waDigits}?text=${encodeURIComponent(part2)}`;
+  const url1 = buildWhatsAppChatUrl(waDigits, part1, mode);
+  const url2 = buildWhatsAppChatUrl(waDigits, part2, mode);
   return {
     primaryUrl: url1,
     parts: [url1, url2],
@@ -628,6 +655,60 @@ export function resolveTemplate(params: {
   );
 }
 
+export function getTimeBasedGreeting(
+  timeRef?: Date | string | null,
+  language: MessageLanguage = 'en'
+): string {
+  let hour = new Date().getHours();
+  if (timeRef instanceof Date && !Number.isNaN(timeRef.getTime())) {
+    hour = timeRef.getHours();
+  } else if (typeof timeRef === 'string') {
+    const m = timeRef.trim().match(/^(\d{1,2}):(\d{2})/);
+    if (m) {
+      const parsed = Number(m[1]);
+      if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 23) hour = parsed;
+    }
+  }
+
+  let slot: 'morning' | 'afternoon' | 'evening' = 'evening';
+  if (hour >= 4 && hour < 12) slot = 'morning';
+  else if (hour >= 12 && hour < 17) slot = 'afternoon';
+
+  if (language === 'hi_devanagari') {
+    if (slot === 'morning') return 'सुप्रभात';
+    if (slot === 'afternoon') return 'शुभ दोपहर';
+    return 'शुभ संध्या';
+  }
+  if (language === 'hi') {
+    if (slot === 'morning') return 'Shubh Prabhat';
+    if (slot === 'afternoon') return 'Shubh Dopahar';
+    return 'Shubh Sandhya';
+  }
+  if (slot === 'morning') return 'Good Morning';
+  if (slot === 'afternoon') return 'Good Afternoon';
+  return 'Good Evening';
+}
+
+export function ensureEmployeeGreetingBody(templateBody: string): string {
+  const trimmed = templateBody.trim();
+  if (!trimmed) return templateBody;
+  if (
+    trimmed.includes('{greeting}') ||
+    /^(good morning|good afternoon|good evening|shubh prabhat|shubh dopahar|shubh sandhya|सुप्रभात|शुभ दोपहर|शुभ संध्या)/i.test(
+      trimmed
+    )
+  ) {
+    return templateBody;
+  }
+  if (/^(hi|hello|namaste|नमस्ते)\s+/i.test(trimmed)) {
+    return trimmed.replace(/^(hi|hello|namaste|नमस्ते)\s+/i, '{greeting} ');
+  }
+  if (trimmed.includes('{employee_name}')) {
+    return `{greeting} {employee_name}, ${trimmed}`;
+  }
+  return `{greeting}, ${trimmed}`;
+}
+
 export function renderTemplateString(templateBody: string, vars: Record<string, string>): string {
   let out = templateBody;
   for (const [k, v] of Object.entries(vars)) {
@@ -745,6 +826,8 @@ export function buildEmployeeMessageVars(params: {
   etaMin?: number | null;
   delayMin?: number | null;
   guard?: GuardRecord | null;
+  language?: MessageLanguage;
+  greetingTimeRef?: Date | string | null;
 }): Record<string, string> {
   const {
     trip,
@@ -756,6 +839,8 @@ export function buildEmployeeMessageVars(params: {
     etaMin,
     delayMin,
     guard,
+    language = 'en',
+    greetingTimeRef,
   } = params;
 
   const isTaxi = Boolean(trip.taxiDetails?.isExternalTaxi);
@@ -810,6 +895,7 @@ export function buildEmployeeMessageVars(params: {
     driver_name: driverName,
     driver_phone: driverPhone || 'via Desk',
     driver_phone_paren: driverPhoneParen,
+    greeting: getTimeBasedGreeting(greetingTimeRef ?? new Date(), language),
     employee_name: stop.employeeName || 'Employee',
     pickup_time: stop.plannedTime || trip.shiftTime || '—',
     pickup_point: pickupPoint,
@@ -945,12 +1031,19 @@ export function buildSamplePreviewBundle(templates: MessageTemplateRecord[], cli
       language: def.language,
     });
     const isDriver = MESSAGE_TYPE_META[def.messageType].recipientType === 'DRIVER';
+    const langEmpVars = isDriver
+      ? driverVars
+      : {
+          ...empVars,
+          greeting: getTimeBasedGreeting(new Date(), def.language),
+        };
+    const body = isDriver ? resolved.body : ensureEmployeeGreetingBody(resolved.body);
     return {
       key: `${def.messageType}_${def.language}`,
       messageType: def.messageType,
       language: def.language,
       name: resolved.name,
-      text: renderTemplateString(resolved.body, isDriver ? driverVars : empVars),
+      text: renderTemplateString(body, langEmpVars),
     };
   });
 }
@@ -1098,12 +1191,15 @@ export async function listScopedMessages(
     const constraints = [];
     if (currentUser.orgType === 'client') {
       constraints.push(where('clientId', '==', currentUser.orgId));
+      constraints.push(where('isDeleted', '==', false));
     } else if (currentUser.orgType === 'vendor') {
       constraints.push(where('vendorId', '==', currentUser.orgId));
       constraints.push(where('recipientType', '==', 'DRIVER'));
+      constraints.push(where('isDeleted', '==', false));
     } else if (currentUser.orgType === 'subvendor') {
       constraints.push(where('subVendorId', '==', currentUser.orgId));
       constraints.push(where('recipientType', '==', 'DRIVER'));
+      constraints.push(where('isDeleted', '==', false));
     } else {
       constraints.push(where('isDeleted', '==', false));
     }
@@ -1334,6 +1430,8 @@ export async function prepareMessagesForTrips(params: {
   employeeCount: number;
   skippedOptOutCount: number;
   invalidPhoneCount: number;
+  persistedCount: number;
+  persistError: string | null;
 }> {
   const {
     currentUser,
@@ -1464,9 +1562,10 @@ export async function prepareMessagesForTrips(params: {
           includeEmployeePhones: Boolean(cfg.includeEmpPhoneInDriverMsg),
           guard: guardRec,
         });
-        const finalText = renderTemplateString(tpl.body, vars);
+        const finalText = renderTemplateString(tpl.body, vars).slice(0, 1800);
+        const safeTripId = trip.id.replace(/[^a-zA-Z0-9_-]/g, '_');
         const safeDriverKey = driverId.replace(/[^a-zA-Z0-9_-]/g, '_');
-        const id = `msg_${trip.id}_${driverMessageType}_${safeDriverKey}`.slice(0, 124);
+        const id = `msg_${safeTripId}_${driverMessageType}_${safeDriverKey}`.slice(0, 124);
 
         prepared.push({
           id,
@@ -1483,8 +1582,8 @@ export async function prepareMessagesForTrips(params: {
           trigger,
           recipientType: 'DRIVER',
           recipientId: driverId,
-          recipientName: driverName,
-          phone: phoneCheck.valid ? phoneCheck.display : driverPhone,
+          recipientName: driverName.slice(0, 120),
+          phone: (phoneCheck.valid ? phoneCheck.display : driverPhone).slice(0, 24),
           phoneValid: phoneCheck.valid,
           phoneError: phoneCheck.error,
           email: null,
@@ -1546,10 +1645,15 @@ export async function prepareMessagesForTrips(params: {
           etaMin: etaMinutesOverride,
           delayMin: delayMinutesOverride ?? stop.delayMin,
           guard: guardRec,
+          language: lang,
         });
-        const finalText = renderTemplateString(tpl.body, vars);
+        const finalText = renderTemplateString(
+          ensureEmployeeGreetingBody(tpl.body),
+          vars
+        ).slice(0, 1800);
+        const safeTripId = trip.id.replace(/[^a-zA-Z0-9_-]/g, '_');
         const safeEmpKey = stop.employeeDocId.replace(/[^a-zA-Z0-9_-]/g, '_');
-        const id = `msg_${trip.id}_${employeeMessageType}_${safeEmpKey}`.slice(0, 124);
+        const id = `msg_${safeTripId}_${employeeMessageType}_${safeEmpKey}`.slice(0, 124);
 
         prepared.push({
           id,
@@ -1566,8 +1670,8 @@ export async function prepareMessagesForTrips(params: {
           trigger,
           recipientType: 'EMPLOYEE',
           recipientId: stop.employeeDocId,
-          recipientName: stop.employeeName,
-          phone: phoneCheck.valid ? phoneCheck.display : rawPhone,
+          recipientName: stop.employeeName.slice(0, 120),
+          phone: (phoneCheck.valid ? phoneCheck.display : rawPhone).slice(0, 24),
           phoneValid: phoneCheck.valid,
           phoneError: phoneCheck.error,
           email: empMaster?.email ?? null,
@@ -1600,6 +1704,8 @@ export async function prepareMessagesForTrips(params: {
     }
   }
 
+  let persistedCount = 0;
+  let persistError: string | null = null;
   if (persistToFirestore && prepared.length > 0) {
     try {
       const existingById = new Map<string, MessageRecord>();
@@ -1621,7 +1727,7 @@ export async function prepareMessagesForTrips(params: {
         if (ex && (ex.status === 'Sent' || ex.status === 'Opened' || ex.status === 'Skipped')) {
           prepared[idx] = {
             ...ex,
-            finalText: ex.finalText || prepared[idx].finalText,
+            finalText: (ex.finalText || prepared[idx].finalText).slice(0, 1800),
           };
         }
       }
@@ -1632,17 +1738,21 @@ export async function prepareMessagesForTrips(params: {
         let ops = 0;
         for (const msg of chunk) {
           const ex = existingById.get(msg.id);
+          const safeText = msg.finalText.slice(0, 1800);
           if (!ex) {
             const { createdAt: _c, updatedAt: _u, ...rest } = msg;
             batch.set(doc(db, 'messages', msg.id), {
               ...rest,
+              finalText: safeText,
+              recipientName: msg.recipientName.slice(0, 120),
+              phone: msg.phone.slice(0, 24),
               ...buildCreateAuditFields(actorUid),
             });
             ops++;
-          } else if (ex.status === 'Prepared' && ex.finalText !== msg.finalText) {
+          } else if (ex.status === 'Prepared' && ex.finalText !== safeText) {
             batch.update(doc(db, 'messages', msg.id), {
-              finalText: msg.finalText.slice(0, 1800),
-              phone: msg.phone,
+              finalText: safeText,
+              phone: msg.phone.slice(0, 24),
               phoneValid: msg.phoneValid,
               phoneError: msg.phoneError,
               templateId: msg.templateId,
@@ -1654,9 +1764,11 @@ export async function prepareMessagesForTrips(params: {
         }
         if (ops > 0) {
           await batch.commit();
+          persistedCount += ops;
         }
       }
     } catch (err) {
+      persistError = extractFriendlyErrorMessage(err);
       console.warn('Could not persist prepared messages to Firestore:', err);
     }
   }
@@ -1667,6 +1779,8 @@ export async function prepareMessagesForTrips(params: {
     employeeCount,
     skippedOptOutCount,
     invalidPhoneCount,
+    persistedCount,
+    persistError,
   };
 }
 

@@ -21,7 +21,7 @@ import {
 import { handleFirestoreError, OperationType } from '../lib/firestoreError';
 import { getRate } from '../lib/rateResolver';
 import { buildDefaultRosterConfig } from '../lib/rosterEngine';
-import { prepareMessagesForTrips } from './messaging.service';
+import { buildWhatsAppChatUrl, getTimeBasedGreeting, prepareMessagesForTrips } from './messaging.service';
 import type { UserRecord, VendorRecord } from '../types/auth';
 import type { CabStatusRecord } from '../types/fleet';
 import type { RateCardRecord } from '../types/rateCard';
@@ -234,10 +234,7 @@ export function buildTaxiDriverWhatsAppUrl(params: {
   const digits = params.taxiDriverPhone.replace(/[^0-9]/g, '');
   const phone = digits.length === 10 ? `91${digits}` : digits;
   const text = buildTaxiDriverShareText(params);
-  if (!phone) {
-    return `https://wa.me/?text=${encodeURIComponent(text)}`;
-  }
-  return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+  return buildWhatsAppChatUrl(phone, text);
 }
 
 export function buildTaxiDriverSmsUrl(params: {
@@ -276,8 +273,9 @@ export function buildEmployeeTaxiUpdateMessages(params: {
   for (const trip of params.trips) {
     const routeCode = trip.routeCode || trip.routeId;
     for (const stop of trip.stops) {
+      const greeting = getTimeBasedGreeting(new Date(), 'en');
       const msg = [
-        `Updated cab details for your ${trip.direction} trip (${routeCode}, ${trip.date}):`,
+        `${greeting} ${stop.employeeName || 'Employee'}, updated cab details for your ${trip.direction} trip (${routeCode}, ${trip.date}):`,
         `Replacement Taxi: ${params.taxiRegNo}`,
         `Driver: ${params.taxiDriverName} (${params.taxiDriverPhone})`,
         `Scheduled Stop #${stop.sequence} (${stop.plannedTime}): ${etaNote}.`,
@@ -291,9 +289,7 @@ export function buildEmployeeTaxiUpdateMessages(params: {
         plannedTime: stop.plannedTime,
         routeCode,
         message: msg,
-        whatsappUrl: waPhone
-          ? `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`
-          : `https://wa.me/?text=${encodeURIComponent(msg)}`,
+        whatsappUrl: buildWhatsAppChatUrl(waPhone, msg),
         smsUrl: `sms:${(stop.phone || '').replace(/[^0-9+]/g, '')}?body=${encodeURIComponent(msg)}`,
       });
     }
