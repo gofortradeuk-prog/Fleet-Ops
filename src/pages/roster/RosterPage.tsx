@@ -22,6 +22,7 @@ import {
   Plus,
   RefreshCw,
   Scissors,
+  Search,
   Send,
   Settings2,
   Shield,
@@ -255,6 +256,8 @@ export const RosterPage: React.FC = () => {
   const [extraRouteVtId, setExtraRouteVtId] = useState('');
   const [extraRouteBandId, setExtraRouteBandId] = useState('');
   const [extraRouteEmpIds, setExtraRouteEmpIds] = useState<string[]>([]);
+  const [extraRouteSearch, setExtraRouteSearch] = useState('');
+  const [extraRouteScope, setExtraRouteScope] = useState<'UNROUTED' | 'ROUTED' | 'ALL'>('ALL');
   const [splitRouteModal, setSplitRouteModal] = useState<RosterRoute | null>(null);
   const [splitMoveEmpIds, setSplitMoveEmpIds] = useState<string[]>([]);
   const [splitNewVtId, setSplitNewVtId] = useState('');
@@ -848,7 +851,7 @@ export const RosterPage: React.FC = () => {
   const commitRoutesChange = async (
     nextRoutes: RosterRoute[],
     nextStatus?: RosterStatus,
-    extraPatch?: Partial<Pick<RosterRecord, 'clubHistory'>>
+    extraPatch?: Partial<Pick<RosterRecord, 'clubHistory' | 'manualEmployeeIds' | 'removedEmployeeIds'>>
   ) => {
     if (!userProfile?.uid || !activeRoster) return;
 
@@ -1755,6 +1758,8 @@ export const RosterPage: React.FC = () => {
       selectedBandId || timeBands[0]?.bandId || activeRoster.bands?.[0]?.bandId || ''
     );
     setExtraRouteEmpIds([]);
+    setExtraRouteSearch('');
+    setExtraRouteScope(unroutedEmployees.length > 0 ? 'UNROUTED' : 'ALL');
     setExtraRouteModalOpen(true);
   };
 
@@ -1784,6 +1789,58 @@ export const RosterPage: React.FC = () => {
     const chosenEmps = extraRouteEmpIds
       .map((id) => employeesByDocId.get(id))
       .filter((e): e is EmployeeRecord => Boolean(e));
+    const chosenIdSet = new Set(chosenEmps.map((e) => e.id));
+
+    // Remove chosen employees from any unlocked source routes and recalculate those routes
+    const movedFromCount = new Set<string>();
+    const nextRoutes: RosterRoute[] = [];
+    for (const r of activeRoster.routes) {
+      const hasMoved = r.stops.some((s) => chosenIdSet.has(s.employeeDocId));
+      if (!hasMoved || r.locked) {
+        nextRoutes.push(r);
+        continue;
+      }
+      const remainingStops = r.stops.filter((s) => !chosenIdSet.has(s.employeeDocId));
+      r.stops.forEach((s) => {
+        if (chosenIdSet.has(s.employeeDocId)) movedFromCount.add(s.employeeDocId);
+      });
+      if (remainingStops.length === 0) {
+        continue;
+      }
+      const remainingEmps = remainingStops
+        .map((s) => employeesByDocId.get(s.employeeDocId))
+        .filter((e): e is EmployeeRecord => Boolean(e));
+      const srcVt = vehicleTypes.find((v) => v.id === r.vehicleTypeId) ?? vt;
+      const rebuiltSrc = sequenceAndMetricsForEmployees({
+        routeId: r.id,
+        routeCode: r.code,
+        employees: remainingEmps,
+        site: activeSite,
+        shift: shiftWithRouteTime(r, activeShift, activeRoster.direction),
+        direction: activeRoster.direction,
+        vehicleType: srcVt,
+        zonesById,
+        config: activeConfig,
+        uploadedRows: activeRoster.uploadedRosterRows,
+        originalZoneIds: r.originalZoneIds ?? r.zoneIds,
+      });
+      nextRoutes.push(
+        preserveRouteMeta(r, {
+          ...rebuiltSrc,
+          vendorId: r.vendorId,
+          subVendorId: r.subVendorId,
+          vehicleId: r.vehicleId,
+          vehicleRegNo: r.vehicleRegNo,
+          driverId: r.driverId,
+          driverName: r.driverName,
+          driverPhone: r.driverPhone,
+          allocationStatus: r.allocationStatus,
+          guard: r.guard,
+          isClubbed: r.isClubbed,
+          clubGroupId: r.clubGroupId,
+        })
+      );
+    }
 
     const zoneId = chosenEmps[0]?.zoneId ?? activeSite.zoneId;
     const zoneCode = zonesById.get(zoneId)?.code ?? zoneId.slice(0, 4).toUpperCase();
@@ -1805,11 +1862,13 @@ export const RosterPage: React.FC = () => {
       zonesById,
       config: activeConfig,
       uploadedRows: activeRoster.uploadedRosterRows,
-      originalZoneIds: chosenEmps.length > 0 ? Array.from(new Set(chosenEmps.map((e) => e.zoneId).filter(Boolean))) : [zoneId],
+      originalZoneIds:
+        chosenEmps.length > 0
+          ? Array.from(new Set(chosenEmps.map((e) => e.zoneId).filter(Boolean)))
+          : [zoneId],
     });
     const newRoute = preserveRouteMeta(bandMeta, built);
 
-    const nextRoutes = [...activeRoster.routes];
     if (chosenBand) {
       let lastIdx = -1;
       for (let i = 0; i < nextRoutes.length; i++) {
@@ -1821,15 +1880,32 @@ export const RosterPage: React.FC = () => {
       nextRoutes.push(newRoute);
     }
 
+    // Track any newly added master employees in manualEmployeeIds so they remain part of the roster
+    const existingRosterEmpIds = new Set(rosterAllEmployees.map((e) => e.id));
+    const newlyAddedIds = chosenEmps
+      .map((e) => e.id)
+      .filter((id) => !existingRosterEmpIds.has(id));
+    const extraPatch: Partial<Pick<RosterRecord, 'manualEmployeeIds' | 'removedEmployeeIds'>> = {};
+    if (newlyAddedIds.length > 0) {
+      extraPatch.manualEmployeeIds = Array.from(
+        new Set([...(activeRoster.manualEmployeeIds ?? []), ...newlyAddedIds])
+      );
+      extraPatch.removedEmployeeIds = (activeRoster.removedEmployeeIds ?? []).filter(
+        (id) => !chosenIdSet.has(id)
+      );
+    }
+
     const resequenced = resequenceRouteCodes(nextRoutes);
     const createdFinal = resequenced.find((r) => r.id === newRouteId);
-    await commitRoutesChange(resequenced);
+    await commitRoutesChange(resequenced, undefined, extraPatch);
     setExtraRouteModalOpen(false);
     showToast({
       title: `Created extra route ${createdFinal?.code ?? newRoute.code}`,
       description:
         chosenEmps.length > 0
-          ? `Added ${chosenEmps.length} employee(s) and updated route sequence.`
+          ? `Assigned ${chosenEmps.length} employee(s)${
+              movedFromCount.size > 0 ? ` (${movedFromCount.size} moved from existing route(s))` : ''
+            } and updated route sequence.`
           : 'Empty route added — drag or move employees into it.',
       variant: 'success',
     });
@@ -2339,6 +2415,68 @@ export const RosterPage: React.FC = () => {
     );
     return eligibleRoutingEmployees.filter((e) => !routedIds.has(e.id));
   }, [activeRoster, eligibleRoutingEmployees]);
+
+  const currentRouteByEmpId = useMemo(() => {
+    const map = new Map<string, { routeId: string; routeCode: string; locked: boolean }>();
+    if (!activeRoster) return map;
+    for (const r of activeRoster.routes) {
+      for (const s of r.stops) {
+        map.set(s.employeeDocId, { routeId: r.id, routeCode: r.code, locked: Boolean(r.locked) });
+      }
+    }
+    return map;
+  }, [activeRoster]);
+
+  const extraRouteCandidateCounts = useMemo(() => {
+    const byId = new Map<string, EmployeeRecord>();
+    for (const e of rosterAllEmployees) byId.set(e.id, e);
+    for (const e of clientEmployees) byId.set(e.id, e);
+    const allList = Array.from(byId.values());
+    const unroutedIds = new Set(unroutedEmployees.map((e) => e.id));
+    let routedCount = 0;
+    for (const e of allList) {
+      if (currentRouteByEmpId.has(e.id)) routedCount += 1;
+    }
+    return {
+      all: allList,
+      unroutedCount: unroutedIds.size,
+      routedCount,
+      unroutedIds,
+      rosterIds: new Set(rosterAllEmployees.map((e) => e.id)),
+    };
+  }, [rosterAllEmployees, clientEmployees, unroutedEmployees, currentRouteByEmpId]);
+
+  const filteredExtraRouteEmployees = useMemo(() => {
+    const q = extraRouteSearch.trim().toLowerCase();
+    const { all, unroutedIds, rosterIds } = extraRouteCandidateCounts;
+    return all
+      .filter((emp) => {
+        const isRouted = currentRouteByEmpId.has(emp.id);
+        const isUnrouted = unroutedIds.has(emp.id);
+        if (extraRouteScope === 'UNROUTED' && !isUnrouted) return false;
+        if (extraRouteScope === 'ROUTED' && !isRouted) return false;
+        if (q) {
+          const z = zonesById.get(emp.zoneId);
+          const rt = currentRouteByEmpId.get(emp.id);
+          const hay = `${emp.name} ${emp.employeeId} ${z?.name || ''} ${z?.code || ''} ${
+            rt?.routeCode || ''
+          }`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const rank = (emp: EmployeeRecord) => {
+          if (unroutedIds.has(emp.id)) return 0;
+          if (currentRouteByEmpId.has(emp.id)) return 1;
+          if (rosterIds.has(emp.id)) return 2;
+          return 3;
+        };
+        const rDiff = rank(a) - rank(b);
+        if (rDiff !== 0) return rDiff;
+        return a.name.localeCompare(b.name);
+      });
+  }, [extraRouteCandidateCounts, extraRouteScope, extraRouteSearch, currentRouteByEmpId, zonesById]);
 
   if (loading) {
     return (
@@ -4663,121 +4801,264 @@ export const RosterPage: React.FC = () => {
         />
       )}
 
-      {extraRouteModalOpen && activeRoster && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[1px]">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="text-base font-semibold text-slate-900">Create Extra Route</h3>
-                <p className="text-xs text-slate-500">
-                  Adds a new route to this roster and updates route sequence numbers automatically.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setExtraRouteModalOpen(false)}
-                className="rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-100"
-              >
-                Close
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="text-xs font-medium text-slate-700 space-y-1">
-                <span>Vehicle Type</span>
-                <select
-                  value={extraRouteVtId}
-                  onChange={(e) => setExtraRouteVtId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+      {extraRouteModalOpen && activeRoster && (() => {
+        const selectedVt = vehicleTypes.find((vt) => vt.id === extraRouteVtId);
+        const overCapacity =
+          Boolean(selectedVt) && extraRouteEmpIds.length > (selectedVt?.usableSeats ?? 0);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[1px]">
+            <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900">Create Extra Route</h3>
+                  <p className="text-xs text-slate-500">
+                    Select employees by Name or Emp ID to include (or move from an existing route). Leave empty to create a blank route.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setExtraRouteModalOpen(false)}
+                  className="rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-100"
                 >
-                  {vehicleTypes
-                    .filter((vt) => vt.status === 'active' && !vt.isDeleted)
-                    .map((vt) => (
-                      <option key={vt.id} value={vt.id}>
-                        {vt.name} ({vt.usableSeats} seats)
-                      </option>
-                    ))}
-                </select>
-              </label>
+                  Close
+                </button>
+              </div>
 
-              {isMultiTimeRoster && timeBands.length > 0 && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="text-xs font-medium text-slate-700 space-y-1">
-                  <span>Shift Time Band</span>
+                  <span>Vehicle Type</span>
                   <select
-                    value={extraRouteBandId}
-                    onChange={(e) => setExtraRouteBandId(e.target.value)}
+                    value={extraRouteVtId}
+                    onChange={(e) => setExtraRouteVtId(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
                   >
-                    {timeBands.map((b) => (
-                      <option key={b.bandId} value={b.bandId}>
-                        {b.referenceTime} ({b.employeeCount} emp)
-                      </option>
-                    ))}
+                    {vehicleTypes
+                      .filter((vt) => vt.status === 'active' && !vt.isDeleted)
+                      .map((vt) => (
+                        <option key={vt.id} value={vt.id}>
+                          {vt.name} ({vt.usableSeats} seats)
+                        </option>
+                      ))}
                   </select>
                 </label>
-              )}
-            </div>
 
-            {unroutedEmployees.length > 0 ? (
-              <div className="space-y-1.5">
-                <p className="text-xs font-medium text-slate-700">
-                  Add unrouted employees (optional)
-                </p>
-                <div className="max-h-48 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
-                  {unroutedEmployees.map((emp) => {
-                    const checked = extraRouteEmpIds.includes(emp.id);
-                    return (
-                      <label
-                        key={emp.id}
-                        className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-xs hover:bg-slate-50"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) =>
-                            setExtraRouteEmpIds((prev) =>
-                              e.target.checked
-                                ? [...prev, emp.id]
-                                : prev.filter((id) => id !== emp.id)
-                            )
-                          }
-                          className="h-3.5 w-3.5 rounded border-slate-300"
-                        />
-                        <span className="font-medium text-slate-900">{emp.name}</span>
-                        <span className="text-slate-500">
-                          {emp.employeeId} · {zonesById.get(emp.zoneId)?.name ?? emp.zoneId}
+                {isMultiTimeRoster && timeBands.length > 0 && (
+                  <label className="text-xs font-medium text-slate-700 space-y-1">
+                    <span>Shift Time Band</span>
+                    <select
+                      value={extraRouteBandId}
+                      onChange={(e) => setExtraRouteBandId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+                    >
+                      {timeBands.map((b) => (
+                        <option key={b.bandId} value={b.bandId}>
+                          {b.referenceTime} ({b.employeeCount} emp)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+
+              {/* Employee Picker with Search & Scope Filter */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setExtraRouteScope('ALL')}
+                      className={`rounded-md px-2.5 py-1 transition-colors ${
+                        extraRouteScope === 'ALL'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      All Staff ({extraRouteCandidateCounts.all.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExtraRouteScope('UNROUTED')}
+                      className={`rounded-md px-2.5 py-1 transition-colors ${
+                        extraRouteScope === 'UNROUTED'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Unrouted ({extraRouteCandidateCounts.unroutedCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExtraRouteScope('ROUTED')}
+                      className={`rounded-md px-2.5 py-1 transition-colors ${
+                        extraRouteScope === 'ROUTED'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      On Routes ({extraRouteCandidateCounts.routedCount})
+                    </button>
+                  </div>
+                  <span className="text-[11px] font-medium text-slate-500">
+                    {extraRouteEmpIds.length} selected
+                    {selectedVt ? ` / ${selectedVt.usableSeats} seats` : ''}
+                  </span>
+                </div>
+
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={extraRouteSearch}
+                    onChange={(e) => setExtraRouteSearch(e.target.value)}
+                    placeholder="Search employee name, Emp ID, zone, or route code…"
+                    className="w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+                  />
+                </div>
+
+                {extraRouteEmpIds.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {extraRouteEmpIds.map((id) => {
+                      const emp = employeesByDocId.get(id);
+                      if (!emp) return null;
+                      return (
+                        <span
+                          key={id}
+                          className="inline-flex items-center gap-1 rounded bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-teal-800 border border-teal-200"
+                        >
+                          <span>{emp.name}</span>
+                          <span className="font-mono text-teal-600">({emp.employeeId})</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExtraRouteEmpIds((prev) => prev.filter((item) => item !== id))
+                            }
+                            className="ml-0.5 text-teal-600 hover:text-teal-900"
+                            aria-label={`Remove ${emp.name}`}
+                          >
+                            ×
+                          </button>
                         </span>
-                      </label>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
+                )}
+
+                {overCapacity && (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-800">
+                    Selected {extraRouteEmpIds.length} employee(s), which exceeds the {selectedVt?.usableSeats} usable seat capacity of {selectedVt?.name}. Consider picking a larger vehicle type.
+                  </p>
+                )}
+
+                <div className="max-h-60 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100">
+                  {filteredExtraRouteEmployees.length === 0 ? (
+                    <div className="px-3 py-6 text-center text-xs text-slate-500">
+                      {extraRouteCandidateCounts.all.length === 0
+                        ? 'No active employees found for this client. An empty route can still be created.'
+                        : extraRouteScope === 'UNROUTED' && extraRouteCandidateCounts.unroutedCount === 0
+                        ? 'All roster employees are already assigned to routes. Switch to "All Staff" or "On Routes" to pick employees.'
+                        : 'No employees match your search.'}
+                    </div>
+                  ) : (
+                    filteredExtraRouteEmployees.map((emp) => {
+                      const checked = extraRouteEmpIds.includes(emp.id);
+                      const routeInfo = currentRouteByEmpId.get(emp.id);
+                      const isLocked = Boolean(routeInfo?.locked);
+                      const isUnrouted = extraRouteCandidateCounts.unroutedIds.has(emp.id);
+                      const inRoster = extraRouteCandidateCounts.rosterIds.has(emp.id);
+                      const z = zonesById.get(emp.zoneId);
+                      return (
+                        <label
+                          key={emp.id}
+                          className={`flex items-center justify-between gap-3 px-3 py-2 text-xs ${
+                            isLocked
+                              ? 'cursor-not-allowed bg-slate-50/70 opacity-60'
+                              : checked
+                              ? 'cursor-pointer bg-teal-50/50'
+                              : 'cursor-pointer hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              disabled={isLocked}
+                              checked={checked}
+                              onChange={(e) =>
+                                setExtraRouteEmpIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, emp.id]
+                                    : prev.filter((id) => id !== emp.id)
+                                )
+                              }
+                              className="h-3.5 w-3.5 rounded border-slate-300 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-medium text-slate-900 truncate">
+                                  {emp.name}
+                                </span>
+                                <span className="font-mono text-[11px] font-medium text-slate-600">
+                                  {emp.employeeId}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {z ? `${z.name} (${z.code})` : emp.zoneId || 'No zone'}
+                              </div>
+                            </div>
+                          </div>
+
+                          <span
+                            className={`shrink-0 text-[11px] font-medium ${
+                              isLocked
+                                ? 'text-slate-500'
+                                : routeInfo
+                                ? 'text-amber-700'
+                                : isUnrouted
+                                ? 'text-teal-700'
+                                : !inRoster
+                                ? 'text-slate-500'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {isLocked
+                              ? `Locked · ${routeInfo?.routeCode}`
+                              : routeInfo
+                              ? `Move from ${routeInfo.routeCode}`
+                              : isUnrouted
+                              ? 'Unrouted'
+                              : !inRoster
+                              ? 'Add from Master'
+                              : 'Roster'}
+                          </span>
+                        </label>
+                      );
+                    })
+                  )}
                 </div>
               </div>
-            ) : (
-              <p className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                No unrouted employees right now. An empty route will be created so you can move or drag staff into it immediately.
-              </p>
-            )}
 
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setExtraRouteModalOpen(false)}
-                className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmCreateExtraRoute()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Create Route
-              </button>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setExtraRouteModalOpen(false)}
+                  className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmCreateExtraRoute()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {extraRouteEmpIds.length > 0
+                    ? `Create Route (${extraRouteEmpIds.length})`
+                    : 'Create Empty Route'}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {splitRouteModal && activeRoster && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[1px]">
