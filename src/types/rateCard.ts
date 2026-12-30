@@ -1,6 +1,6 @@
 import type { AuditFields } from './auth';
 
-export type RateCardType = 'CLIENT' | 'VENDOR' | 'SUB_VENDOR';
+export type RateCardType = 'CLIENT' | 'VENDOR' | 'SUB_VENDOR' | 'ATTACH_CAB';
 export type RateCardStatus = 'Draft' | 'Active' | 'Expired';
 export type RateTripType = 'PICKUP' | 'DROP' | 'BOTH';
 export type RateShiftType = 'ALL' | 'DAY' | 'NIGHT';
@@ -46,11 +46,13 @@ export interface RateSlabLine {
 
 export interface DistanceSlabLine {
   id: string;
+  zoneId?: string;
   label: string;
   minKm: number;
   maxKm: number;
   vehicleTypeId?: string;
   rate: number;
+  guardCharge?: number;
 }
 
 export type PenaltyRuleType =

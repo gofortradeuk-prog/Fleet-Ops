@@ -68,6 +68,8 @@ export interface PhoneLocationSnapshot {
   driverId?: string;
 }
 
+export type VehicleOwnershipType = 'OWN' | 'ATTACHED';
+
 export interface VehicleRecord extends AuditFields {
   id: string;
   regNo: string;
@@ -80,6 +82,11 @@ export interface VehicleRecord extends AuditFields {
   colour?: string;
   ownerVendorId: string;
   parentVendorId: string | null;
+  ownershipType?: VehicleOwnershipType;
+  attachedOwnerName?: string;
+  attachedOwnerPhone?: string;
+  attachedOwnerPan?: string;
+  attachedOwnerAddress?: string;
   gpsDeviceId?: string;
   status: VehicleStatus;
   assignedClientIds: string[];
@@ -93,6 +100,10 @@ export interface VehicleRecord extends AuditFields {
   allocatable: boolean;
   manualCompliant?: boolean;
   notes?: string;
+}
+
+export function isAttachedCab(v?: Pick<VehicleRecord, 'ownershipType'> | null): boolean {
+  return v?.ownershipType === 'ATTACHED';
 }
 
 export interface DriverPerformance {

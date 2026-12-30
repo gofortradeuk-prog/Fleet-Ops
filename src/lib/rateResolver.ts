@@ -2,6 +2,7 @@ import type { GuardRulesConfig, RouteGuardInfo } from '../types/guard';
 import type { ShiftRecord, ShiftTripType } from '../types/masters';
 import type {
   ClubbingRuleMode,
+  DistanceSlabLine,
   RateCardRecord,
   RateCardType,
   RatePenaltyRule,
@@ -181,21 +182,36 @@ export function getRate(
   }
 
   let baseRate = bestSlab ? Number(bestSlab.rate) || 0 : 0;
+  let matchedDistSlab: DistanceSlabLine | undefined;
   const pricingMode = activeCard.pricingMode ?? 'ZONE_FIXED';
 
   if (pricingMode === 'DISTANCE_SLAB' && typeof options.distanceKm === 'number') {
-    const matchingDistSlabs = (activeCard.distanceSlabs || [])
-      .filter((ds) => !ds.vehicleTypeId || ds.vehicleTypeId === vehicleType)
-      .sort((a, b) => a.minKm - b.minKm);
+    const allDistSlabs = activeCard.distanceSlabs || [];
+    const zoneVehiclePool = allDistSlabs.filter(
+      (ds) =>
+        Boolean(zone) &&
+        ds.zoneId === zone &&
+        (!ds.vehicleTypeId || ds.vehicleTypeId === vehicleType)
+    );
+    const genericPool = allDistSlabs.filter(
+      (ds) => !ds.zoneId && (!ds.vehicleTypeId || ds.vehicleTypeId === vehicleType)
+    );
+    const selectedPool = zoneVehiclePool.length > 0 ? zoneVehiclePool : genericPool;
+    const exactVehPool = selectedPool.filter((ds) => ds.vehicleTypeId === vehicleType);
+    const matchingDistSlabs = (exactVehPool.length > 0 ? exactVehPool : selectedPool).sort(
+      (a, b) => a.minKm - b.minKm
+    );
 
     if (matchingDistSlabs.length > 0) {
       const km = Math.max(0, options.distanceKm);
       const exactDistSlab = matchingDistSlabs.find((ds) => km >= ds.minKm && km <= ds.maxKm);
       if (exactDistSlab) {
+        matchedDistSlab = exactDistSlab;
         baseRate = Number(exactDistSlab.rate) || 0;
       } else {
         const lastSlab = matchingDistSlabs[matchingDistSlabs.length - 1];
         if (km > lastSlab.maxKm) {
+          matchedDistSlab = lastSlab;
           const extraKm = km - lastSlab.maxKm;
           const extraRate = Number(activeCard.extraPerKm ?? 0);
           baseRate = (Number(lastSlab.rate) || 0) + extraKm * extraRate;
@@ -240,7 +256,18 @@ export function getRate(
     };
   }
 
-  const escortCharge = options.escortRequired && bestSlab ? Number(bestSlab.escort) || 0 : 0;
+  const hasDistGuard =
+    matchedDistSlab !== undefined &&
+    typeof matchedDistSlab.guardCharge === 'number' &&
+    Number.isFinite(matchedDistSlab.guardCharge) &&
+    matchedDistSlab.guardCharge >= 0;
+  const escortCharge = options.escortRequired
+    ? hasDistGuard
+      ? Number(matchedDistSlab!.guardCharge)
+      : bestSlab
+      ? Number(bestSlab.escort) || 0
+      : 0
+    : 0;
   const nightCharge = shiftKind === 'NIGHT' && bestSlab ? Number(bestSlab.night) || 0 : 0;
 
   let waitingCharge = 0;
@@ -492,6 +519,9 @@ export interface ComputeTripGuardAmountsParams {
   nightShift?: boolean;
   vendorId?: string | null;
   subVendorId?: string | null;
+  vehicleId?: string | null;
+  attachCabPartyIds?: Array<string | null | undefined>;
+  distanceKm?: number;
   guard?: RouteGuardInfo | null;
   escortNeeded?: boolean;
   escortVerified?: boolean;
@@ -506,9 +536,11 @@ export interface TripGuardBillingAmounts {
   clientGuardAmount: number;
   vendorGuardAmount: number;
   subVendorGuardAmount: number;
+  attachCabGuardAmount: number;
   clientGuardChargeOnlyIfBoarded?: boolean;
   vendorGuardChargeOnlyIfBoarded?: boolean;
   subVendorGuardChargeOnlyIfBoarded?: boolean;
+  attachCabGuardChargeOnlyIfBoarded?: boolean;
 }
 
 /**
@@ -529,6 +561,9 @@ export function computeTripGuardAmounts(
     nightShift,
     vendorId,
     subVendorId,
+    vehicleId,
+    attachCabPartyIds,
+    distanceKm,
     guard,
     escortNeeded,
     escortVerified,
@@ -545,6 +580,7 @@ export function computeTripGuardAmounts(
       clientGuardAmount: 0,
       vendorGuardAmount: 0,
       subVendorGuardAmount: 0,
+      attachCabGuardAmount: 0,
     };
   }
 
@@ -556,6 +592,7 @@ export function computeTripGuardAmounts(
       clientGuardAmount: 0,
       vendorGuardAmount: 0,
       subVendorGuardAmount: 0,
+      attachCabGuardAmount: 0,
     };
   }
 
@@ -583,7 +620,7 @@ export function computeTripGuardAmounts(
       tripType,
       shiftArg,
       tripDate,
-      { rateCards, siteId, escortRequired: true }
+      { rateCards, siteId, distanceKm, escortRequired: true }
     );
     if (!res.found) {
       return { amount: 0, chargeOnlyIfBoarded: defaultChargeOnlyIfBoarded };
@@ -607,16 +644,45 @@ export function computeTripGuardAmounts(
   const clientGuardRes = resolveForParty('CLIENT', clientId);
   const vendorGuardRes = resolveForParty('VENDOR', vendorId);
   const subVendorGuardRes = resolveForParty('SUB_VENDOR', subVendorId);
+
+  const attachCandidates = Array.from(
+    new Set(
+      (attachCabPartyIds && attachCabPartyIds.length > 0
+        ? attachCabPartyIds
+        : [subVendorId, vendorId, vehicleId]
+      ).filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+    )
+  );
+  let attachCabGuardRes = { amount: 0, chargeOnlyIfBoarded: defaultChargeOnlyIfBoarded };
+  for (const candidateId of attachCandidates) {
+    const attempt = resolveForParty('ATTACH_CAB', candidateId);
+    const hasCard = getRate(
+      { type: 'ATTACH_CAB', partyId: candidateId, clientId },
+      zoneId,
+      vehicleTypeId,
+      tripType,
+      shiftArg,
+      tripDate,
+      { rateCards, siteId, distanceKm, escortRequired: true }
+    ).found;
+    if (hasCard) {
+      attachCabGuardRes = attempt;
+      break;
+    }
+  }
+
   const clientGuardAmount = clientGuardRes.amount;
   const vendorGuardAmount = vendorGuardRes.amount;
   const subVendorGuardAmount = subVendorGuardRes.amount;
+  const attachCabGuardAmount = attachCabGuardRes.amount;
 
   if (
     !assumeBoardedForEstimate &&
     !boarded &&
     clientGuardAmount === 0 &&
     vendorGuardAmount === 0 &&
-    subVendorGuardAmount === 0
+    subVendorGuardAmount === 0 &&
+    attachCabGuardAmount === 0
   ) {
     return {
       eligibleForBilling: false,
@@ -624,9 +690,11 @@ export function computeTripGuardAmounts(
       clientGuardAmount: 0,
       vendorGuardAmount: 0,
       subVendorGuardAmount: 0,
+      attachCabGuardAmount: 0,
       clientGuardChargeOnlyIfBoarded: clientGuardRes.chargeOnlyIfBoarded,
       vendorGuardChargeOnlyIfBoarded: vendorGuardRes.chargeOnlyIfBoarded,
       subVendorGuardChargeOnlyIfBoarded: subVendorGuardRes.chargeOnlyIfBoarded,
+      attachCabGuardChargeOnlyIfBoarded: attachCabGuardRes.chargeOnlyIfBoarded,
     };
   }
 
@@ -640,9 +708,11 @@ export function computeTripGuardAmounts(
     clientGuardAmount,
     vendorGuardAmount,
     subVendorGuardAmount,
+    attachCabGuardAmount,
     clientGuardChargeOnlyIfBoarded: clientGuardRes.chargeOnlyIfBoarded,
     vendorGuardChargeOnlyIfBoarded: vendorGuardRes.chargeOnlyIfBoarded,
     subVendorGuardChargeOnlyIfBoarded: subVendorGuardRes.chargeOnlyIfBoarded,
+    attachCabGuardChargeOnlyIfBoarded: attachCabGuardRes.chargeOnlyIfBoarded,
   };
 }
 

@@ -658,6 +658,11 @@ export interface VehicleInput {
   seatingCapacity: number;
   colour?: string;
   ownerVendorId: string;
+  ownershipType?: 'OWN' | 'ATTACHED';
+  attachedOwnerName?: string;
+  attachedOwnerPhone?: string;
+  attachedOwnerPan?: string;
+  attachedOwnerAddress?: string;
   gpsDeviceId?: string;
   status: VehicleStatus;
   complianceStatus: FleetComplianceStatus;
@@ -719,6 +724,9 @@ export async function saveVehicle(
     ? context.drivers.find((d) => d.id === nextDriverId) ?? null
     : null;
 
+  const resolvedOwnership =
+    input.ownershipType ?? context.editingVehicle?.ownershipType ?? 'OWN';
+
   const basePayload = {
     id,
     regNo: cleanRegNo,
@@ -731,6 +739,23 @@ export async function saveVehicle(
     colour: (input.colour ?? '').trim().slice(0, 40),
     ownerVendorId: ownerVendor.id,
     parentVendorId,
+    ownershipType: resolvedOwnership,
+    attachedOwnerName:
+      resolvedOwnership === 'ATTACHED'
+        ? (input.attachedOwnerName ?? context.editingVehicle?.attachedOwnerName ?? '').trim().slice(0, 120)
+        : '',
+    attachedOwnerPhone:
+      resolvedOwnership === 'ATTACHED'
+        ? (input.attachedOwnerPhone ?? context.editingVehicle?.attachedOwnerPhone ?? '').trim().slice(0, 24)
+        : '',
+    attachedOwnerPan:
+      resolvedOwnership === 'ATTACHED'
+        ? (input.attachedOwnerPan ?? context.editingVehicle?.attachedOwnerPan ?? '').trim().toUpperCase().slice(0, 20)
+        : '',
+    attachedOwnerAddress:
+      resolvedOwnership === 'ATTACHED'
+        ? (input.attachedOwnerAddress ?? context.editingVehicle?.attachedOwnerAddress ?? '').trim().slice(0, 300)
+        : '',
     gpsDeviceId: (input.gpsDeviceId ?? '').trim().slice(0, 64),
     status: input.status,
     assignedClientIds: Array.from(new Set(input.assignedClientIds)).slice(0, 100),

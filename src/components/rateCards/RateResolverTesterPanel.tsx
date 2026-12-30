@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Calculator, CheckCircle2, Play, XCircle } from 'lucide-react';
 import { getRate, runRateResolverTests } from '../../lib/rateResolver';
 import type { ClientRecord, UserRecord, VendorRecord } from '../../types/auth';
+import { isAttachedCab, type VehicleRecord } from '../../types/fleet';
 import type { SiteRecord, VehicleTypeRecord, ZoneRecord } from '../../types/masters';
 import type {
   RateCardRecord,
@@ -15,6 +16,7 @@ interface RateResolverTesterPanelProps {
   rateCards: RateCardRecord[];
   clients: ClientRecord[];
   vendors: VendorRecord[];
+  vehicles?: VehicleRecord[];
   zones: ZoneRecord[];
   sites: SiteRecord[];
   vehicleTypes: VehicleTypeRecord[];
@@ -25,14 +27,15 @@ export const RateResolverTesterPanel: React.FC<RateResolverTesterPanelProps> = (
   rateCards,
   clients,
   vendors,
+  vehicles = [],
   zones,
   sites,
   vehicleTypes,
 }) => {
   const allowedTypes: RateCardType[] = useMemo(() => {
-    if (currentUser.orgType === 'platform') return ['CLIENT', 'VENDOR', 'SUB_VENDOR'];
+    if (currentUser.orgType === 'platform') return ['CLIENT', 'VENDOR', 'SUB_VENDOR', 'ATTACH_CAB'];
     if (currentUser.orgType === 'client') return ['CLIENT'];
-    if (currentUser.orgType === 'vendor') return ['VENDOR', 'SUB_VENDOR'];
+    if (currentUser.orgType === 'vendor') return ['VENDOR', 'SUB_VENDOR', 'ATTACH_CAB'];
     return ['SUB_VENDOR'];
   }, [currentUser.orgType]);
 
@@ -59,10 +62,19 @@ export const RateResolverTesterPanel: React.FC<RateResolverTesterPanelProps> = (
     () => vendors.filter((v) => v.level === 'subvendor' && !v.isDeleted),
     [vendors]
   );
+  const attachedCabs = useMemo(
+    () => vehicles.filter((v) => !v.isDeleted && isAttachedCab(v)),
+    [vehicles]
+  );
 
   const effectivePartyId = useMemo(() => {
     if (partyId) return partyId;
     if (type === 'CLIENT') return clients[0]?.id ?? '';
+    if (type === 'ATTACH_CAB') {
+      return currentUser.orgType === 'vendor'
+        ? currentUser.orgId
+        : primaryVendors[0]?.id ?? subVendors[0]?.id ?? '';
+    }
     if (type === 'VENDOR') {
       return currentUser.orgType === 'vendor'
         ? currentUser.orgId
@@ -167,6 +179,37 @@ export const RateResolverTesterPanel: React.FC<RateResolverTesterPanelProps> = (
                     {v.legalName} ({v.code})
                   </option>
                 ))}
+              {type === 'ATTACH_CAB' && (
+                <>
+                  {primaryVendors.length > 0 && (
+                    <optgroup label="Vendors">
+                      {primaryVendors.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.legalName} ({v.code})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {subVendors.length > 0 && (
+                    <optgroup label="Sub-vendors">
+                      {subVendors.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.legalName} ({v.code})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {attachedCabs.length > 0 && (
+                    <optgroup label="Legacy Cab-Level">
+                      {attachedCabs.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.regNo} — {c.attachedOwnerName || 'Owner'}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </>
+              )}
             </select>
           </div>
 

@@ -20,6 +20,7 @@ import {
   saveRateCard,
 } from '../../services/rateCards.service';
 import type { ClientRecord, UserRecord, VendorRecord } from '../../types/auth';
+import type { VehicleRecord } from '../../types/fleet';
 import type { SiteRecord, VehicleTypeRecord, ZoneRecord } from '../../types/masters';
 import type {
   ClubbingRuleMode,
@@ -53,9 +54,12 @@ interface RateCardFormModalProps {
   currentUser: UserRecord;
   editingCard: RateCardRecord | null;
   initialCopyData?: InitialCopiedRateCardData | null;
+  initialType?: RateCardType;
+  initialPartyId?: string;
   allCards: RateCardRecord[];
   clients: ClientRecord[];
   vendors: VendorRecord[];
+  vehicles?: VehicleRecord[];
   zones: ZoneRecord[];
   sites: SiteRecord[];
   vehicleTypes: VehicleTypeRecord[];
@@ -70,9 +74,12 @@ export const RateCardFormModal: React.FC<RateCardFormModalProps> = ({
   currentUser,
   editingCard,
   initialCopyData,
+  initialType,
+  initialPartyId,
   allCards,
   clients,
   vendors,
+  vehicles = [],
   zones,
   sites,
   vehicleTypes,
@@ -147,10 +154,21 @@ function getNextVersionForParty(
     () => vendors.filter((v) => v.level === 'subvendor' && !v.isDeleted),
     [vendors]
   );
+  const attachCabParties = useMemo(
+    () => vendors.filter((v) => !v.isDeleted && (v.level === 'vendor' || v.level === 'subvendor')),
+    [vendors]
+  );
+  const legacyAttachedCab = useMemo(
+    () =>
+      editingCard && editingCard.type === 'ATTACH_CAB'
+        ? vehicles.find((v) => v.id === editingCard.partyId) ?? null
+        : null,
+    [editingCard, vehicles]
+  );
 
   const allowedTypes: RateCardType[] = useMemo(() => {
-    if (currentUser.orgType === 'platform') return ['CLIENT', 'VENDOR', 'SUB_VENDOR'];
-    if (currentUser.orgType === 'vendor') return ['SUB_VENDOR'];
+    if (currentUser.orgType === 'platform') return ['CLIENT', 'VENDOR', 'SUB_VENDOR', 'ATTACH_CAB'];
+    if (currentUser.orgType === 'vendor') return ['SUB_VENDOR', 'ATTACH_CAB'];
     return [];
   }, [currentUser.orgType]);
 
@@ -217,6 +235,10 @@ function getNextVersionForParty(
           ? clients[0]?.id ?? ''
           : initType === 'VENDOR'
           ? primaryVendors[0]?.id ?? ''
+          : initType === 'ATTACH_CAB'
+          ? currentUser.orgType === 'vendor'
+            ? currentUser.orgId
+            : primaryVendors[0]?.id ?? subVendors[0]?.id ?? ''
           : subVendors[0]?.id ?? '';
       const nextVer = getNextVersionForParty(allCards, initType, initPartyId);
       const pctLabel =
@@ -272,12 +294,22 @@ function getNextVersionForParty(
       setSlabs(initialCopyData.slabs);
       setPenalties([]);
     } else {
-      const initType: RateCardType = allowedTypes[0] ?? 'SUB_VENDOR';
+      const initType: RateCardType =
+        initialType && allowedTypes.includes(initialType)
+          ? initialType
+          : allowedTypes[0] ?? 'SUB_VENDOR';
       const initPartyId =
-        initType === 'CLIENT'
+        initialPartyId &&
+        (initType !== 'ATTACH_CAB' || attachCabParties.some((v) => v.id === initialPartyId))
+          ? initialPartyId
+          : initType === 'CLIENT'
           ? clients[0]?.id ?? ''
           : initType === 'VENDOR'
           ? primaryVendors[0]?.id ?? ''
+          : initType === 'ATTACH_CAB'
+          ? currentUser.orgType === 'vendor'
+            ? currentUser.orgId
+            : primaryVendors[0]?.id ?? subVendors[0]?.id ?? ''
           : subVendors[0]?.id ?? '';
       const initClients =
         initType === 'CLIENT' && initPartyId
@@ -313,9 +345,9 @@ function getNextVersionForParty(
       });
       setPricingMode('ZONE_FIXED');
       setDistanceSlabs([
-        { id: 'd1', label: 'Slab 1 (0–10 km)', minKm: 0, maxKm: 10, rate: 550 },
-        { id: 'd2', label: 'Slab 2 (10–20 km)', minKm: 10, maxKm: 20, rate: 800 },
-        { id: 'd3', label: 'Slab 3 (20–30 km)', minKm: 20, maxKm: 30, rate: 1050 },
+        { id: 'd1', zoneId: '', label: 'Slab 1 (0–10 km)', minKm: 0, maxKm: 10, rate: 550 },
+        { id: 'd2', zoneId: '', label: 'Slab 2 (10–20 km)', minKm: 10, maxKm: 20, rate: 800 },
+        { id: 'd3', zoneId: '', label: 'Slab 3 (20–30 km)', minKm: 20, maxKm: 30, rate: 1050 },
       ]);
       setExtraPerKm(18);
       setClubbingMode('HIGHEST_ZONE_ONCE');
@@ -346,7 +378,7 @@ function getNextVersionForParty(
       );
       setPenalties([]);
     }
-  }, [isOpen, mode, editingCard, initialCopyData, allowedTypes, clients, primaryVendors, subVendors, zones, vehicleTypes, allCards, vendors]);
+  }, [isOpen, mode, editingCard, initialCopyData, initialType, initialPartyId, allowedTypes, clients, primaryVendors, subVendors, attachCabParties, currentUser.orgId, currentUser.orgType, zones, vehicleTypes, allCards, vendors]);
 
   const vendorNameById = useMemo(() => {
     const map: Record<string, string> = {};
@@ -424,6 +456,13 @@ function getNextVersionForParty(
     } else if (nextType === 'VENDOR') {
       nextPartyId = primaryVendors[0]?.id ?? '';
       const assigned = primaryVendors.find((v) => v.id === nextPartyId)?.clientIds ?? [];
+      nextClients = assigned.length > 0 ? assigned : clients[0]?.id ? [clients[0].id] : [];
+    } else if (nextType === 'ATTACH_CAB') {
+      nextPartyId =
+        currentUser.orgType === 'vendor'
+          ? currentUser.orgId
+          : primaryVendors[0]?.id ?? subVendors[0]?.id ?? '';
+      const assigned = vendors.find((v) => v.id === nextPartyId)?.clientIds ?? [];
       nextClients = assigned.length > 0 ? assigned : clients[0]?.id ? [clients[0].id] : [];
     } else {
       nextPartyId = subVendors[0]?.id ?? '';
@@ -531,6 +570,7 @@ function getNextVersionForParty(
       ...prev,
       {
         id: `d_${Date.now()}`,
+        zoneId: '',
         label: `Slab ${prev.length + 1} (${lastMax}–${lastMax + 10} km)`,
         minKm: lastMax,
         maxKm: lastMax + 10,
@@ -754,10 +794,19 @@ function getNextVersionForParty(
       return;
     }
 
+    const selectedPartyVendor = vendors.find((v) => v.id === partyId);
     const parentVendorId =
       type === 'SUB_VENDOR'
-        ? vendors.find((v) => v.id === partyId)?.parentVendorId ??
+        ? selectedPartyVendor?.parentVendorId ??
           (currentUser.orgType === 'vendor' ? currentUser.orgId : null)
+        : type === 'ATTACH_CAB'
+        ? selectedPartyVendor
+          ? selectedPartyVendor.level === 'subvendor'
+            ? selectedPartyVendor.parentVendorId ??
+              (currentUser.orgType === 'vendor' ? currentUser.orgId : null)
+            : selectedPartyVendor.id
+          : editingCard?.parentVendorId ??
+            (currentUser.orgType === 'vendor' ? currentUser.orgId : null)
         : null;
 
     setSubmitting(true);
@@ -968,6 +1017,9 @@ function getNextVersionForParty(
                 {allowedTypes.includes('SUB_VENDOR') && (
                   <option value="SUB_VENDOR">SUB_VENDOR</option>
                 )}
+                {allowedTypes.includes('ATTACH_CAB') && (
+                  <option value="ATTACH_CAB">ATTACH_CAB</option>
+                )}
               </select>
             </div>
 
@@ -977,6 +1029,8 @@ function getNextVersionForParty(
                   ? 'Party (Client) *'
                   : type === 'VENDOR'
                   ? 'Party (Vendor) *'
+                  : type === 'ATTACH_CAB'
+                  ? 'Party (Vendor / Sub-vendor) *'
                   : 'Party (Sub-vendor) *'}
               </label>
               <select
@@ -990,6 +1044,8 @@ function getNextVersionForParty(
                     ? 'Select client…'
                     : type === 'VENDOR'
                     ? 'Select vendor…'
+                    : type === 'ATTACH_CAB'
+                    ? 'Select vendor or sub-vendor…'
                     : 'Select sub-vendor…'}
                 </option>
                 {type === 'CLIENT' &&
@@ -1015,6 +1071,38 @@ function getNextVersionForParty(
                       </option>
                     );
                   })}
+                {type === 'ATTACH_CAB' && (
+                  <>
+                    {legacyAttachedCab && (
+                      <option value={legacyAttachedCab.id}>
+                        {legacyAttachedCab.regNo} — {legacyAttachedCab.attachedOwnerName || 'Legacy Attach Cab'}
+                      </option>
+                    )}
+                    {primaryVendors.length > 0 && (
+                      <optgroup label="Vendors">
+                        {primaryVendors.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.legalName} ({v.code})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {subVendors.length > 0 && (
+                      <optgroup label="Sub-vendors">
+                        {subVendors.map((v) => {
+                          const parentName = v.parentVendorId
+                            ? vendorNameById[v.parentVendorId] || v.parentVendorId
+                            : 'Unassigned';
+                          return (
+                            <option key={v.id} value={v.id}>
+                              {v.legalName} ({v.code}) — Parent: {parentName}
+                            </option>
+                          );
+                        })}
+                      </optgroup>
+                    )}
+                  </>
+                )}
               </select>
             </div>
 
@@ -1348,7 +1436,7 @@ function getNextVersionForParty(
                 <p className="text-[11px] text-slate-500">
                   {pricingMode === 'ZONE_FIXED'
                     ? 'Trips are priced directly from Zone / Site-Zone + Vehicle Type + Trip Type.'
-                    : 'Base trip rate is resolved from distance brackets below (+ extra/km), while Zone slabs supply guard/night/waiting surcharges.'}
+                    : 'Base trip rate and optional fixed Guard route charge are resolved from distance brackets below (+ extra/km), while Zone slabs supply night/waiting surcharges and fallback guard charge.'}
                 </p>
               </div>
 
@@ -1448,12 +1536,40 @@ function getNextVersionForParty(
                 )}
               </div>
 
+              <div className="hidden sm:grid sm:grid-cols-[1.5fr_2fr_0.75fr_0.75fr_1fr_1fr_1.2fr] gap-2 px-2.5 text-[11px] font-semibold text-slate-500">
+                <div>Zone</div>
+                <div>Slab Label</div>
+                <div>Min km</div>
+                <div>Max km</div>
+                <div>Rate (₹)</div>
+                <div>Guard (₹)</div>
+                <div>Vehicle Type</div>
+              </div>
+
               <div className="space-y-2">
                 {distanceSlabs.map((ds, idx) => (
                   <div
                     key={ds.id}
-                    className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-white p-2.5 sm:grid-cols-6 items-center"
+                    className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-white p-2.5 sm:grid-cols-[1.5fr_2fr_0.75fr_0.75fr_1fr_1fr_1.2fr] items-center"
                   >
+                    <select
+                      disabled={isReadOnly}
+                      value={ds.zoneId || ''}
+                      onChange={(e) =>
+                        setDistanceSlabs((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, zoneId: e.target.value } : row))
+                        )
+                      }
+                      aria-label="Distance slab zone"
+                      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                    >
+                      <option value="">All Zones</option>
+                      {(scopedZones.length > 0 ? scopedZones : zones).map((z) => (
+                        <option key={z.id} value={z.id}>
+                          {z.name} ({z.code})
+                        </option>
+                      ))}
+                    </select>
                     <input
                       type="text"
                       disabled={isReadOnly}
@@ -1464,10 +1580,10 @@ function getNextVersionForParty(
                         )
                       }
                       placeholder="Slab label"
-                      className="rounded border border-slate-300 px-2 py-1 text-xs sm:col-span-2"
+                      className="rounded border border-slate-300 px-2 py-1 text-xs"
                     />
                     <div className="flex items-center gap-1 text-xs">
-                      <span className="text-slate-400">Min</span>
+                      <span className="text-slate-400 sm:hidden">Min</span>
                       <input
                         type="number"
                         min={0}
@@ -1484,7 +1600,7 @@ function getNextVersionForParty(
                       />
                     </div>
                     <div className="flex items-center gap-1 text-xs">
-                      <span className="text-slate-400">Max</span>
+                      <span className="text-slate-400 sm:hidden">Max</span>
                       <input
                         type="number"
                         min={0}
@@ -1514,10 +1630,40 @@ function getNextVersionForParty(
                             )
                           )
                         }
+                        aria-label="Distance slab rate"
                         className="w-full rounded border border-slate-300 px-2 py-1 text-xs tabular-nums"
                       />
                     </div>
-                    <div className="flex items-center justify-end gap-1">
+                    <div
+                      className="flex items-center gap-1 text-xs"
+                      title="Fixed Guard route charge for this bracket. Leave blank to fall back to Zone slab guard charge."
+                    >
+                      <span className="text-slate-400 sm:hidden">Guard ₹</span>
+                      <input
+                        type="number"
+                        min={0}
+                        disabled={isReadOnly}
+                        value={ds.guardCharge ?? ''}
+                        placeholder="Auto"
+                        onChange={(e) =>
+                          setDistanceSlabs((prev) =>
+                            prev.map((row, i) => {
+                              if (i !== idx) return row;
+                              const raw = e.target.value;
+                              if (raw === '') {
+                                const next = { ...row };
+                                delete next.guardCharge;
+                                return next;
+                              }
+                              return { ...row, guardCharge: Math.max(0, Number(raw) || 0) };
+                            })
+                          )
+                        }
+                        aria-label="Fixed guard route charge"
+                        className="w-full rounded border border-slate-300 px-2 py-1 text-xs tabular-nums"
+                      />
+                    </div>
+                    <div className="flex items-center justify-end gap-1 col-span-2 sm:col-span-1">
                       <select
                         disabled={isReadOnly}
                         value={ds.vehicleTypeId || ''}

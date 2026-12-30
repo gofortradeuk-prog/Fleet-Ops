@@ -10,6 +10,7 @@ import type {
   DriverRecord,
   DriverVehicleMappingRecord,
   FleetComplianceStatus,
+  VehicleOwnershipType,
   VehicleRecord,
   VehicleStatus,
 } from '../../types/fleet';
@@ -19,6 +20,7 @@ import type { VendorDocumentRecord } from '../../types/vendor';
 interface VehicleFormModalProps {
   isOpen: boolean;
   editingVehicle: VehicleRecord | null;
+  defaultOwnershipType?: VehicleOwnershipType;
   currentUser: UserRecord;
   vendors: VendorRecord[];
   vehicleTypes: VehicleTypeRecord[];
@@ -38,6 +40,7 @@ const STATUS_OPTIONS: VehicleStatus[] = ['Active', 'Under Maintenance', 'Inactiv
 export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
   isOpen,
   editingVehicle,
+  defaultOwnershipType = 'OWN',
   currentUser,
   vendors,
   vehicleTypes,
@@ -59,6 +62,11 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
   const [seatingCapacity, setSeatingCapacity] = useState<number>(4);
   const [colour, setColour] = useState('');
   const [ownerVendorId, setOwnerVendorId] = useState('');
+  const [ownershipType, setOwnershipType] = useState<VehicleOwnershipType>(defaultOwnershipType);
+  const [attachedOwnerName, setAttachedOwnerName] = useState('');
+  const [attachedOwnerPhone, setAttachedOwnerPhone] = useState('');
+  const [attachedOwnerPan, setAttachedOwnerPan] = useState('');
+  const [attachedOwnerAddress, setAttachedOwnerAddress] = useState('');
   const [gpsDeviceId, setGpsDeviceId] = useState('');
   const [status, setStatus] = useState<VehicleStatus>('Active');
   const [complianceStatus, setComplianceStatus] = useState<FleetComplianceStatus>('Compliant');
@@ -92,6 +100,11 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
       setSeatingCapacity(editingVehicle.seatingCapacity);
       setColour(editingVehicle.colour ?? '');
       setOwnerVendorId(editingVehicle.ownerVendorId);
+      setOwnershipType(editingVehicle.ownershipType ?? 'OWN');
+      setAttachedOwnerName(editingVehicle.attachedOwnerName ?? '');
+      setAttachedOwnerPhone(editingVehicle.attachedOwnerPhone ?? '');
+      setAttachedOwnerPan(editingVehicle.attachedOwnerPan ?? '');
+      setAttachedOwnerAddress(editingVehicle.attachedOwnerAddress ?? '');
       setGpsDeviceId(editingVehicle.gpsDeviceId ?? '');
       setStatus(editingVehicle.status);
       setComplianceStatus(editingVehicle.complianceStatus);
@@ -114,6 +127,11 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
       setSeatingCapacity(firstVt?.usableSeats ?? 4);
       setColour('White');
       setOwnerVendorId(defaultOwner);
+      setOwnershipType(defaultOwnershipType);
+      setAttachedOwnerName('');
+      setAttachedOwnerPhone('');
+      setAttachedOwnerPan('');
+      setAttachedOwnerAddress('');
       setGpsDeviceId('');
       setStatus('Active');
       setComplianceStatus('Compliant');
@@ -122,7 +140,7 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
       setDefaultDriverId('');
       setNotes('');
     }
-  }, [isOpen, editingVehicle, activeVehicleTypes, activeVendors, currentUser]);
+  }, [isOpen, editingVehicle, defaultOwnershipType, activeVehicleTypes, activeVendors, currentUser]);
 
   const ownerScopedDrivers = useMemo(() => {
     if (!ownerVendorId) return drivers.filter((d) => !d.isDeleted);
@@ -178,6 +196,11 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
           seatingCapacity: Number(seatingCapacity) || 4,
           colour,
           ownerVendorId,
+          ownershipType,
+          attachedOwnerName: ownershipType === 'ATTACHED' ? attachedOwnerName : '',
+          attachedOwnerPhone: ownershipType === 'ATTACHED' ? attachedOwnerPhone : '',
+          attachedOwnerPan: ownershipType === 'ATTACHED' ? attachedOwnerPan : '',
+          attachedOwnerAddress: ownershipType === 'ATTACHED' ? attachedOwnerAddress : '',
           gpsDeviceId,
           status,
           complianceStatus,
@@ -210,10 +233,16 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div>
             <h2 className="font-display text-lg font-semibold text-slate-900">
-              {editingVehicle ? `Edit Vehicle — ${editingVehicle.regNo}` : 'Add New Cab / Vehicle'}
+              {editingVehicle
+                ? `Edit ${ownershipType === 'ATTACHED' ? 'Attach Cab' : 'Vehicle'} — ${editingVehicle.regNo}`
+                : ownershipType === 'ATTACHED'
+                ? 'Add Attach Cab'
+                : 'Add New Cab / Vehicle'}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Register cab specifications, owner vendor, client/zone coverage, and default driver.
+              {ownershipType === 'ATTACHED'
+                ? 'Register an attached owner-operated cab, owner contact details, vendor operator, and default driver.'
+                : 'Register cab specifications, owner vendor, client/zone coverage, and default driver.'}
             </p>
           </div>
           <button
@@ -281,7 +310,7 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Owner Vendor / Sub-vendor <span className="text-rose-500">*</span>
+                {ownershipType === 'ATTACHED' ? 'Attached Under Vendor *' : 'Owner Vendor / Sub-vendor *'}
               </label>
               <select
                 required
@@ -298,6 +327,97 @@ export const VehicleFormModal: React.FC<VehicleFormModalProps> = ({
                 ))}
               </select>
             </div>
+          </div>
+
+          {/* Ownership Type & Attach Cab Owner Details */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-slate-800">Cab Ownership Type</p>
+                <p className="text-[11px] text-slate-500">
+                  Mark as Attach Cab to configure a cab-specific rate card and generate daily Attach Cab billing sheets.
+                </p>
+              </div>
+              <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setOwnershipType('OWN')}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    ownershipType === 'OWN'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Vendor Fleet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOwnershipType('ATTACHED')}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    ownershipType === 'ATTACHED'
+                      ? 'bg-teal-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Attach Cab
+                </button>
+              </div>
+            </div>
+
+            {ownershipType === 'ATTACHED' && (
+              <div className="grid grid-cols-1 gap-3 border-t border-slate-200 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Cab Owner Name <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={attachedOwnerName}
+                    onChange={(e) => setAttachedOwnerName(e.target.value)}
+                    placeholder="e.g. Ramesh Kumar"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Owner Phone <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={attachedOwnerPhone}
+                    onChange={(e) => setAttachedOwnerPhone(e.target.value)}
+                    placeholder="10-digit mobile"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono focus:border-slate-900 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Owner PAN (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={attachedOwnerPan}
+                    onChange={(e) => setAttachedOwnerPan(e.target.value.toUpperCase())}
+                    placeholder="ABCDE1234F"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-mono uppercase focus:border-slate-900 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Owner Address (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={attachedOwnerAddress}
+                    onChange={(e) => setAttachedOwnerAddress(e.target.value)}
+                    placeholder="City / Locality"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">

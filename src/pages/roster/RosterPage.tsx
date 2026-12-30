@@ -37,6 +37,7 @@ import {
 import { SendQueueModal } from '../../components/messaging/SendQueueModal';
 import { CreateFromMasterModal } from '../../components/roster/CreateFromMasterModal';
 import { DailyRosterExportModal } from '../../components/roster/DailyRosterExportModal';
+import { DailyBillingSheetPanel } from '../../components/roster/DailyBillingSheetPanel';
 import {
   DeleteRosterModal,
   type DeleteRosterModalMode,
@@ -218,7 +219,7 @@ export const RosterPage: React.FC = () => {
   // Filters & Workspace Views
   const [filterClientId, setFilterClientId] = useState('');
   const [filterDate, setFilterDate] = useState('');
-  const [workspaceTab, setWorkspaceTab] = useState<'routes' | 'employees' | 'allocation'>(
+  const [workspaceTab, setWorkspaceTab] = useState<'routes' | 'employees' | 'allocation' | 'billing'>(
     'routes'
   );
   const [routesViewMode, setRoutesViewMode] = useState<'list' | 'map'>('list');
@@ -2521,6 +2522,17 @@ export const RosterPage: React.FC = () => {
             </button>
           )}
 
+          {activeRoster && (
+            <button
+              type="button"
+              onClick={() => setWorkspaceTab('billing')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Daily Billing Sheet
+            </button>
+          )}
+
           {canDelete && !isVendorPortal && (
             <>
               <button
@@ -3011,6 +3023,17 @@ export const RosterPage: React.FC = () => {
                   Employees & Leave/WFH ({rosterAllEmployees.length})
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setWorkspaceTab('billing')}
+                className={`border-b-2 pb-2.5 font-medium ${
+                  workspaceTab === 'billing'
+                    ? 'border-slate-900 text-slate-900'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Daily Billing Sheet
+              </button>
             </div>
 
             {workspaceTab === 'routes' && (
@@ -4252,6 +4275,29 @@ export const RosterPage: React.FC = () => {
                 </table>
               </div>
             </div>
+          )}
+
+          {/* TAB 4: DAILY BILLING SHEET */}
+          {workspaceTab === 'billing' && userProfile && (
+            <DailyBillingSheetPanel
+              activeRoster={activeRoster}
+              dateRosters={filteredRosters}
+              rateCards={rateCards}
+              clients={clients}
+              vendors={vendors}
+              vehicles={vehicles}
+              zones={zones}
+              shifts={shifts}
+              vehicleTypes={vehicleTypes}
+              guardRules={guardRules}
+              userProfile={userProfile}
+              onExported={(msg) =>
+                showToast({
+                  title: msg,
+                  variant: 'success',
+                })
+              }
+            />
           )}
         </>
       )}

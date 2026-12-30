@@ -1639,6 +1639,8 @@ export function buildTripRateSnapshot(params: {
         nightShift: trip.nightShift,
         vendorId: trip.vendorId,
         subVendorId: trip.subVendorId,
+        vehicleId: trip.vehicleId,
+        distanceKm: actualKm,
         guard: trip.guard ?? null,
         escortNeeded: trip.escortNeeded,
         escortVerified: trip.escortVerified,
@@ -1652,6 +1654,11 @@ export function buildTripRateSnapshot(params: {
         clientGuardAmount: 0,
         vendorGuardAmount: 0,
         subVendorGuardAmount: 0,
+        attachCabGuardAmount: 0,
+        clientGuardChargeOnlyIfBoarded: false,
+        vendorGuardChargeOnlyIfBoarded: false,
+        subVendorGuardChargeOnlyIfBoarded: false,
+        attachCabGuardChargeOnlyIfBoarded: false,
       };
 
   const deadKm = Math.max(0, Number(trip.deadKm ?? 0));

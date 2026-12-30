@@ -37,12 +37,13 @@ import {
   loadFleetWorkspaceData,
 } from '../../services/fleet.service';
 import type { ClientRecord, VendorRecord } from '../../types/auth';
-import type {
-  DriverRecord,
-  DriverVehicleMappingRecord,
-  FleetAvailabilityRecord,
-  VehicleRecord,
-  VehicleStatus,
+import {
+  isAttachedCab,
+  type DriverRecord,
+  type DriverVehicleMappingRecord,
+  type FleetAvailabilityRecord,
+  type VehicleRecord,
+  type VehicleStatus,
 } from '../../types/fleet';
 import type { VehicleTypeRecord, ZoneRecord } from '../../types/masters';
 import type { VendorDocumentRecord } from '../../types/vendor';
@@ -72,6 +73,7 @@ export const VehiclesPage: React.FC = () => {
   const [allocFilter, setAllocFilter] = useState<'ALL' | 'ALLOCATABLE' | 'BLOCKED'>('ALL');
   const [vendorFilter, setVendorFilter] = useState('ALL');
   const [typeFilter, setTypeFilter] = useState('ALL');
+  const [ownershipFilter, setOwnershipFilter] = useState<'ALL' | 'OWN' | 'ATTACHED'>('ALL');
   const [sortField, setSortField] = useState<SortField>('regNo');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
@@ -146,6 +148,8 @@ export const VehiclesPage: React.FC = () => {
         if (statusFilter !== 'ALL' && v.status !== statusFilter) return false;
         if (vendorFilter !== 'ALL' && v.ownerVendorId !== vendorFilter) return false;
         if (typeFilter !== 'ALL' && v.vehicleTypeId !== typeFilter) return false;
+        if (ownershipFilter === 'ATTACHED' && !isAttachedCab(v)) return false;
+        if (ownershipFilter === 'OWN' && isAttachedCab(v)) return false;
         const evalRes = complianceByVehicle.get(v.id);
         if (allocFilter === 'ALLOCATABLE' && !evalRes?.allocatable) return false;
         if (allocFilter === 'BLOCKED' && evalRes?.allocatable) return false;
@@ -153,6 +157,8 @@ export const VehiclesPage: React.FC = () => {
           const owner = vendors.find((vnd) => vnd.id === v.ownerVendorId);
           const defDrv = drivers.find((d) => d.id === v.defaultDriverId);
           const hay = `${v.regNo} ${v.make || ''} ${v.model || ''} ${
+            v.attachedOwnerName || ''
+          } ${v.attachedOwnerPhone || ''} ${
             owner?.legalName || ''
           } ${defDrv?.name || ''} ${v.gpsDeviceId || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -184,6 +190,7 @@ export const VehiclesPage: React.FC = () => {
     statusFilter,
     vendorFilter,
     typeFilter,
+    ownershipFilter,
     allocFilter,
     sortField,
     sortDir,
@@ -220,6 +227,9 @@ export const VehiclesPage: React.FC = () => {
           FuelType: v.fuelType,
           Seats: v.seatingCapacity,
           OwnerOperator: owner?.legalName ?? v.ownerVendorId,
+          Ownership: isAttachedCab(v) ? 'Attach Cab' : 'Vendor Fleet',
+          AttachedOwner: v.attachedOwnerName || '',
+          AttachedOwnerPhone: v.attachedOwnerPhone || '',
           Status: v.status,
           Compliance: evalRes?.complianceStatus ?? v.complianceStatus,
           Allocatable: evalRes?.allocatable ? 'Yes' : 'No',
@@ -519,6 +529,19 @@ export const VehiclesPage: React.FC = () => {
             </select>
 
             <select
+              value={ownershipFilter}
+              onChange={(e) => {
+                setOwnershipFilter(e.target.value as 'ALL' | 'OWN' | 'ATTACHED');
+                setPage(1);
+              }}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            >
+              <option value="ALL">All Ownership</option>
+              <option value="OWN">Vendor Fleet</option>
+              <option value="ATTACHED">Attach Cabs</option>
+            </select>
+
+            <select
               value={allocFilter}
               onChange={(e) => {
                 setAllocFilter(e.target.value as typeof allocFilter);
@@ -708,7 +731,15 @@ export const VehiclesPage: React.FC = () => {
                               {owner?.legalName ?? v.ownerVendorId}
                             </p>
                             <p className="text-[11px] text-slate-500">
-                              {owner?.level === 'subvendor' ? 'Sub-vendor' : 'Primary Vendor'}
+                              {isAttachedCab(v) ? (
+                                <span className="font-semibold text-teal-700">
+                                  Attach Cab{v.attachedOwnerName ? ` · ${v.attachedOwnerName}` : ''}
+                                </span>
+                              ) : owner?.level === 'subvendor' ? (
+                                'Sub-vendor'
+                              ) : (
+                                'Primary Vendor'
+                              )}
                             </p>
                           </td>
 

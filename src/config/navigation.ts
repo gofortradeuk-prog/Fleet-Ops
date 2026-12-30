@@ -24,6 +24,7 @@ export const NAV_ITEMS: NavItem[] = [
   { module: 'vendors', label: 'Vendors', path: '/vendors', group: 'Network & Fleet', phase: 2 },
   { module: 'subVendors', label: 'Sub-vendors', path: '/sub-vendors', group: 'Network & Fleet', phase: 2 },
   { module: 'vehicles', label: 'Vehicles', path: '/vehicles', group: 'Network & Fleet', phase: 2 },
+  { module: 'vehicles', label: 'Attach Cabs', path: '/attach-cabs', group: 'Network & Fleet', phase: 2 },
   { module: 'drivers', label: 'Drivers', path: '/drivers', group: 'Network & Fleet', phase: 2 },
   { module: 'guards', label: 'Guards', path: '/guards', group: 'Network & Fleet', phase: 2 },
   { module: 'compliance', label: 'Compliance', path: '/compliance', group: 'Network & Fleet', phase: 2 },

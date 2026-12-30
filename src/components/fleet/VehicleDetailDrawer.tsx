@@ -29,6 +29,7 @@ import {
 } from '../../services/fleet.service';
 import type { ClientRecord, UserRecord, VendorRecord } from '../../types/auth';
 import {
+  isAttachedCab,
   VEHICLE_ALL_DOC_TYPES,
   VEHICLE_MANDATORY_DOC_TYPES,
   type DriverRecord,
@@ -309,6 +310,11 @@ export const VehicleDetailDrawer: React.FC<VehicleDetailDrawerProps> = ({
               >
                 {compliance.allocatable ? 'Allocatable' : 'Not Allocatable'}
               </span>
+              {isAttachedCab(vehicle) && (
+                <span className="inline-flex items-center rounded-md bg-teal-50 border border-teal-200 px-2 py-0.5 text-xs font-semibold text-teal-800">
+                  Attach Cab
+                </span>
+              )}
               {unavailableToday && (
                 <span className="inline-flex items-center rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 text-xs font-medium text-amber-800">
                   Unavailable Today ({unavailableToday.reason})
@@ -317,7 +323,10 @@ export const VehicleDetailDrawer: React.FC<VehicleDetailDrawerProps> = ({
             </div>
             <p className="mt-1 text-xs text-slate-500">
               {vt?.name ?? vehicle.vehicleTypeId} • {vehicle.make} {vehicle.model}{' '}
-              {vehicle.year ?? ''} • Owner: {ownerVendor?.legalName ?? vehicle.ownerVendorId}
+              {vehicle.year ?? ''} •{' '}
+              {isAttachedCab(vehicle) && vehicle.attachedOwnerName
+                ? `Attach Owner: ${vehicle.attachedOwnerName}${vehicle.attachedOwnerPhone ? ` (${vehicle.attachedOwnerPhone})` : ''} • Vendor: ${ownerVendor?.legalName ?? vehicle.ownerVendorId}`
+                : `Owner: ${ownerVendor?.legalName ?? vehicle.ownerVendorId}`}
             </p>
           </div>
           <div className="flex items-center gap-2">

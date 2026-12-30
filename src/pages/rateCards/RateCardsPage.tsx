@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   ArrowUpDown,
   Calculator,
@@ -32,8 +33,10 @@ import {
   listRateCardMasters,
   listScopedRateCards,
 } from '../../services/rateCards.service';
+import { listScopedVehicles } from '../../services/fleet.service';
 import { listScopedVendors } from '../../services/vendors.service';
 import type { ClientRecord, VendorRecord } from '../../types/auth';
+import type { VehicleRecord } from '../../types/fleet';
 import type { SiteRecord, VehicleTypeRecord, ZoneRecord } from '../../types/masters';
 import type { RateCardRecord, RateCardStatus, RateCardType } from '../../types/rateCard';
 
@@ -43,10 +46,12 @@ type SortField = 'name' | 'type' | 'effectiveFrom' | 'version' | 'status';
 export const RateCardsPage: React.FC = () => {
   const { userProfile } = useAuth();
   const { showToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [rateCards, setRateCards] = useState<RateCardRecord[]>([]);
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [vendors, setVendors] = useState<VendorRecord[]>([]);
+  const [vehicles, setVehicles] = useState<VehicleRecord[]>([]);
   const [zones, setZones] = useState<ZoneRecord[]>([]);
   const [sites, setSites] = useState<SiteRecord[]>([]);
   const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeRecord[]>([]);
@@ -67,19 +72,23 @@ export const RateCardsPage: React.FC = () => {
   const [editingCard, setEditingCard] = useState<RateCardRecord | null>(null);
   const [copyModalOpen, setCopyModalOpen] = useState(false);
   const [initialCopyData, setInitialCopyData] = useState<InitialCopiedRateCardData | null>(null);
+  const [presetType, setPresetType] = useState<RateCardType | undefined>(undefined);
+  const [presetPartyId, setPresetPartyId] = useState<string | undefined>(undefined);
 
   const loadData = useCallback(async () => {
     if (!userProfile) return;
     setLoading(true);
     setError(null);
     try {
-      const [cards, vList] = await Promise.all([
+      const [cards, vList, vehList] = await Promise.all([
         listScopedRateCards(userProfile),
         listScopedVendors(userProfile),
+        listScopedVehicles(userProfile).catch(() => [] as VehicleRecord[]),
       ]);
       const masters = await listRateCardMasters(userProfile, vList);
       setRateCards(cards);
       setVendors(vList);
+      setVehicles(vehList);
       setClients(masters.clients);
       setZones(masters.zones);
       setSites(masters.sites);
@@ -95,6 +104,26 @@ export const RateCardsPage: React.FC = () => {
     void loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    const qpType = searchParams.get('type') as RateCardType | null;
+    const qpPartyId = searchParams.get('partyId');
+    const qpNew = searchParams.get('new');
+    if (qpType && ['CLIENT', 'VENDOR', 'SUB_VENDOR', 'ATTACH_CAB'].includes(qpType)) {
+      setTypeFilter(qpType);
+    }
+    if (qpNew === '1' && !loading) {
+      setPresetType(qpType || 'ATTACH_CAB');
+      setPresetPartyId(qpPartyId || undefined);
+      setInitialCopyData(null);
+      setEditingCard(null);
+      setModalMode('create');
+      setModalOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('new');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams, loading]);
+
   const partyNameMap = useMemo(() => {
     const map: Record<string, string> = {};
     clients.forEach((c) => {
@@ -103,13 +132,16 @@ export const RateCardsPage: React.FC = () => {
     vendors.forEach((v) => {
       map[v.id] = `${v.legalName} (${v.code})`;
     });
+    vehicles.forEach((veh) => {
+      map[veh.id] = `${veh.regNo}${veh.attachedOwnerName ? ` — ${veh.attachedOwnerName}` : ''}`;
+    });
     return map;
-  }, [clients, vendors]);
+  }, [clients, vendors, vehicles]);
 
   const allowedCardTypeTabs = useMemo<Array<'ALL' | RateCardType>>(() => {
     if (!userProfile) return ['ALL'];
-    if (userProfile.orgType === 'platform') return ['ALL', 'CLIENT', 'VENDOR', 'SUB_VENDOR'];
-    if (userProfile.orgType === 'vendor') return ['ALL', 'VENDOR', 'SUB_VENDOR'];
+    if (userProfile.orgType === 'platform') return ['ALL', 'CLIENT', 'VENDOR', 'SUB_VENDOR', 'ATTACH_CAB'];
+    if (userProfile.orgType === 'vendor') return ['ALL', 'VENDOR', 'SUB_VENDOR', 'ATTACH_CAB'];
     if (userProfile.orgType === 'subvendor') return ['SUB_VENDOR'];
     if (userProfile.orgType === 'client') return ['CLIENT'];
     return ['ALL'];
@@ -226,8 +258,8 @@ export const RateCardsPage: React.FC = () => {
             Rate Cards &amp; Pricing Engine
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Independent Client, Vendor, and Sub-vendor zone-wise fixed trip rates, version history,
-            and margin analysis.
+            Independent Client, Vendor, Sub-vendor, and Attach Cab zone-wise / distance-slab trip rates,
+            version history, and margin analysis.
           </p>
         </div>
 
@@ -405,6 +437,7 @@ export const RateCardsPage: React.FC = () => {
           rateCards={rateCards}
           clients={clients}
           vendors={vendors}
+          vehicles={vehicles}
           zones={zones}
           sites={sites}
           vehicleTypes={vehicleTypes}
@@ -702,9 +735,12 @@ export const RateCardsPage: React.FC = () => {
           currentUser={userProfile}
           editingCard={editingCard}
           initialCopyData={initialCopyData}
+          initialType={presetType}
+          initialPartyId={presetPartyId}
           allCards={rateCards}
           clients={clients}
           vendors={vendors}
+          vehicles={vehicles}
           zones={zones}
           sites={sites}
           vehicleTypes={vehicleTypes}
@@ -716,6 +752,8 @@ export const RateCardsPage: React.FC = () => {
           }}
           onClose={() => {
             setInitialCopyData(null);
+            setPresetType(undefined);
+            setPresetPartyId(undefined);
             setModalOpen(false);
           }}
         />

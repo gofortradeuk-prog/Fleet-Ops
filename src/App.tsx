@@ -49,6 +49,9 @@ const DriversPage = lazy(() =>
 const VehiclesPage = lazy(() =>
   import('./pages/fleet/VehiclesPage').then((m) => ({ default: m.VehiclesPage }))
 );
+const AttachCabsPage = lazy(() =>
+  import('./pages/fleet/AttachCabsPage').then((m) => ({ default: m.AttachCabsPage }))
+);
 const GuardsPage = lazy(() =>
   import('./pages/guards/GuardsPage').then((m) => ({ default: m.GuardsPage }))
 );
@@ -216,6 +219,14 @@ export default function App() {
               element={
                 <ProtectedRoute module="vehicles" action="view">
                   <VehiclesPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/attach-cabs"
+              element={
+                <ProtectedRoute module="vehicles" action="view">
+                  <AttachCabsPage />
                 </ProtectedRoute>
               }
             />

@@ -71,7 +71,7 @@ export async function listScopedRateCards(currentUser: UserRecord): Promise<Rate
     }
 
     if (currentUser.orgType === 'vendor') {
-      const [ownVendorSnap, subVendorSnap] = await Promise.all([
+      const [ownVendorSnap, subVendorSnap, attachCabSnap] = await Promise.all([
         getDocs(
           query(
             collection(db, 'rateCards'),
@@ -88,9 +88,17 @@ export async function listScopedRateCards(currentUser: UserRecord): Promise<Rate
             limit(200)
           )
         ),
+        getDocs(
+          query(
+            collection(db, 'rateCards'),
+            where('type', '==', 'ATTACH_CAB'),
+            where('parentVendorId', '==', currentUser.orgId),
+            limit(200)
+          )
+        ),
       ]);
       const merged = new Map<string, RateCardRecord>();
-      for (const snap of [ownVendorSnap, subVendorSnap]) {
+      for (const snap of [ownVendorSnap, subVendorSnap, attachCabSnap]) {
         snap.forEach((d) => {
           const rc = d.data() as RateCardRecord;
           if (!rc.isDeleted) merged.set(rc.id, rc);
@@ -247,14 +255,23 @@ export async function saveRateCard(
     minTripsGuarantee: s.minTripsGuarantee ? Math.max(0, Number(s.minTripsGuarantee)) : 0,
   }));
 
-  const cleanDistSlabs = input.distanceSlabs.slice(0, 50).map((d, idx) => ({
-    id: d.id || `d_${idx + 1}`,
-    label: (d.label || `Slab ${idx + 1}`).trim().slice(0, 60),
-    minKm: Math.max(0, Number(d.minKm) || 0),
-    maxKm: Math.max(0, Number(d.maxKm) || 0),
-    vehicleTypeId: d.vehicleTypeId || '',
-    rate: Math.max(0, Number(d.rate) || 0),
-  }));
+  const cleanDistSlabs = input.distanceSlabs.slice(0, 50).map((d, idx) => {
+    const hasGuard =
+      d.guardCharge !== undefined &&
+      d.guardCharge !== null &&
+      String(d.guardCharge).trim() !== '' &&
+      Number.isFinite(Number(d.guardCharge));
+    return {
+      id: d.id || `d_${idx + 1}`,
+      zoneId: d.zoneId || '',
+      label: (d.label || `Slab ${idx + 1}`).trim().slice(0, 60),
+      minKm: Math.max(0, Number(d.minKm) || 0),
+      maxKm: Math.max(0, Number(d.maxKm) || 0),
+      vehicleTypeId: d.vehicleTypeId || '',
+      rate: Math.max(0, Number(d.rate) || 0),
+      ...(hasGuard ? { guardCharge: Math.max(0, Number(d.guardCharge)) } : {}),
+    };
+  });
 
   const cleanPenalties = input.penalties.slice(0, 50).map((p, idx) => ({
     id: p.id || `pen_${idx + 1}`,
@@ -283,7 +300,10 @@ export async function saveRateCard(
     name: input.name.trim().slice(0, 120),
     type: input.type,
     partyId: input.partyId,
-    parentVendorId: input.type === 'SUB_VENDOR' ? input.parentVendorId : null,
+    parentVendorId:
+      input.type === 'SUB_VENDOR' || input.type === 'ATTACH_CAB'
+        ? input.parentVendorId
+        : null,
     clientIds: Array.from(new Set(input.clientIds)).slice(0, 100),
     version: Math.max(1, Number(input.version) || 1),
     effectiveFrom: input.effectiveFrom,
@@ -473,6 +493,9 @@ export function applyPercentageUplift(
       ...d,
       id: `d_${idx + 1}`,
       rate: scale(d.rate),
+      ...(typeof d.guardCharge === 'number' && Number.isFinite(d.guardCharge)
+        ? { guardCharge: scale(d.guardCharge) }
+        : {}),
     })),
     extraPerKm: scale(sourceExtraPerKm),
   };

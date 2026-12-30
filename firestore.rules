@@ -1415,7 +1415,7 @@ service cloud.firestore {
         || (callerDoc().orgType == 'vendor'
             && (
               (data.type == 'VENDOR' && data.partyId == callerDoc().orgId)
-              || (data.type == 'SUB_VENDOR' && 'parentVendorId' in data && data.parentVendorId == callerDoc().orgId)
+              || (data.type in ['SUB_VENDOR', 'ATTACH_CAB'] && 'parentVendorId' in data && data.parentVendorId == callerDoc().orgId)
             ))
         || (callerDoc().orgType == 'subvendor'
             && data.type == 'SUB_VENDOR'
@@ -1473,7 +1473,7 @@ service cloud.firestore {
         && data.id == rcId
         && (!('seriesId' in data) || isValidId(data.seriesId))
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
-        && data.type in ['CLIENT', 'VENDOR', 'SUB_VENDOR']
+        && data.type in ['CLIENT', 'VENDOR', 'SUB_VENDOR', 'ATTACH_CAB']
         && isValidId(data.partyId)
         && (data.get('parentVendorId', null) == null || isValidId(data.parentVendorId))
         && data.clientIds is list && data.clientIds.size() <= 100
@@ -1511,7 +1511,7 @@ service cloud.firestore {
         && (
           callerDoc().orgType == 'platform'
           || (callerDoc().orgType == 'vendor'
-              && incoming().type == 'SUB_VENDOR'
+              && incoming().type in ['SUB_VENDOR', 'ATTACH_CAB']
               && 'parentVendorId' in incoming()
               && incoming().parentVendorId == callerDoc().orgId)
         );
@@ -1547,7 +1547,7 @@ service cloud.firestore {
         && (
           callerDoc().orgType == 'platform'
           || (callerDoc().orgType == 'vendor'
-              && existing().type == 'SUB_VENDOR'
+              && existing().type in ['SUB_VENDOR', 'ATTACH_CAB']
               && 'parentVendorId' in existing()
               && existing().parentVendorId == callerDoc().orgId)
         );
@@ -1606,6 +1606,11 @@ service cloud.firestore {
           'colour',
           'ownerVendorId',
           'parentVendorId',
+          'ownershipType',
+          'attachedOwnerName',
+          'attachedOwnerPhone',
+          'attachedOwnerPan',
+          'attachedOwnerAddress',
           'gpsDeviceId',
           'status',
           'assignedClientIds',
@@ -1637,6 +1642,11 @@ service cloud.firestore {
         && (!('colour' in data) || (data.colour is string && data.colour.size() <= 40))
         && isValidId(data.ownerVendorId)
         && (data.get('parentVendorId', null) == null || isValidId(data.parentVendorId))
+        && (!('ownershipType' in data) || data.ownershipType in ['OWN', 'ATTACHED'])
+        && (!('attachedOwnerName' in data) || (data.attachedOwnerName is string && data.attachedOwnerName.size() <= 120))
+        && (!('attachedOwnerPhone' in data) || (data.attachedOwnerPhone is string && data.attachedOwnerPhone.size() <= 24))
+        && (!('attachedOwnerPan' in data) || (data.attachedOwnerPan is string && data.attachedOwnerPan.size() <= 20))
+        && (!('attachedOwnerAddress' in data) || (data.attachedOwnerAddress is string && data.attachedOwnerAddress.size() <= 300))
         && (!('gpsDeviceId' in data) || (data.gpsDeviceId is string && data.gpsDeviceId.size() <= 64))
         && data.status in ['Active', 'Under Maintenance', 'Inactive', 'Blocked']
         && (!('assignedClientIds' in data) || (data.assignedClientIds is list && data.assignedClientIds.size() <= 100))

@@ -14,7 +14,7 @@ import {
 } from '../../lib/detourDistance';
 import { resolveLinkedDriverForVehicle } from '../../lib/rosterEngine';
 import type { UserRecord, VendorRecord } from '../../types/auth';
-import type { DriverRecord, VehicleRecord } from '../../types/fleet';
+import { isAttachedCab, type DriverRecord, type VehicleRecord } from '../../types/fleet';
 import type { GuardMode } from '../../types/guard';
 import type { ZoneRecord, VehicleTypeRecord } from '../../types/masters';
 import type { FleetGapSummary, RosterDirection, RosterRoute } from '../../types/roster';
@@ -434,6 +434,18 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
                   <tr key={route.id}>
                     <td className="py-2.5 pr-3 min-w-[160px]" title={`${zoneLabel.full} (${route.code})`}>
                       <span className="font-semibold text-slate-900">{zoneLabel.display}</span>
+                      {selectedVehicle && isAttachedCab(selectedVehicle) && (
+                        <span
+                          title={
+                            selectedVehicle.attachedOwnerName
+                              ? `Attached cab owner: ${selectedVehicle.attachedOwnerName}`
+                              : 'Attached cab'
+                          }
+                          className="ml-1.5 rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700"
+                        >
+                          Attach Cab
+                        </span>
+                      )}
                       <span className="block text-xs text-slate-500">
                         {route.code} · {route.vehicleTypeName} · {route.seatsUsed}/{route.usableSeats} seats
                         {billingDist.billingKm !== null && (
@@ -578,7 +590,7 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
                         <option value="">— Select Cab —</option>
                         {currentAssignedNotListed && (
                           <option value={currentAssignedNotListed.id}>
-                            {currentAssignedNotListed.regNo} (Currently assigned)
+                            {currentAssignedNotListed.regNo} (Currently assigned){isAttachedCab(currentAssignedNotListed) ? ' [Attach Cab]' : ''}
                           </option>
                         )}
                         {!currentAssignedNotListed &&
@@ -592,14 +604,14 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
                           )}
                         {matchingVehicles.map((v) => (
                           <option key={v.id} value={v.id}>
-                            {v.regNo} ({v.model || v.fuelType})
+                            {v.regNo} ({v.model || v.fuelType}){isAttachedCab(v) ? ' [Attach Cab]' : ''}
                           </option>
                         ))}
                         {primaryFleetFallbackVehicles.length > 0 && (
                           <optgroup label="Primary Vendor Fleet">
                             {primaryFleetFallbackVehicles.map((v) => (
                               <option key={v.id} value={v.id}>
-                                {v.regNo} ({v.model || v.fuelType})
+                                {v.regNo} ({v.model || v.fuelType}){isAttachedCab(v) ? ' [Attach Cab]' : ''}
                               </option>
                             ))}
                           </optgroup>
@@ -608,7 +620,7 @@ export const RosterAllocationPanel: React.FC<RosterAllocationPanelProps> = ({
                           <optgroup label="Other Vehicle Types">
                             {otherTypeVehicles.map((v) => (
                               <option key={v.id} value={v.id}>
-                                {v.regNo} ({vehicleTypeNameById.get(v.vehicleTypeId) || v.model || v.fuelType})
+                                {v.regNo} ({vehicleTypeNameById.get(v.vehicleTypeId) || v.model || v.fuelType}){isAttachedCab(v) ? ' [Attach Cab]' : ''}
                               </option>
                             ))}
                           </optgroup>
