@@ -978,14 +978,26 @@ export async function executeStartDuty(params: {
   actorUid: string;
   driver: DriverRecord;
   vehicle: VehicleRecord;
+  driverSlot?: 'first' | 'second';
   startOdometer?: number | null;
   startOdometerPhotoDataUrl?: string | null;
   lat?: number | null;
   lng?: number | null;
+  checkInLocationText?: string | null;
   notes?: string | null;
 }): Promise<DriverDutyLogRecord> {
-  const { actorUid, driver, vehicle, startOdometer, startOdometerPhotoDataUrl, lat, lng, notes } =
-    params;
+  const {
+    actorUid,
+    driver,
+    vehicle,
+    driverSlot = 'first',
+    startOdometer,
+    startOdometerPhotoDataUrl,
+    lat,
+    lng,
+    checkInLocationText,
+    notes,
+  } = params;
   const nowIso = new Date().toISOString();
   const todayIso = getTodayIso();
   const logId = makeDocId('dlog', driver.id);
@@ -1002,6 +1014,9 @@ export async function executeStartDuty(params: {
     id: logId,
     driverId: driver.id,
     driverName: driver.name,
+    driverPhone: driver.phone || null,
+    driverSlot,
+    driverSlotLabel: driverSlot === 'second' ? '2nd Driver' : '1st Driver',
     vehicleId: vehicle.id,
     vehicleRegNo: vehicle.regNo,
     ownerVendorId: driver.ownerVendorId,
@@ -1018,6 +1033,7 @@ export async function executeStartDuty(params: {
     endOdometerPhotoUrl: null,
     checkInLat: typeof lat === 'number' ? lat : null,
     checkInLng: typeof lng === 'number' ? lng : null,
+    checkInLocationText: checkInLocationText ?? null,
     notes: notes ?? null,
   };
 
@@ -1169,6 +1185,8 @@ export async function executeEndDuty(params: {
   endOdometerPhotoDataUrl?: string | null;
   lat?: number | null;
   lng?: number | null;
+  checkOutLocationText?: string | null;
+  concludedReason?: string | null;
 }): Promise<DriverDutyLogRecord> {
   const {
     actorUid,
@@ -1179,6 +1197,8 @@ export async function executeEndDuty(params: {
     endOdometerPhotoDataUrl,
     lat = null,
     lng = null,
+    checkOutLocationText = null,
+    concludedReason = null,
   } = params;
   const nowIso = new Date().toISOString();
   const totalDutyMinutes = Math.max(
@@ -1215,6 +1235,8 @@ export async function executeEndDuty(params: {
     lng,
     endOdometer: typeof endOdometer === 'number' ? endOdometer : null,
     endOdometerPhotoUrl: photoUrl,
+    checkOutLocationText,
+    concludedReason,
   });
 
   return {
@@ -1224,6 +1246,10 @@ export async function executeEndDuty(params: {
     totalDutyMinutes,
     endOdometer: typeof endOdometer === 'number' ? endOdometer : null,
     endOdometerPhotoUrl: photoUrl,
+    checkOutLat: lat,
+    checkOutLng: lng,
+    checkOutLocationText,
+    concludedReason,
   };
 }
 
@@ -2229,10 +2255,12 @@ export async function flushDriverMutationQueue(driverId?: string): Promise<numbe
           actorUid: item.actorUid,
           driver: p.driver as DriverRecord,
           vehicle: p.vehicle as VehicleRecord,
+          driverSlot: (p.driverSlot as 'first' | 'second' | undefined) ?? undefined,
           startOdometer: (p.startOdometer as number | null) ?? null,
           startOdometerPhotoDataUrl: (p.startOdometerPhotoDataUrl as string | null) ?? null,
           lat: (p.lat as number | null) ?? null,
           lng: (p.lng as number | null) ?? null,
+          checkInLocationText: (p.checkInLocationText as string | null) ?? null,
         });
       } else if (item.kind === 'COMPLETE_DUTY') {
         let freshTrip: TripRecord | null = (p.activeTrip as TripRecord | null) ?? null;
@@ -2262,6 +2290,8 @@ export async function flushDriverMutationQueue(driverId?: string): Promise<numbe
           endOdometerPhotoDataUrl: (p.endOdometerPhotoDataUrl as string | null) ?? null,
           lat: (p.lat as number | null) ?? null,
           lng: (p.lng as number | null) ?? null,
+          checkOutLocationText: (p.checkOutLocationText as string | null) ?? null,
+          concludedReason: (p.concludedReason as string | null) ?? null,
         });
       } else if (item.kind === 'ACCEPT_TRIP') {
         const snap = await getDoc(doc(db, 'trips', String(p.tripId)));

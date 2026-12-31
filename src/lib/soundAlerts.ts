@@ -128,6 +128,19 @@ export function playCabFreeChime(volumePct = 80, muted = false): boolean {
   );
 }
 
+/** Pleasant harmonic chime played when a driver punches cab GPS location */
+export function playLocationPunchChime(volumePct = 85, muted = false): boolean {
+  return playToneSequence(
+    [
+      { freq: 784, startOffset: 0, duration: 0.24, type: 'sine' },
+      { freq: 1046.5, startOffset: 0.11, duration: 0.38, type: 'triangle' },
+      { freq: 523.25, startOffset: 0.11, duration: 0.32, type: 'sine' },
+    ],
+    volumePct,
+    muted
+  );
+}
+
 /** Urgent rising alarm when a Cab Free alert crosses escalation SLA */
 export function playEscalationAlarm(volumePct = 85, muted = false): boolean {
   return playToneSequence(

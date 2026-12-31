@@ -15,6 +15,7 @@ export const NAV_ITEMS: NavItem[] = [
   { module: 'trips', label: 'Trips & Tracking', path: '/trips', group: 'Operations', phase: 2 },
   { module: 'trips', label: 'Live Tracking', path: '/tracking', group: 'Operations', phase: 2 },
   { module: 'controlDesk', label: 'Control Desk', path: '/control-desk', group: 'Operations', phase: 2 },
+  { module: 'controlDesk', label: 'Duty & GPS Punches', path: '/duty-attendance', group: 'Operations', phase: 2 },
   { module: 'taxi', label: 'Taxi & Deductions', path: '/taxi', group: 'Operations', phase: 2 },
   { module: 'messaging', label: 'Messaging Centre', path: '/messaging', group: 'Operations', phase: 2 },
   { module: 'employees', label: 'Employees', path: '/employees', group: 'Operations', phase: 2 },

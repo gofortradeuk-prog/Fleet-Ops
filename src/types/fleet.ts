@@ -191,10 +191,49 @@ export interface FleetComplianceEvaluation {
 
 export type DriverDutyStatus = 'ON_DUTY' | 'DUTY_COMPLETE' | 'OFF_DUTY';
 
+export type DriverShiftSlot = 'first' | 'second';
+
+export type LocationPunchEventType =
+  | 'location_punch'
+  | 'duty_started'
+  | 'reported_at_hub'
+  | 'duty_ended'
+  | 'shift_concluded_14h';
+
+export interface LocationPunchRecord extends AuditFields {
+  id: string;
+  vehicleId: string;
+  vehicleRegNo: string;
+  driverId: string;
+  driverName: string;
+  driverPhone?: string | null;
+  driverSlot?: DriverShiftSlot;
+  driverSlotLabel?: string;
+  ownerVendorId: string;
+  parentVendorId: string | null;
+  dutyId?: string | null;
+  dutyDate: string;
+  eventType: LocationPunchEventType;
+  locationText: string;
+  lat: number;
+  lng: number;
+  accuracyM?: number | null;
+  speedKmph?: number | null;
+  heading?: number | null;
+  punchSource?: 'mobile-gps' | 'network-gps' | 'manual' | 'offline-sync';
+  notes?: string | null;
+  timestamp: string;
+  timestampMs: number;
+  offlineQueuedAt?: string | null;
+}
+
 export interface DriverDutyLogRecord extends AuditFields {
   id: string;
   driverId: string;
   driverName: string;
+  driverPhone?: string | null;
+  driverSlot?: DriverShiftSlot;
+  driverSlotLabel?: string;
   vehicleId: string;
   vehicleRegNo: string;
   ownerVendorId: string;
@@ -211,6 +250,11 @@ export interface DriverDutyLogRecord extends AuditFields {
   endOdometerPhotoUrl?: string | null;
   checkInLat?: number | null;
   checkInLng?: number | null;
+  checkInLocationText?: string | null;
+  checkOutLat?: number | null;
+  checkOutLng?: number | null;
+  checkOutLocationText?: string | null;
+  concludedReason?: string | null;
   notes?: string | null;
 }
 

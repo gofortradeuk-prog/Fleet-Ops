@@ -26,6 +26,7 @@ import {
   isWebAudioUnlocked,
   playCabFreeChime,
   playEscalationAlarm,
+  playLocationPunchChime,
   playSosSiren,
   playTestBeep,
   requestDesktopNotificationPermission,
@@ -34,6 +35,8 @@ import {
   unlockWebAudio,
   type SupervisorSoundPrefs,
 } from '../../lib/soundAlerts';
+import { LOCATION_PUNCH_EVENT_META } from '../../lib/cabTrackerMath';
+import { subscribeScopedLocationPunches } from '../../services/cabTracker.service';
 import {
   acknowledgeFreeCabEvent,
   escalateFreeCabEvent,
@@ -152,6 +155,7 @@ export const SupervisorAlertHost: React.FC = () => {
   const prevEventsRef = useRef<Map<string, FreeCabEventRecord>>(new Map());
   const prevCabStatusRef = useRef<Map<string, CabStatusRecord>>(new Map());
   const prevUrgentAlertIdsRef = useRef<Set<string>>(new Set());
+  const seenPunchIdsRef = useRef<Set<string> | null>(null);
   const escalatedIdsRef = useRef<Set<string>>(new Set());
   const selfHandledIdsRef = useRef<Set<string>>(new Set());
   const drawerEventRef = useRef<FreeCabEventRecord | null>(null);
@@ -374,10 +378,45 @@ export const SupervisorAlertHost: React.FC = () => {
       }
     );
 
+    const unsubPunches = subscribeScopedLocationPunches(
+      userProfile,
+      (rows) => {
+        const incomingIds = new Set(rows.map((r) => r.id));
+        if (seenPunchIdsRef.current !== null) {
+          const fresh = rows.filter((r) => !seenPunchIdsRef.current!.has(r.id));
+          if (fresh.length > 0) {
+            const latest = fresh[0];
+            const meta = LOCATION_PUNCH_EVENT_META[latest.eventType] ?? {
+              label: 'Location Punched',
+            };
+            const livePrefs = prefsRef.current;
+            if (!livePrefs.muted && isWebAudioUnlocked()) {
+              playLocationPunchChime(livePrefs.volumePct, livePrefs.muted);
+            }
+            if (typeof document !== 'undefined' && document.hidden) {
+              showDesktopNotification(
+                `${meta.label} · ${latest.vehicleRegNo}`,
+                `${latest.driverName}: ${latest.locationText}`,
+                `gps-punch-${latest.id}`
+              );
+            }
+            showToast({
+              variant: latest.eventType === 'shift_concluded_14h' ? 'warning' : 'info',
+              title: `${meta.label} · ${latest.vehicleRegNo}`,
+              description: `${latest.driverName} — ${latest.locationText}`,
+            });
+          }
+        }
+        seenPunchIdsRef.current = incomingIds;
+      },
+      25
+    );
+
     return () => {
       unsubEvents();
       unsubCabs();
       unsubUrgentAlerts();
+      unsubPunches();
     };
   }, [userProfile, isSupervisorCapable]);
 

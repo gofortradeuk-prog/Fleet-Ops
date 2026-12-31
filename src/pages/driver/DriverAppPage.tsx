@@ -76,6 +76,14 @@ import {
 } from '../../services/driverApp.service';
 import { handleTripRejectedOrExpiredToFreeCab } from '../../services/controlDesk.service';
 import {
+  acquireMobileGpsFix,
+  flushOfflineLocationPunches,
+  publishOnDutyMobileGps,
+  recordLocationPunch,
+  resolveStandingLocationName,
+  type MobileGpsFix,
+} from '../../services/cabTracker.service';
+import {
   markDriverMessageRead,
   subscribeDriverMessages,
 } from '../../services/messaging.service';
@@ -113,6 +121,7 @@ import type {
   CabStatusRecord,
   DriverDutyLogRecord,
   DriverRecord,
+  DriverShiftSlot,
   VehicleRecord,
 } from '../../types/fleet';
 import type { SiteRecord, ZoneRecord } from '../../types/masters';
@@ -230,7 +239,8 @@ export const DriverAppPage: React.FC = () => {
   const handleQueueSync = useCallback(async () => {
     const mutationCount = await flushDriverMutationQueue(driver?.id);
     const trackCount = await flushOfflineTrackPoints().catch(() => 0);
-    return mutationCount + trackCount;
+    const punchCount = await flushOfflineLocationPunches().catch(() => 0);
+    return mutationCount + trackCount + punchCount;
   }, [driver?.id]);
 
   const onlineStatus = useOnlineStatus(handleQueueSync);
@@ -558,7 +568,7 @@ export const DriverAppPage: React.FC = () => {
   const trackedTrip = inProgressTrip ?? preStartTrackingTrip;
   const hasTrackingConsent = Boolean(driver?.trackingConsentAt) || isSimulationMode;
   const trackingActive = Boolean(
-    driver && hasTrackingConsent && (trackedTrip || sosActive)
+    driver && hasTrackingConsent && (trackedTrip || sosActive || activeDutyLog)
   );
 
   // Real-time listener for trips reassigned from this driver to an external taxi (Phase 9D)
@@ -796,6 +806,21 @@ export const DriverAppPage: React.FC = () => {
             ) {
               setGeofencePrompt(res.geofenceSuggestion);
             }
+          } else if (activeDutyLog?.vehicleId) {
+            const address = await resolveStandingLocationName(
+              sample.lat,
+              sample.lng,
+              driverSites,
+              driverZones
+            ).catch(() => null);
+            await publishOnDutyMobileGps({
+              actorUid,
+              driver,
+              vehicle: { id: activeDutyLog.vehicleId },
+              lat: sample.lat,
+              lng: sample.lng,
+              address,
+            });
           }
         };
 
@@ -827,6 +852,8 @@ export const DriverAppPage: React.FC = () => {
     actorUid,
     dismissedGeofenceIds,
     driver,
+    driverSites,
+    driverZones,
     lookups.rosterConfigs,
     lookups.sites,
     sosActive,
@@ -872,13 +899,31 @@ export const DriverAppPage: React.FC = () => {
   // ---------------------------------------------------------------------------
   const handleStartDuty = async (params: {
     vehicle: VehicleRecord;
+    driverSlot: DriverShiftSlot;
     startOdometer: number | null;
     startOdometerPhotoDataUrl: string | null;
   }) => {
     if (!driver) return;
     setBusy(true);
     try {
-      const { lat, lng } = await captureBestEffortCoords();
+      const gpsResult = await acquireMobileGpsFix(driverSites, driverZones).catch(() => null);
+      const fallback = !gpsResult?.fix ? await captureBestEffortCoords() : null;
+      const lat = gpsResult?.fix?.lat ?? fallback?.lat ?? null;
+      const lng = gpsResult?.fix?.lng ?? fallback?.lng ?? null;
+      if (lat != null && lng != null) {
+        latestCoordsRef.current = { lat, lng };
+        setLastFixAtMs(gpsResult?.fix?.timestampMs ?? Date.now());
+        if (gpsResult?.fix) {
+          setLiveAccuracyM(gpsResult.fix.accuracyM);
+          setLiveSpeedKmph(gpsResult.fix.speedKmph);
+        }
+      }
+      const checkInLocationText =
+        gpsResult?.locationText ??
+        (lat != null && lng != null
+          ? await resolveStandingLocationName(lat, lng, driverSites, driverZones).catch(() => null)
+          : null);
+
       const res = await runOrQueueDriverMutation({
         kind: 'START_DUTY',
         driverId: driver.id,
@@ -886,22 +931,45 @@ export const DriverAppPage: React.FC = () => {
         payload: {
           driver,
           vehicle: params.vehicle,
+          driverSlot: params.driverSlot,
           startOdometer: params.startOdometer,
           startOdometerPhotoDataUrl: params.startOdometerPhotoDataUrl,
           lat,
           lng,
+          checkInLocationText,
         },
         onlineExecutor: async () => {
           const created = await executeStartDuty({
             actorUid,
             driver,
             vehicle: params.vehicle,
+            driverSlot: params.driverSlot,
             startOdometer: params.startOdometer,
             startOdometerPhotoDataUrl: params.startOdometerPhotoDataUrl,
             lat,
             lng,
+            checkInLocationText,
           });
           setDutyLogs((prev) => [created, ...prev]);
+          if (lat != null && lng != null) {
+            await recordLocationPunch({
+              actorUid,
+              driver,
+              vehicle: params.vehicle,
+              dutyId: created.id,
+              dutyDate: created.dutyDate,
+              driverSlot: params.driverSlot,
+              eventType: 'duty_started',
+              locationText: checkInLocationText || `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+              lat,
+              lng,
+              accuracyM: gpsResult?.fix?.accuracyM ?? null,
+              speedKmph: gpsResult?.fix?.speedKmph ?? 0,
+              heading: gpsResult?.fix?.heading ?? 0,
+              punchSource: gpsResult?.fix?.source ?? 'mobile-gps',
+              updateLiveCab: false,
+            }).catch(() => undefined);
+          }
         },
       });
       if (res.queued) {
@@ -909,6 +977,8 @@ export const DriverAppPage: React.FC = () => {
           id: `offline_${Date.now()}`,
           driverId: driver.id,
           driverName: driver.name,
+          driverPhone: driver.phone || null,
+          driverSlot: params.driverSlot,
           vehicleId: params.vehicle.id,
           vehicleRegNo: params.vehicle.regNo,
           ownerVendorId: driver.ownerVendorId,
@@ -916,6 +986,9 @@ export const DriverAppPage: React.FC = () => {
           dutyDate: todayIso,
           status: 'ON_DUTY',
           checkInAt: new Date().toISOString(),
+          checkInLat: lat,
+          checkInLng: lng,
+          checkInLocationText,
           startOdometer: params.startOdometer,
           isActive: true,
           isDeleted: false,
@@ -944,7 +1017,15 @@ export const DriverAppPage: React.FC = () => {
     setBusy(true);
     try {
       const capturedAtIso = new Date().toISOString();
-      const { lat, lng } = await captureBestEffortCoords();
+      const gpsResult = await acquireMobileGpsFix(driverSites, driverZones).catch(() => null);
+      const fallback = !gpsResult?.fix ? await captureBestEffortCoords() : null;
+      const lat = gpsResult?.fix?.lat ?? fallback?.lat ?? null;
+      const lng = gpsResult?.fix?.lng ?? fallback?.lng ?? null;
+      const locationText =
+        gpsResult?.locationText ??
+        (lat != null && lng != null
+          ? await resolveStandingLocationName(lat, lng, driverSites, driverZones).catch(() => null)
+          : null);
       const vehicleObj =
         activeVehicle ??
         vehicles.find((v) => v.id === dutyLog.vehicleId) ??
@@ -987,6 +1068,25 @@ export const DriverAppPage: React.FC = () => {
             capturedAtIso,
           });
           setDutyLogs((prev) => prev.map((l) => (l.id === out.dutyLog.id ? out.dutyLog : l)));
+          if (lat != null && lng != null) {
+            await recordLocationPunch({
+              actorUid,
+              driver,
+              vehicle: vehicleObj,
+              dutyId: dutyLog.id,
+              dutyDate: dutyLog.dutyDate,
+              driverSlot: dutyLog.driverSlot,
+              eventType: 'reported_at_hub',
+              locationText: locationText || `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+              lat,
+              lng,
+              accuracyM: gpsResult?.fix?.accuracyM ?? null,
+              speedKmph: gpsResult?.fix?.speedKmph ?? 0,
+              heading: gpsResult?.fix?.heading ?? 0,
+              punchSource: gpsResult?.fix?.source ?? 'mobile-gps',
+              updateLiveCab: false,
+            }).catch(() => undefined);
+          }
         },
       });
       if (res.queued) {
@@ -1009,13 +1109,24 @@ export const DriverAppPage: React.FC = () => {
     dutyLog: DriverDutyLogRecord;
     endOdometer: number | null;
     endOdometerPhotoDataUrl: string | null;
+    concludedReason?: string | null;
   }) => {
     if (!driver) return;
     setBusy(true);
     try {
-      const { lat, lng } = getCurrentCoords();
+      const gpsResult = await acquireMobileGpsFix(driverSites, driverZones).catch(() => null);
+      const fallback = !gpsResult?.fix ? getCurrentCoords() : null;
+      const lat = gpsResult?.fix?.lat ?? fallback?.lat ?? null;
+      const lng = gpsResult?.fix?.lng ?? fallback?.lng ?? null;
+      const checkOutLocationText =
+        gpsResult?.locationText ??
+        (lat != null && lng != null
+          ? await resolveStandingLocationName(lat, lng, driverSites, driverZones).catch(() => null)
+          : null);
       const vehicleObj =
         activeVehicle ?? vehicles.find((v) => v.id === params.dutyLog.vehicleId) ?? null;
+      const isShiftLimit = params.concludedReason === 'shift_limit_exceeded';
+
       const res = await runOrQueueDriverMutation({
         kind: 'END_DUTY',
         driverId: driver.id,
@@ -1028,6 +1139,8 @@ export const DriverAppPage: React.FC = () => {
           endOdometerPhotoDataUrl: params.endOdometerPhotoDataUrl,
           lat,
           lng,
+          checkOutLocationText,
+          concludedReason: params.concludedReason ?? null,
         },
         onlineExecutor: async () => {
           const updated = await executeEndDuty({
@@ -1039,19 +1152,114 @@ export const DriverAppPage: React.FC = () => {
             endOdometerPhotoDataUrl: params.endOdometerPhotoDataUrl,
             lat,
             lng,
+            checkOutLocationText,
+            concludedReason: params.concludedReason ?? null,
           });
           setDutyLogs((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+          if (lat != null && lng != null) {
+            await recordLocationPunch({
+              actorUid,
+              driver,
+              vehicle: vehicleObj ?? {
+                id: params.dutyLog.vehicleId,
+                regNo: params.dutyLog.vehicleRegNo,
+                ownerVendorId: params.dutyLog.ownerVendorId,
+                parentVendorId: params.dutyLog.parentVendorId ?? null,
+              },
+              dutyId: params.dutyLog.id,
+              dutyDate: params.dutyLog.dutyDate,
+              driverSlot: params.dutyLog.driverSlot,
+              eventType: isShiftLimit ? 'shift_concluded_14h' : 'duty_ended',
+              locationText: checkOutLocationText || `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+              lat,
+              lng,
+              accuracyM: gpsResult?.fix?.accuracyM ?? null,
+              speedKmph: gpsResult?.fix?.speedKmph ?? 0,
+              heading: gpsResult?.fix?.heading ?? 0,
+              punchSource: gpsResult?.fix?.source ?? 'mobile-gps',
+              notes: isShiftLimit ? 'Auto-concluded at 14h max shift policy' : null,
+              updateLiveCab: false,
+            }).catch(() => undefined);
+          }
         },
       });
       if (res.queued) {
         setDutyLogs((prev) =>
-          prev.map((l) => (l.id === params.dutyLog.id ? { ...l, status: 'OFF_DUTY' } : l))
+          prev.map((l) =>
+            l.id === params.dutyLog.id
+              ? {
+                  ...l,
+                  status: 'OFF_DUTY',
+                  checkOutLat: lat,
+                  checkOutLng: lng,
+                  checkOutLocationText,
+                  concludedReason: params.concludedReason ?? null,
+                }
+              : l
+          )
         );
         onlineStatus.setPendingCount(readQueuedDriverMutations(driver.id).length);
         showTempNotice('Offline: Off-duty sign-off queued.');
       } else {
-        showTempNotice('Signed off duty for today.');
+        showTempNotice(
+          isShiftLimit
+            ? 'Duty auto-concluded after 14h max shift limit.'
+            : 'Signed off duty for today.'
+        );
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePunchLocation = async (params: {
+    dutyLog: DriverDutyLogRecord;
+    fix: MobileGpsFix | null;
+    locationText: string;
+    notes?: string;
+  }) => {
+    if (!driver) return;
+    if (!params.fix) {
+      showTempNotice('Enable mobile GPS permission to punch cab location.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const vehicleObj =
+        activeVehicle ??
+        vehicles.find((v) => v.id === params.dutyLog.vehicleId) ?? {
+          id: params.dutyLog.vehicleId,
+          regNo: params.dutyLog.vehicleRegNo,
+          ownerVendorId: params.dutyLog.ownerVendorId,
+          parentVendorId: params.dutyLog.parentVendorId ?? null,
+        };
+      const out = await recordLocationPunch({
+        actorUid,
+        driver,
+        vehicle: vehicleObj,
+        dutyId: params.dutyLog.id,
+        dutyDate: params.dutyLog.dutyDate,
+        driverSlot: params.dutyLog.driverSlot,
+        eventType: 'location_punch',
+        locationText: params.locationText,
+        lat: params.fix.lat,
+        lng: params.fix.lng,
+        accuracyM: params.fix.accuracyM,
+        speedKmph: params.fix.speedKmph,
+        heading: params.fix.heading,
+        punchSource: params.fix.source,
+        notes: params.notes || null,
+        updateLiveCab: true,
+      });
+      latestCoordsRef.current = { lat: params.fix.lat, lng: params.fix.lng };
+      setLastFixAtMs(params.fix.timestampMs);
+      setLiveAccuracyM(params.fix.accuracyM);
+      setLiveSpeedKmph(params.fix.speedKmph);
+      showTempNotice(
+        out.queued
+          ? 'Offline: Cab GPS location punch saved and queued for sync.'
+          : `Cab GPS location punched: ${params.locationText}`
+      );
     } finally {
       setBusy(false);
     }
@@ -1906,13 +2114,19 @@ export const DriverAppPage: React.FC = () => {
               vehicles={vehicles}
               activeDutyLog={activeDutyLog}
               cabStatus={cabStatus}
+              sites={driverSites}
+              zones={driverZones}
               dutyCompleteAllowed={dutyCompleteGate.allowed}
               dutyCompleteBlockMessage={dutyCompleteGate.blockMessage}
               pendingDropNames={dutyCompleteGate.pendingNames}
               busy={busy}
+              lastGpsFixAtMs={lastFixAtMs}
+              lastGpsAccuracyM={liveAccuracyM}
+              lastSpeedKmph={liveSpeedKmph}
               onStartDuty={handleStartDuty}
               onCompleteDuty={handleCompleteDuty}
               onEndDuty={handleEndDuty}
+              onPunchLocation={handlePunchLocation}
             />
 
             <div className="flex items-center justify-between px-1">

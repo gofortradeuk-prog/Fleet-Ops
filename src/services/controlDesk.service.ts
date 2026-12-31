@@ -564,6 +564,8 @@ export async function executeDriverGoOffDuty(params: {
   lng?: number | null;
   endOdometer?: number | null;
   endOdometerPhotoUrl?: string | null;
+  checkOutLocationText?: string | null;
+  concludedReason?: string | null;
 }): Promise<void> {
   const {
     actorUid,
@@ -575,6 +577,8 @@ export async function executeDriverGoOffDuty(params: {
     lng = null,
     endOdometer = null,
     endOdometerPhotoUrl = null,
+    checkOutLocationText = null,
+    concludedReason = null,
   } = params;
   const nowIso = new Date().toISOString();
 
@@ -590,6 +594,10 @@ export async function executeDriverGoOffDuty(params: {
       totalDutyMinutes,
       endOdometer,
       endOdometerPhotoUrl,
+      ...(typeof lat === 'number' ? { checkOutLat: lat } : {}),
+      ...(typeof lng === 'number' ? { checkOutLng: lng } : {}),
+      ...(checkOutLocationText ? { checkOutLocationText: checkOutLocationText.slice(0, 260) } : {}),
+      ...(concludedReason ? { concludedReason: concludedReason.slice(0, 120) } : {}),
       ...buildUpdateAuditFields(actorUid),
     });
   }

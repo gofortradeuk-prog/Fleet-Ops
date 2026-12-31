@@ -28,6 +28,9 @@ const CompliancePage = lazy(() =>
 const ControlDeskPage = lazy(() =>
   import('./pages/controlDesk/ControlDeskPage').then((m) => ({ default: m.ControlDeskPage }))
 );
+const DutyTrackingHubPage = lazy(() =>
+  import('./pages/tracking/DutyTrackingHubPage').then((m) => ({ default: m.DutyTrackingHubPage }))
+);
 const DashboardPage = lazy(() =>
   import('./pages/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage }))
 );
@@ -299,6 +302,14 @@ export default function App() {
               element={
                 <ProtectedRoute module="controlDesk" action="view">
                   <ControlDeskPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/duty-attendance"
+              element={
+                <ProtectedRoute module="controlDesk" action="view">
+                  <DutyTrackingHubPage />
                 </ProtectedRoute>
               }
             />

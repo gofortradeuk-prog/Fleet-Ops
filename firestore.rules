@@ -3277,6 +3277,38 @@ service cloud.firestore {
       allow delete: if isResetActive();
     }
 
+    // /locationPunches/{punchId} — Verified mobile GPS location punches & audit
+    match /locationPunches/{punchId} {
+      allow get, list: if isValidId(punchId) && (
+        (isCompliantActiveDriver() && existing().driverId == activeDriverId())
+        || (isCallerActive()
+            && (hasPerm('controlDesk', 'view') || hasPerm('trips', 'view') || hasPerm('drivers', 'view') || hasPerm('reports', 'view'))
+            && isVendorAssetInScope(existing()))
+      );
+
+      allow create: if isValidId(punchId)
+        && incoming().id == punchId
+        && isValidId(incoming().vehicleId)
+        && isValidId(incoming().driverId)
+        && isValidId(incoming().ownerVendorId)
+        && incoming().eventType in ['location_punch', 'duty_started', 'reported_at_hub', 'duty_ended', 'shift_concluded_14h']
+        && incoming().locationText is string && incoming().locationText.size() <= 300
+        && incoming().lat is number && incoming().lat >= -90 && incoming().lat <= 90
+        && incoming().lng is number && incoming().lng >= -180 && incoming().lng <= 180
+        && incoming().timestampMs is number
+        && incoming().isActive is bool && incoming().isDeleted is bool
+        && isCreateAudit()
+        && (
+          (isCompliantActiveDriver() && incoming().driverId == activeDriverId())
+          || (isCallerActive()
+              && (hasPerm('controlDesk', 'edit') || hasPerm('trips', 'edit') || hasPerm('drivers', 'edit') || isPlatformAdmin())
+              && canManageFleetAssetScope(incoming().ownerVendorId, incoming().get('parentVendorId', null)))
+        );
+
+      allow update: if false;
+      allow delete: if isResetActive();
+    }
+
     // -------------------------------------------------------------------------
     // /auditLogs/{logId}
     // -------------------------------------------------------------------------

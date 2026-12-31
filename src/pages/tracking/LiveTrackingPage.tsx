@@ -2,10 +2,13 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Battery,
+  CalendarCheck2,
   Check,
   Clock,
+  ExternalLink,
   FlaskConical,
   Gauge,
+  LocateFixed,
   MapPin,
   Navigation,
   Phone,
@@ -17,13 +20,21 @@ import {
   ShieldAlert,
   Users,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { DualMapViewport, type DualMapCabMarker } from '../../components/maps/DualMapViewport';
 import { DeployTaxiModal } from '../../components/taxi/DeployTaxiModal';
 import { TripPlaybackModal } from '../../components/trips/TripPlaybackModal';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { usePermission } from '../../hooks/usePermission';
+import {
+  buildGoogleMapsPinUrl,
+  formatRelativeAgeLabel,
+  LOCATION_PUNCH_EVENT_META,
+} from '../../lib/cabTrackerMath';
 import { extractFriendlyErrorMessage } from '../../lib/firestoreError';
+import { subscribeScopedLocationPunches } from '../../services/cabTracker.service';
+import { subscribeScopedCabStatuses } from '../../services/controlDesk.service';
 import { listScopedShiftsForEmployees } from '../../services/employees.service';
 import { getTodayIso } from '../../services/fleet.service';
 import { listVehicleTypes } from '../../services/masters.service';
@@ -46,6 +57,7 @@ import {
 } from '../../services/trips.service';
 import { listScopedClientsSitesZones, listScopedVendors } from '../../services/vendors.service';
 import type { ClientRecord, VendorRecord } from '../../types/auth';
+import type { CabStatusRecord, LocationPunchRecord } from '../../types/fleet';
 import type { AlertRecord } from '../../types/guard';
 import type { ShiftRecord, SiteRecord, VehicleTypeRecord, ZoneRecord } from '../../types/masters';
 import type {
@@ -107,10 +119,15 @@ export const LiveTrackingPage: React.FC = () => {
   const [configsMap, setConfigsMap] = useState<Map<string, RosterConfigRecord>>(new Map());
   const [alerts, setAlerts] = useState<AlertRecord[]>([]);
   const [liveLocations, setLiveLocations] = useState<LiveLocationRecord[]>([]);
+  const [cabStatuses, setCabStatuses] = useState<CabStatusRecord[]>([]);
+  const [recentPunches, setRecentPunches] = useState<LocationPunchRecord[]>([]);
+  const [pulsingVehicleIds, setPulsingVehicleIds] = useState<Set<string>>(() => new Set());
+  const seenPunchIdsRef = React.useRef<Set<string> | null>(null);
 
   // Filters
   const [search, setSearch] = useState('');
   const [dateScope, setDateScope] = useState<'TODAY' | 'ALL'>('TODAY');
+  const [focusMovingOnly, setFocusMovingOnly] = useState(false);
   const [clientFilter, setClientFilter] = useState('ALL');
   const [vendorFilter, setVendorFilter] = useState('ALL');
   const [subVendorFilter, setSubVendorFilter] = useState('ALL');
@@ -188,6 +205,43 @@ export const LiveTrackingPage: React.FC = () => {
     });
     return () => unsub();
   }, [userProfile, trips]);
+
+  // Subscribe to On-Duty cabStatus & recent mobile GPS location punches (non-client users)
+  useEffect(() => {
+    if (!userProfile || userProfile.orgType === 'client') return;
+    const unsubCabs = subscribeScopedCabStatuses(userProfile, setCabStatuses);
+    const unsubPunches = subscribeScopedLocationPunches(
+      userProfile,
+      (rows) => {
+        setRecentPunches(rows);
+        const ids = new Set(rows.map((r) => r.id));
+        if (seenPunchIdsRef.current !== null) {
+          const fresh = rows.filter((r) => !seenPunchIdsRef.current!.has(r.id));
+          if (fresh.length > 0) {
+            const vIds = fresh.map((f) => f.vehicleId);
+            setPulsingVehicleIds((prev) => {
+              const next = new Set(prev);
+              vIds.forEach((v) => next.add(v));
+              return next;
+            });
+            window.setTimeout(() => {
+              setPulsingVehicleIds((prev) => {
+                const next = new Set(prev);
+                vIds.forEach((v) => next.delete(v));
+                return next;
+              });
+            }, 12_000);
+          }
+        }
+        seenPunchIdsRef.current = ids;
+      },
+      25
+    );
+    return () => {
+      unsubCabs();
+      unsubPunches();
+    };
+  }, [userProfile]);
 
   const liveByVehicle = useMemo(() => {
     const map: Record<string, LiveLocationRecord> = {};
@@ -391,9 +445,44 @@ export const LiveTrackingPage: React.FC = () => {
     return counts;
   }, [enrichedTrips]);
 
+  const latestPunchByVehicle = useMemo(() => {
+    const map = new Map<string, LocationPunchRecord>();
+    for (const p of recentPunches) {
+      if (!map.has(p.vehicleId)) map.set(p.vehicleId, p);
+    }
+    return map;
+  }, [recentPunches]);
+
+  const onDutyFreeCabs = useMemo(() => {
+    if (userProfile?.orgType === 'client' || focusMovingOnly) return [];
+    const activeTripVehicleIds = new Set(
+      enrichedTrips.map((e) => e.trip.vehicleId).filter(Boolean) as string[]
+    );
+    return cabStatuses.filter((c) => {
+      if (c.status === 'OFF_DUTY') return false;
+      if (activeTripVehicleIds.has(c.vehicleId)) return false;
+      if (typeof c.lat !== 'number' || typeof c.lng !== 'number') return false;
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        if (
+          !(c.regNo || '').toLowerCase().includes(q) &&
+          !(c.driverName || '').toLowerCase().includes(q) &&
+          !(c.address || '').toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [userProfile?.orgType, focusMovingOnly, enrichedTrips, cabStatuses, search]);
+
   const cabMarkers: DualMapCabMarker[] = useMemo(() => {
-    return enrichedTrips
-      .filter((e) => typeof e.lat === 'number' && typeof e.lng === 'number')
+    const tripMarkers: DualMapCabMarker[] = enrichedTrips
+      .filter((e) => {
+        if (typeof e.lat !== 'number' || typeof e.lng !== 'number') return false;
+        if (focusMovingOnly && e.trip.status !== 'In Progress' && e.speedKmph <= 0) return false;
+        return true;
+      })
       .map((e) => ({
         id: e.trip.id,
         lat: Number(e.lat),
@@ -404,7 +493,20 @@ export const LiveTrackingPage: React.FC = () => {
         heading: e.heading,
         speedKmph: e.speedKmph,
       }));
-  }, [enrichedTrips]);
+
+    const freeMarkers: DualMapCabMarker[] = onDutyFreeCabs.map((c) => ({
+      id: `cab_free_${c.vehicleId}`,
+      lat: Number(c.lat),
+      lng: Number(c.lng),
+      regNo: c.regNo,
+      driverName: c.driverName || undefined,
+      status: c.status === 'SOS' ? 'SOS' : 'FREE',
+      heading: 0,
+      speedKmph: 0,
+    }));
+
+    return [...tripMarkers, ...freeMarkers];
+  }, [enrichedTrips, focusMovingOnly, onDutyFreeCabs]);
 
   const selectedStopMarkers = useMemo(() => {
     if (!selectedEntry) return [];
@@ -570,6 +672,29 @@ export const LiveTrackingPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setFocusMovingOnly((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition ${
+              focusMovingOnly
+                ? 'border-emerald-600 bg-emerald-600 text-white'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <LocateFixed className="w-3.5 h-3.5" />
+            {focusMovingOnly ? 'Moving Only' : 'Focus Moving Only'}
+          </button>
+
+          {userProfile?.orgType !== 'client' && (
+            <Link
+              to="/duty-attendance"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-teal-200 bg-teal-50 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+            >
+              <CalendarCheck2 className="w-3.5 h-3.5" />
+              Duty &amp; GPS Punches
+            </Link>
+          )}
+
           <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
             <button
               type="button"
@@ -821,6 +946,61 @@ export const LiveTrackingPage: React.FC = () => {
                 );
               })
             )}
+
+            {onDutyFreeCabs.length > 0 && (
+              <div className="border-t border-slate-200 bg-emerald-50/40">
+                <div className="px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-emerald-800 flex items-center justify-between">
+                  <span>On-Duty Mobile GPS ({onDutyFreeCabs.length})</span>
+                  <span className="font-normal normal-case text-emerald-700">Between trips</span>
+                </div>
+                {onDutyFreeCabs.map((cab) => {
+                  const punch = latestPunchByVehicle.get(cab.vehicleId);
+                  const isPulsing = pulsingVehicleIds.has(cab.vehicleId);
+                  return (
+                    <div
+                      key={cab.vehicleId}
+                      className={`px-4 py-2.5 border-t border-emerald-100 text-xs transition ${
+                        isPulsing ? 'bg-amber-100/80' : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-slate-900 flex items-center gap-1.5">
+                          <span
+                            className={`w-2 h-2 rounded-full bg-emerald-500 ${
+                              isPulsing ? 'animate-ping' : ''
+                            }`}
+                          />
+                          {cab.regNo}
+                        </span>
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          {cab.status === 'SOS' ? 'SOS' : 'FREE · GPS'}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-600 truncate">
+                        {cab.driverName || 'Driver'} · {punch?.locationText || cab.address || 'Standing location'}
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
+                        <span>
+                          {formatRelativeAgeLabel(punch?.timestampMs ?? cab.lastUpdatedMs ?? null)}
+                          {punch?.accuracyM != null ? ` · ±${punch.accuracyM}m` : ''}
+                        </span>
+                        {cab.lat != null && cab.lng != null && (
+                          <a
+                            href={buildGoogleMapsPinUrl(cab.lat, cab.lng)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-semibold text-teal-700 hover:underline"
+                          >
+                            Google Maps
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1018,6 +1198,27 @@ export const LiveTrackingPage: React.FC = () => {
                       ? `${selectedEntry.lat.toFixed(4)}, ${selectedEntry.lng.toFixed(4)}`
                       : 'Waiting GPS'}
                   </div>
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-500">
+                    <span>
+                      {selectedEntry.liveLoc?.updatedAtEpochMs
+                        ? formatRelativeAgeLabel(selectedEntry.liveLoc.updatedAtEpochMs)
+                        : '—'}
+                      {selectedEntry.liveLoc?.accuracyM != null
+                        ? ` · ±${Math.round(selectedEntry.liveLoc.accuracyM)}m`
+                        : ''}
+                    </span>
+                    {selectedEntry.lat != null && selectedEntry.lng != null && (
+                      <a
+                        href={buildGoogleMapsPinUrl(selectedEntry.lat, selectedEntry.lng)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 font-semibold text-teal-700 hover:underline"
+                      >
+                        Maps
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -1167,6 +1368,80 @@ export const LiveTrackingPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Live Mobile GPS Location Punches Feed */}
+      {userProfile?.orgType !== 'client' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <LocateFixed className="w-4 h-4 text-teal-600" />
+              Live Mobile GPS Punches ({recentPunches.length})
+            </div>
+            <Link
+              to="/duty-attendance"
+              className="text-xs font-semibold text-teal-700 hover:underline inline-flex items-center gap-1"
+            >
+              Open Full Attendance &amp; Punch Logs
+              <ExternalLink className="w-3 h-3" />
+            </Link>
+          </div>
+
+          {recentPunches.length === 0 ? (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-500 text-center">
+              No mobile GPS location punches recorded yet. Drivers can punch location from the Driver Mobile App.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto">
+              {recentPunches.slice(0, 12).map((p) => {
+                const meta = LOCATION_PUNCH_EVENT_META[p.eventType] ?? {
+                  label: p.eventType,
+                  toneClass: 'bg-slate-100 text-slate-700 border-slate-200',
+                };
+                const isPulsing = pulsingVehicleIds.has(p.vehicleId);
+                return (
+                  <div
+                    key={p.id}
+                    className={`rounded-lg border p-3 text-xs space-y-1 transition ${
+                      isPulsing
+                        ? 'border-amber-400 bg-amber-50'
+                        : 'border-slate-200 bg-slate-50/70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-slate-900">{p.vehicleRegNo}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${meta.toneClass}`}
+                      >
+                        {meta.label}
+                      </span>
+                    </div>
+                    <div className="text-slate-700 font-medium truncate">{p.driverName}</div>
+                    <div className="text-[11px] text-slate-600 line-clamp-2 flex items-start gap-1">
+                      <MapPin className="w-3 h-3 shrink-0 mt-0.5 text-teal-600" />
+                      <span>{p.locationText}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1">
+                      <span>
+                        {formatRelativeAgeLabel(p.timestampMs)}
+                        {p.accuracyM != null ? ` · ±${p.accuracyM}m` : ''}
+                      </span>
+                      <a
+                        href={buildGoogleMapsPinUrl(p.lat, p.lng)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 font-semibold text-teal-700 hover:underline"
+                      >
+                        Pin
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {playbackTrip && (
         <TripPlaybackModal
